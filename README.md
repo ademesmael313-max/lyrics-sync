@@ -152,7 +152,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-3.0.1-debug.apk
+adb install -r apk/lyrics-sync-3.1.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
@@ -171,6 +171,22 @@ Built to the reference player:
 - seek with `0:39 · 3:37` underneath, transport with a 76 dp cream circle play button, volume left, EQ right
 - shortcut row: `Queue` · `Lyrics` · `EQ`
 - a **pinned bottom bar** (small cover, title, seek, play) so transport stays reachable while the list scrolls
+
+## Song info
+
+Info opens a full metadata sheet, not a six-line alert:
+
+- **header** — cover, file name, `Internal storage › Music › Telegram`
+- **Tags** — title, album, artist, album-artist, composer, genre, lyricist, track/disc number,
+  year, comment, copyright, encoding software, cover and lyric source. Values come from MediaStore
+  where it has them and otherwise straight out of the file's **ID3v2 header** (`media/TagReader`).
+  Rows the app can rewrite carry a ✎.
+- **Audio** — duration, bitrate, sample rate, bits per sample, format, encoding (`MPEG-1 Layer 3`),
+  channels, size, MIME type. The MPEG values are read from the first audio frame in the file.
+- **Library** — date added, date modified, date last played, play count, full path.
+- Sticky **Edit tags** / **Done** bar, values selectable so they can be copied.
+
+The same sheet opens from Now Playing's ⓘ, from a long-press on any song, and from "Song info".
 
 ## Lyric sheet
 

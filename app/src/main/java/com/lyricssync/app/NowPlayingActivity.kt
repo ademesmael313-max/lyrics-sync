@@ -267,20 +267,13 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     }
 
     /** Song details: file, album, length, artwork source and lyric state. */
+    /** Full metadata sheet: MediaStore columns, ID3 tags, audio format, library dates. */
     private fun showSongInfo(track: Track) {
-        val hasLrc = com.lyricssync.app.media.MediaRepository.siblingLrc(track.folder) != null
-        val art = if (com.lyricssync.app.art.ArtStore.hasArt(this, track)) "assigned" else "automatic"
-        val message = buildString {
-            append("Title: ").append(track.title).append('\n')
-            append("Artist: ").append(track.subtitle).append('\n')
-            append("Album: ").append(track.album).append('\n')
-            append("Length: ").append(Lrc.clockFine(track.durationMs)).append('\n')
-            append("Artwork: ").append(art).append('\n')
-            append("Lyrics: ").append(if (hasLrc) "local .lrc" else "not saved yet").append('\n')
-            append("File: ").append(track.folder.ifBlank { track.uri })
+        com.lyricssync.app.ui.SongInfoSheet.show(this, track) {
+            startActivity(Intent(this, LyricsActivity::class.java).putExtra(LyricsActivity.EXTRA_EDIT, true))
         }
-        AlertDialog.Builder(this).setTitle("Song info").setMessage(message).setPositiveButton("Close", null).show()
     }
+
 
     private fun showOptions(track: Track) {
         val sleep = SleepTimer { player.pause() }

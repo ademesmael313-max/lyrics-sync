@@ -129,6 +129,69 @@ class MediaRepository(private val context: Context) {
 
     fun fileExists(path: String): Boolean = runCatching { File(path).exists() }.getOrDefault(false)
 
+    /**
+     * Everything MediaStore knows about one track, for the Song info sheet.
+     *
+     * The library projection deliberately stays small; this query runs once for
+     * the song on screen and asks for the columns most devices expose.
+     */
+    fun metadata(track: Track): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        }
+        val projection = arrayOf(
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.ALBUM_ARTIST,
+            MediaStore.Audio.Media.COMPOSER,
+            MediaStore.Audio.Media.YEAR,
+            MediaStore.Audio.Media.TRACK,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DATA,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.DATE_MODIFIED
+        )
+        runCatching {
+            val uri = Uri.parse(track.uri)
+            context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use
+                fun put(label: String, column: String) {
+                    val index = cursor.getColumnIndex(column)
+                    val value = if (index >= 0 && !cursor.isNull(index)) {
+                        runCatching { cursor.getString(index) }.getOrNull()
+                    } else null
+                    if (!value.isNullOrBlank()) out[label] = value
+                }
+                put("Title", MediaStore.Audio.Media.TITLE)
+                put("Artist", MediaStore.Audio.Media.ARTIST)
+                put("Album", MediaStore.Audio.Media.ALBUM)
+                put("Album-Artist", MediaStore.Audio.Media.ALBUM_ARTIST)
+                put("Composer", MediaStore.Audio.Media.COMPOSER)
+                put("Year", MediaStore.Audio.Media.YEAR)
+                put("Track number", MediaStore.Audio.Media.TRACK)
+                put("File name", MediaStore.Audio.Media.DISPLAY_NAME)
+                put("MIME type", MediaStore.Audio.Media.MIME_TYPE)
+                put("Path", MediaStore.Audio.Media.DATA)
+                val duration = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                if (duration >= 0 && !cursor.isNull(duration)) out["Duration"] = cursor.getLong(duration).toString()
+                val size = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
+                if (size >= 0 && !cursor.isNull(size)) out["Size"] = cursor.getLong(size).toString()
+                val added = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+                if (added >= 0 && !cursor.isNull(added)) out["Date added"] = cursor.getLong(added).toString()
+                val modified = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
+                if (modified >= 0 && !cursor.isNull(modified)) out["Date modified"] = cursor.getLong(modified).toString()
+            }
+        }
+        return out
+    }
+
     private fun Cursor.column(name: String): Int = getColumnIndex(name)
 
     private fun Cursor.str(index: Int): String? =
