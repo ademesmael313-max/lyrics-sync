@@ -30,6 +30,7 @@ object Sheets {
         val colors = Theme.colors(activity)
         val container = FrameLayout(activity)
         container.setBackgroundColor(0x88000000.toInt())
+        container.alpha = 0f
         container.addView(
             content,
             FrameLayout.LayoutParams(
@@ -49,10 +50,41 @@ object Sheets {
             )
             setGravity(Gravity.BOTTOM)
         }
-        container.setOnClickListener { dialog.dismiss() }
+        container.setOnClickListener { dismissAnimated(dialog, content, container) }
         content.setOnClickListener { /* swallow */ }
         if (content.tag != "card") content.background = Theme.rounded(colors.surface, 0f)
         dialog.show()
+
+        // Sheets rise from the bottom edge and settle, while the scrim fades in.
+        val lift = 48f * activity.resources.displayMetrics.density
+        content.translationY = lift
+        container.animate().alpha(1f).setDuration(160L).start()
+        content.animate()
+            .translationY(0f)
+            .setDuration(260L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
+            .start()
+
+        // Stagger the direct children of the sheet so rows arrive one after another.
+        if (content is android.view.ViewGroup) {
+            for (index in 0 until content.childCount) {
+                val child = content.getChildAt(index)
+                child.alpha = 0f
+                child.translationY = lift * 0.4f
+                child.animate().alpha(1f).translationY(0f)
+                    .setStartDelay(60L + index * 30L)
+                    .setDuration(240L)
+                    .start()
+            }
+        }
+    }
+
+    /** Taps outside a sheet shrink it back down instead of snapping it away. */
+    private fun dismissAnimated(dialog: android.app.Dialog, content: View, container: View) {
+        content.animate().translationY(content.height * 0.25f).setDuration(150L).start()
+        container.animate().alpha(0f).setDuration(150L)
+            .withEndAction { runCatching { dialog.dismiss() } }
+            .start()
     }
 
     fun dp(activity: Activity, value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()

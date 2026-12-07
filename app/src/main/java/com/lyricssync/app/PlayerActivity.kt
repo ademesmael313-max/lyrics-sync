@@ -147,6 +147,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         listOf(Tab.QUEUE, Tab.SONGS, Tab.FOLDERS, Tab.ALBUMS, Tab.ARTISTS,
             Tab.GENRES, Tab.PLAYLISTS, Tab.SEARCH, Tab.MORE).forEach { value ->
             findViewById<View>(value.navId).setOnClickListener { onNav(value) }
+            Theme.pressable(findViewById(value.navId), 0.9f)
             findViewById<View>(value.navId).setOnLongClickListener {
                 when (value) {
                     Tab.SONGS -> { openNowPlaying(); true }
@@ -617,31 +618,40 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     // ---------------------------------------------------------------- menus
 
+    /**
+     * The "More" menu, as the frosted card from the screenshots rather than a
+     * platform popup: a glass panel of icon rows that scales out of the button.
+     */
     private fun showMainMenu(anchor: View) {
-        val options = arrayListOf(
-            "Import audio file…",
-            "Album artwork…",
-            "Sleep timer",
-            "Equalizer",
-            "Settings",
-            "Rescan library",
-            "Stop playback"
+        val entries = listOf(
+            "Equalizer" to R.drawable.ic_equalizer,
+            "Sleep timer" to R.drawable.ic_sleep,
+            "Scan library" to R.drawable.ic_rescan,
+            "Album artwork" to R.drawable.ic_artwork,
+            "Import audio" to R.drawable.ic_plus,
+            "Settings" to R.drawable.ic_settings,
+            "Help and info" to R.drawable.ic_help,
+            "Close app" to R.drawable.ic_power
         )
-        AlertDialog.Builder(this)
-            .setTitle("Menu")
-            .setItems(options.toTypedArray()) { _, index ->
-                when (index) {
-                    0 -> launchImport()
-                    1 -> ArtworkSheet.show(this, tracks) { invalidateArt() }
-                    2 -> SleepSheet.show(this, sleep, prefs)
-                    3 -> Equalizer.show(this)
-                    4 -> startActivity(Intent(this, SettingsActivity::class.java))
-                    5 -> { refreshLibrary(rescan = true); toast("Library refreshed") }
-                    6 -> { player.pause(); toast("Playback stopped") }
+        com.lyricssync.app.ui.GlassMenu.show(this, anchor, "Menu", entries) { index ->
+            when (index) {
+                0 -> Equalizer.show(this)
+                1 -> SleepSheet.show(this, sleep, prefs)
+                2 -> { refreshLibrary(rescan = true); toast("Scanning your library…") }
+                3 -> ArtworkSheet.show(this, tracks) { invalidateArt() }
+                4 -> launchImport()
+                5 -> startActivity(Intent(this, SettingsActivity::class.java))
+                6 -> startActivity(Intent(this, com.lyricssync.app.ui.HelpActivity::class.java))
+                7 -> {
+                    player.pause()
+                    PlaybackService.stop(this)
+                    finish()
                 }
             }
-            .show()
+        }
+        Theme.pressable(anchor, 0.9f)
     }
+
 
     private var pendingImport: (() -> Unit)? = null
     private var loadingLibrary = false
