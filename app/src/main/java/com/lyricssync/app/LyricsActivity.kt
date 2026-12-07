@@ -57,6 +57,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         player.addListener(this)
         Theme.apply(this)
         bind()
+        syncView.autoFollow = prefs.followLyrics
         loadForCurrent()
         if (intent?.getBooleanExtra(EXTRA_FIND, false) == true) fetchOnline(manual = true)
     }
@@ -72,8 +73,12 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
         playButton.setOnClickListener { player.toggle() }
         findViewById<View>(R.id.btnStamp).setOnClickListener { stampNextLine() }
-        findViewById<View>(R.id.btnBack100).setOnClickListener { player.nudge(-100) }
-        findViewById<View>(R.id.btnFwd100).setOnClickListener { player.nudge(100) }
+        // ± buttons become the user's own step, and the labels say so.
+        val step = prefs.skipSeconds
+        findViewById<Button>(R.id.btnBack100).text = "-${step}s"
+        findViewById<Button>(R.id.btnFwd100).text = "+${step}s"
+        findViewById<View>(R.id.btnBack100).setOnClickListener { player.nudge(-step * 1000L) }
+        findViewById<View>(R.id.btnFwd100).setOnClickListener { player.nudge(step * 1000L) }
         findViewById<View>(R.id.btnEditLyrics).setOnClickListener { editFullSheet() }
         findViewById<View>(R.id.btnImport).setOnClickListener {
             runCatching { startActivityForResult(pickLrc(), REQ_IMPORT) }
@@ -203,7 +208,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         subtitleView.text = "Searching online for timed lyrics…"
         val duration = if (player.durationMs > 0) player.durationMs else track.durationMs
         Thread {
-            val found = LyricsFinder.lookup(track.title, track.subtitle, duration)
+            val found = LyricsFinder.lookup(track.title, track.subtitle, duration, prefs.estimateTiming)
             runOnUiThread {
                 fetching = false
                 val stillSame = player.current()?.id == track.id
@@ -269,6 +274,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     }
 
     private fun showLineEditor(index: Int) {
+        val stepMs = prefs.nudgeMs.toLong()
         val content = LayoutInflater.from(this).inflate(R.layout.sheet_line_editor, null)
         val title = content.findViewById<TextView>(R.id.lineEdTitle)
         val text = content.findViewById<TextView>(R.id.lineEdText)
@@ -278,7 +284,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             val line = lines.getOrNull(index) ?: return
             text.text = line.text
             stamp.text = if (line.isTimed) {
-                "Starts at ${Lrc.clockFine(line.startMs)} · tap ±10 ms to nudge"
+                "Starts at ${Lrc.clockFine(line.startMs)} · tap ±${stepMs} ms to nudge"
             } else {
                 "Not stamped yet"
             }
@@ -286,13 +292,13 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         render()
         content.findViewById<View>(R.id.lineEdMinus).setOnClickListener {
             val updated = lines.toMutableList()
-            updated[index] = updated[index].copy(startMs = (updated[index].startMs - 10).coerceAtLeast(0))
+            updated[index] = updated[index].copy(startMs = (updated[index].startMs - stepMs).coerceAtLeast(0))
             persist(updated)
             render()
         }
         content.findViewById<View>(R.id.lineEdPlus).setOnClickListener {
             val updated = lines.toMutableList()
-            updated[index] = updated[index].copy(startMs = updated[index].startMs + 10)
+            updated[index] = updated[index].copy(startMs = updated[index].startMs + stepMs)
             persist(updated)
             render()
         }

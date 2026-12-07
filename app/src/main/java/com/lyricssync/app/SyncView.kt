@@ -57,6 +57,9 @@ class SyncView @JvmOverloads constructor(
     private var scrollAnimating = false
     private var followPlayback = true
 
+    /** When false, a manual scroll stays where the user left it. */
+    var autoFollow = true
+
     private val gesture = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean = true
 
@@ -153,7 +156,7 @@ class SyncView @JvmOverloads constructor(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val handled = gesture.onTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-            postDelayed({ resumeFollow() }, 1800)
+            if (autoFollow) postDelayed({ resumeFollow() }, 1800)
         }
         return handled || super.onTouchEvent(event)
     }

@@ -38,7 +38,6 @@ import com.lyricssync.app.ui.Headers
 import com.lyricssync.app.ui.ListScreen
 import com.lyricssync.app.ui.Equalizer
 import com.lyricssync.app.ui.QueueAdapter
-import com.lyricssync.app.ui.SettingsSheet
 import com.lyricssync.app.ui.SleepSheet
 import com.lyricssync.app.ui.Theme
 import com.lyricssync.app.ui.TrackListAdapter
@@ -461,6 +460,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun rememberQueue() {
+        if (!prefs.rememberQueue) return
         val queue = player.queue
         prefs.lastQueueIds = queue.all().joinToString("\n") { it.uri }
         prefs.lastQueueIndex = queue.currentIndex()
@@ -470,7 +470,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun restoreQueue() {
-        if (player.queue.size > 0) return
+        if (!prefs.rememberQueue || player.queue.size > 0) return
         val uris = prefs.lastQueueIds.split('\n').filter { it.isNotBlank() }
         if (uris.isEmpty()) return
         val restored = uris.mapNotNull { uri -> tracks.firstOrNull { it.uri == uri } }
@@ -500,7 +500,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                     1 -> ArtworkSheet.show(this, tracks) { invalidateArt() }
                     2 -> SleepSheet.show(this, sleep, prefs)
                     3 -> Equalizer.show(this)
-                    4 -> SettingsSheet.show(this) { recreate() }
+                    4 -> startActivity(Intent(this, SettingsActivity::class.java))
                     5 -> { refreshLibrary(rescan = true); toast("Library refreshed") }
                     6 -> { player.pause(); toast("Playback stopped") }
                 }

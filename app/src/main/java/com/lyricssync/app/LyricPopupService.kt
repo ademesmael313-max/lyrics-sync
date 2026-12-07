@@ -266,7 +266,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
         linesView.setBadge("searching…")
         val duration = track.durationMs.takeIf { it > 0 } ?: player.durationMs
         Thread {
-            val found = LyricsFinder.lookup(track.title, track.subtitle, duration)
+            val found = LyricsFinder.lookup(track.title, track.subtitle, duration, prefs.estimateTiming)
             main.post {
                 fetching = false
                 if (player.current()?.id != track.id) return@post

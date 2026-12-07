@@ -382,7 +382,17 @@ object LyricsFinder {
      * Runs the whole lookup for one song. Network access is the caller's
      * decision; this method only reads.
      */
-    fun lookup(title: String, artist: String, durationMs: Long): FoundLyrics? {
+    fun lookup(
+        title: String,
+        artist: String,
+        durationMs: Long,
+        estimate: Boolean = true
+    ): FoundLyrics? {
+        fun timed(plain: String?, source: String): FoundLyrics? {
+            if (!estimate) return null
+            val text = plain?.let { estimateTiming(it, durationMs) } ?: return null
+            return FoundLyrics(text, source, fromNetwork = true)
+        }
         // 1. Exact LRCLIB record.
         val exact = httpGet(exactUrl(title, artist, durationMs))
         if (exact != null && !exact.trimStart().startsWith("[")) {
@@ -390,11 +400,7 @@ object LyricsFinder {
             if (score(hit, title, artist, durationMs) > 0) {
                 val timed = hit.synced?.let { syncedOnly(it) }
                 if (timed != null) return FoundLyrics(timed, "LRCLIB (synced)", fromNetwork = true)
-                hit.plain?.let { plain ->
-                    estimateTiming(plain, durationMs)?.let {
-                        return FoundLyrics(it, "LRCLIB (estimated timing)", fromNetwork = true)
-                    }
-                }
+                timed(hit.plain, "LRCLIB (estimated timing)")?.let { return it }
             }
         }
         // 2. Search, then take the closest hit.
@@ -404,11 +410,7 @@ object LyricsFinder {
             if (hit != null) {
                 val timed = hit.synced?.let { syncedOnly(it) }
                 if (timed != null) return FoundLyrics(timed, "LRCLIB (synced)", fromNetwork = true)
-                hit.plain?.let { plain ->
-                    estimateTiming(plain, durationMs)?.let {
-                        return FoundLyrics(it, "LRCLIB (estimated timing)", fromNetwork = true)
-                    }
-                }
+                timed(hit.plain, "LRCLIB (estimated timing)")?.let { return it }
             }
         }
         // 3. Plain-text fallback, timing estimated from the song length.
@@ -419,9 +421,7 @@ object LyricsFinder {
                 val plain = jsonString(body, "lyrics") ?: body.takeIf { !it.contains('{') }
                 if (plain != null) {
                     syncedOnly(plain)?.let { return FoundLyrics(it, "Lyrics.ovh", fromNetwork = true) }
-                    estimateTiming(plain, durationMs)?.let {
-                        return FoundLyrics(it, "Lyrics.ovh (estimated timing)", fromNetwork = true)
-                    }
+                    timed(plain, "Lyrics.ovh (estimated timing)")?.let { return it }
                 }
             }
         }

@@ -185,6 +185,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         title.text = track.title
         artist.text = track.subtitle
         album.text = track.album
+        album.visibility = if (prefs.showAlbumLine) View.VISIBLE else View.GONE
         origin.text = player.queue.origin.ifBlank { "Playing now" }
         playButton.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         shuffle.setColorFilter(if (player.queue.shuffleEnabled) colors.accent else colors.textSecondary)
