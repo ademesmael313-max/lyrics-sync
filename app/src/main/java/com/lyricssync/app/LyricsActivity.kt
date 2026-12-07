@@ -39,7 +39,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     private lateinit var player: PlayerController
     private lateinit var store: LyricsStore
     private lateinit var prefs: Prefs
-    private lateinit var syncView: SyncView
+    private lateinit var syncView: com.lyricssync.app.ui.SpotifyLyricsView
     private lateinit var titleView: TextView
     private lateinit var subtitleView: TextView
     private lateinit var playButton: ImageButton
@@ -54,6 +54,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     private var editing = false
     private var source = ""
     private var fetching = false
+    private var backdropKey: String? = null
+    private var firstBackdrop = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,8 +81,6 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                 ?.setStartDelay(90L)?.setDuration(320L)
                 ?.setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))?.start()
         }
-        syncView.autoFollow = prefs.followLyrics
-        syncView.wordByWord = prefs.lyricWordByWord
         syncView.scale = prefs.lyricScale
         applyBackdrop()
         renderControls()
@@ -150,7 +150,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
                     player.seekTo(progress.toLong())
-                    syncView.focusLine(Lrc.indexAt(lines, progress.toLong()), smooth = false)
+                    syncView.jumpTo(Lrc.indexAt(lines, progress.toLong()))
                 }
             }
 
@@ -158,10 +158,12 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             override fun onStopTrackingTouch(bar: SeekBar) { scrubbing = false }
         })
 
-        syncView.onLineTapped = tap@ { index ->
-            val line = lines.getOrNull(index) ?: return@tap
-            if (line.isTimed) player.seekTo(line.startMs)
-            showLineEditor(index)
+        // Spotify behaviour: a tap seeks, a long-press edits the line.
+        syncView.onSeekTo = seek@{ timeMs ->
+            if (timeMs >= 0L) {
+                player.seekTo(timeMs)
+                syncView.jumpTo(Lrc.indexAt(lines, timeMs))
+            }
         }
         syncView.onLineLongPressed = press@ { index ->
             val line = lines.getOrNull(index) ?: return@press
@@ -219,51 +221,42 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     // ----------------------------------------------------------------- online
 
-    /** Lyric background presets: artwork wash or a solid gradient. */
+    /**
+     * Background: unless the user picked a solid preset, the ambient view gets
+     * the blurred cover plus the dominant colour and cross-fades on track change.
+     */
     private fun applyBackdrop() {
-        val drawable = LyricOptionsSheet.backgroundDrawable(prefs)
         val root = findViewById<View>(R.id.syncRootLayout)
-        if (drawable != null) {
-            root.background = drawable
-        } else {
-            current()?.let { track ->
-                Artwork.load(this, track, 64) { bitmap ->
-                    val wrap = findViewById<View>(R.id.syncWash)
-                    if (bitmap != null) wrap?.background = Theme.gradient(
-                        Theme.darken(dominant(bitmap), 0.55f),
-                        Theme.colors(this).background
-                    )
-                }
+        val preset = LyricOptionsSheet.backgroundDrawable(prefs)
+        if (preset != null) {
+            root.background = preset
+            findViewById<View>(R.id.syncWash)?.visibility = View.GONE
+            return
+        }
+        root.setBackgroundColor(Theme.colors(this).background)
+        val ambient = findViewById<com.lyricssync.app.ui.AmbientBackdrop>(R.id.syncWash)
+        ambient.visibility = View.VISIBLE
+        val track = current() ?: return
+        val key = Artwork.key(track, 128)
+        if (key == backdropKey) return
+        backdropKey = key
+        // 128 px is plenty: the view blurs it down to 16 px anyway.
+        Artwork.load(this, track, 128) { bitmap ->
+            if (isFinishing || isDestroyed) return@load
+            if (bitmap == null) {
+                ambient.setArtwork(null)
+            } else if (firstBackdrop) {
+                ambient.setArtwork(bitmap)
+                firstBackdrop = false
+            } else {
+                ambient.crossFadeTo(bitmap)
             }
         }
-    }
-
-    /** Average colour of a cover, used for the "Artwork" backdrop. */
-    private fun dominant(bitmap: android.graphics.Bitmap): Int {
-        var r = 0L; var g = 0L; var b = 0L; var n = 0L
-        val stepX = (bitmap.width / 12).coerceAtLeast(1)
-        val stepY = (bitmap.height / 12).coerceAtLeast(1)
-        var y = 0
-        while (y < bitmap.height) {
-            var x = 0
-            while (x < bitmap.width) {
-                val pixel = bitmap.getPixel(x, y)
-                r += (pixel shr 16) and 0xFF
-                g += (pixel shr 8) and 0xFF
-                b += pixel and 0xFF
-                n++
-                x += stepX
-            }
-            y += stepY
-        }
-        if (n == 0L) return android.graphics.Color.DKGRAY
-        return android.graphics.Color.rgb((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
     }
 
     private fun current() = player.current()
 
     private fun renderControls() {
-        syncView.wordByWord = prefs.lyricWordByWord
         syncView.scale = prefs.lyricScale
         findViewById<ImageButton>(R.id.btnShuffle).setColorFilter(
             if (player.queue.shuffleEnabled) Theme.colors(this).accent else Theme.colors(this).textSecondary
@@ -285,7 +278,6 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             this,
             prefs,
             onChanged = {
-                syncView.wordByWord = prefs.lyricWordByWord
                 syncView.scale = prefs.lyricScale
                 applyBackdrop()
                 renderControls()
@@ -374,7 +366,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                         source = found.source
                         syncView.setLines(lines)
                         activeIndex = Lrc.indexAt(lines, player.positionMs)
-                        syncView.focusLine(activeIndex, smooth = false)
+                        syncView.jumpTo(activeIndex)
                         saveAll(quiet = true)
                         renderCounts(track)
                         toast("Lyrics found · ${found.source}")
@@ -500,7 +492,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         lines = updated.sortedWith(compareBy({ if (it.isTimed) 0 else 1 }, { if (it.isTimed) it.startMs else Long.MAX_VALUE }))
         syncView.setLines(lines)
         activeIndex = Lrc.indexAt(lines, player.positionMs)
-        syncView.focusLine(activeIndex, smooth = false)
+        syncView.jumpTo(activeIndex)
         saveAll(quiet = true)
     }
 
@@ -618,15 +610,10 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         // Seconds only: the millisecond clock read like a debug readout.
         clockView.text = Lrc.clockReadable(positionMs)
         durationView.text = if (durationMs > 0) Lrc.clockReadable(durationMs) else "--:--"
-        syncView.setPlayhead(positionMs)
+        // The view owns the binary-search lookup and the row springs.
+        syncView.setPosition(positionMs)
         seekBar.max = durationMs.toInt().coerceAtLeast(1)
         seekBar.progress = positionMs.toInt()
-        syncView.setProgress(if (durationMs > 0) positionMs.toFloat() / durationMs else 0f)
-        val index = Lrc.indexAt(lines, positionMs)
-        if (index != activeIndex) {
-            activeIndex = index
-            syncView.focusLine(index)
-        }
         findViewById<ImageButton>(R.id.btnPlay).setImageResource(
             if (playing) R.drawable.ic_pause else R.drawable.ic_play
         )

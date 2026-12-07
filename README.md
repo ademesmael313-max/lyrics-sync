@@ -152,7 +152,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-3.2.0-debug.apk
+adb install -r apk/lyrics-sync-3.3.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
@@ -171,6 +171,30 @@ Built to the reference player:
 - seek with `0:39 · 3:37` underneath, transport with a 76 dp cream circle play button, volume left, EQ right
 - shortcut row: `Queue` · `Lyrics` · `EQ`
 - a **pinned bottom bar** (small cover, title, seek, play) so transport stays reachable while the list scrolls
+
+## Spotify-style lyrics
+
+`ui/SpotifyLyricsView` replaces the karaoke canvas with a measured row list:
+
+- **Typography** — 30 sp sans-serif; the active line is pure `#FFFFFF` **bold and scaled 1.055×**, inactive
+  lines are `#60FFFFFF` normal weight and fade further with distance from the centre.
+- **Spring, not tween** — every row has its own position/velocity integrated per frame
+  (k = 190, c = 22), so a line grows into place with a slight settle. The colour cross-fade rides the same
+  spring value, so weight and brightness change together.
+- **Index** — binary search over `startMs` once per progress tick; the row springs are re-targeted only
+  when the active index actually changes.
+- **Auto-scroll** — a critically damped spring (k = 120, c = 24) glides the active row to the vertical
+  centre and never overshoots a line.
+- **Touch** — drag or flick takes over instantly (`requestDisallowInterceptTouchEvent`), row taps call
+  `onSeekTo(startMs)`, long-press still opens the line editor, and **3.2 s after release** the sheet
+  springs back to the active line.
+- Rows are measured at the *active* size so the surrounding lines never shuffle when one grows, and long
+  unbroken words are broken rather than clipped.
+
+`ui/AmbientBackdrop` is the background: the cover is downscaled to 96 px, blurred through a **16 px
+offscreen buffer** and stretched back with filtering (milliseconds, once per track), washed over a
+three-stop gradient of the dominant colour plus two radial blooms, with a 0.55 s cross-fade between
+tracks. A 28 % scrim keeps the type legible over bright artwork.
 
 ## Vinyl record
 
