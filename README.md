@@ -152,7 +152,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-3.3.0-debug.apk
+adb install -r apk/lyrics-sync-3.4.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
@@ -171,6 +171,19 @@ Built to the reference player:
 - seek with `0:39 · 3:37` underneath, transport with a 76 dp cream circle play button, volume left, EQ right
 - shortcut row: `Queue` · `Lyrics` · `EQ`
 - a **pinned bottom bar** (small cover, title, seek, play) so transport stays reachable while the list scrolls
+
+## Three-line popup lyric
+
+`ui/PopupLyricsView` draws the Musixmatch window instead of a single line: **past line at 20 %**, the
+current line crisp white and slightly larger, and the **next line at 40 %** as a teaser. On a line change
+the stack **rolls upward** (critically damped spring, k=210/c=26) while the new line gets a small
+emphasis spring, so the change reads as motion rather than a text swap. Type scales with the card
+(18 → 27 sp as it is dragged taller) and the whole loop stops once the roll settles.
+
+The card itself is now a real **glass** surface: `bg_popup_card` is a `layer-list` with a 24 dp frosted
+gradient (`#E6404652 → #EE1B1F26`) and a 1 dp `#3DFFFFFF` border inside a soft outer glow ring.
+**Drag the card down past 90 dp** and it shrinks into a **56 dp bubble** (`bg_popup_bubble`) that can be
+dragged anywhere and tapped to spring the card back. Tapping the words still expands to the full sheet.
 
 ## Spotify-style lyrics
 
@@ -265,9 +278,10 @@ reference has no stroke and no gradient, so the lyric reads as the only bright t
 
 | Part | Behaviour |
 |---|---|
-| Header (title · artist) | drag to move · tap to open the full lyric sheet |
+| Header (title · artist) | drag to move · tap to open the full lyric sheet · drag **down** to minimise |
 | ○ ring, ⋮ | sync-state marker and the overflow menu |
 | Lyric | bold, left-aligned, near-white; type steps 25 → 37 sp as the card grows, block vertically centred |
+| Lyric | three lines: past at 20 %, current crisp white, next at 40 % — rolls upward on each line change |
 | `A` (bottom-left) | step Small / Normal / Large with a confirmation toast |
 | ⬍ (bottom-centre) | drag up/down to resize freely, tap to tween between the short and tall shapes |
 | `+` (bottom-right) | look the lyrics up again |

@@ -91,7 +91,7 @@
             android:layout_marginTop="10dp"
             android:background="#1FFFFFFF" />
 
-        <com.lyricssync.app.LyricPopupView
+        <com.lyricssync.app.ui.PopupLyricsView
             android:id="@+id/popupLines"
             android:layout_width="match_parent"
             android:layout_height="0dp"

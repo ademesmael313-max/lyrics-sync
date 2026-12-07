@@ -18,6 +18,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -45,7 +46,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private lateinit var prefs: Prefs
     private lateinit var windowManager: WindowManager
     private lateinit var card: View
-    private lateinit var linesView: LyricPopupView
+    private lateinit var linesView: com.lyricssync.app.ui.PopupLyricsView
     private lateinit var titleView: TextView
     private lateinit var artistView: TextView
     private lateinit var spinner: ProgressBar
@@ -66,6 +67,11 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private var fetching = false
     private var closing = false
     private var minContentHeight = 0
+    private lateinit var bubbleView: ImageView
+    private var bubbleDownX = 0f
+    private var bubbleDownY = 0f
+    private var bubbleMoved = false
+
     private var maxContentHeight = 0
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -121,6 +127,8 @@ class LyricPopupService : Service(), PlayerController.Listener {
         cardRoot.findViewById<ImageButton>(R.id.popupAdd).setOnClickListener { refreshLyrics(manual = true) }
         cardRoot.findViewById<ImageButton>(R.id.popupMore).setOnClickListener { showMore() }
         cardRoot.findViewById<ImageButton>(R.id.popupTextOptions).setOnClickListener { cycleTextSize() }
+        // Musixmatch gestures: tap the words (or the header) to expand into the full
+        // sheet, drag the card down past a threshold to minimise to a bubble.
         linesView.setOnClickListener { openLyrics() }
 
         // The bubble under the card is 56 dp plus an 8 dp gap plus 4 dp of margin.
@@ -173,10 +181,17 @@ class LyricPopupService : Service(), PlayerController.Listener {
                         return true
                     }
                     MotionEvent.ACTION_UP -> {
-                        // A tap on the header (not a drag) opens the full lyric sheet.
-                        if (!dragging) openLyrics()
+                        val dropped = (event.rawY - touchDownY)
+                        if (!dragging) {
+                            openLyrics()
+                        } else if (dropped > dp(MINIMISE_DRAG_DP)) {
+                            // Dragged well down: shrink to a bubble instead of parking
+                            // the card over whatever is underneath.
+                            minimise()
+                        } else {
+                            prefs.cardY = params.y
+                        }
                         dragging = false
-                        prefs.cardY = params.y
                         return true
                     }
                 }
@@ -441,6 +456,53 @@ class LyricPopupService : Service(), PlayerController.Listener {
         }
     }
 
+    /** True while the card is parked as a small bubble at its last position. */
+    private var minimised = false
+
+    /**
+     * Shrinks the card into a 56 dp bubble at the same spot. Tapping the bubble
+     * restores the card; the bubble itself is draggable.
+     */
+    private fun minimise() {
+        if (minimised) return
+        minimised = true
+        val metrics = resources.displayMetrics
+        val bubble = dp(BUBBLE_DP)
+        params.width = bubble
+        params.height = bubble
+        params.x = (params.x + dp(BUBBLE_AREA_DP) / 2).coerceIn(0, metrics.widthPixels - bubble)
+        params.y = (params.y + dp(BUBBLE_AREA_DP) / 2).coerceIn(0, metrics.heightPixels - bubble)
+        cardRoot.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(140L)
+            .withEndAction {
+                cardRoot.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160L)
+                    .setInterpolator(android.view.animation.OvershootInterpolator(1.6f))
+                    .start()
+            }
+            .start()
+        card.visibility = View.GONE
+        bubbleView.visibility = View.VISIBLE
+        runCatching { windowManager.updateViewLayout(cardRoot, params) }
+        Toast.makeText(this, "Tap the bubble to bring the lyrics back", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Restores the card from the bubble with the same spring it arrived with. */
+    private fun expand() {
+        if (!minimised) return
+        minimised = false
+        val content = if (prefs.cardHeight > 0) prefs.cardHeight else dp(216)
+        params.width = (resources.displayMetrics.widthPixels * 0.94f).toInt()
+        params.height = content + dp(BUBBLE_AREA_DP)
+        params.x = (resources.displayMetrics.widthPixels * 0.03f).toInt()
+        params.y = prefs.cardY.coerceIn(0, resources.displayMetrics.heightPixels - params.height)
+        card.visibility = View.VISIBLE
+        bubbleView.visibility = View.GONE
+        cardRoot.scaleX = 0.8f
+        cardRoot.scaleY = 0.8f
+        cardRoot.animate().scaleX(1f).scaleY(1f).setDuration(200L)
+            .setInterpolator(android.view.animation.OvershootInterpolator(1.4f)).start()
+        runCatching { windowManager.updateViewLayout(cardRoot, params) }
+    }
+
     /**
      * Animated jump between the two shapes in the screenshots: a short card that
      * shows about three lines, and a tall one that shows five or more.
@@ -567,6 +629,12 @@ class LyricPopupService : Service(), PlayerController.Listener {
 
         /** Height reserved under the card for the round × bubble, in dp. */
         private const val BUBBLE_AREA_DP = 68
+
+        /** Diameter of the minimised bubble. */
+        private const val BUBBLE_DP = 56
+
+        /** How far the card must be dragged down before it minimises. */
+        private const val MINIMISE_DRAG_DP = 90
 
         fun start(context: Context) {
             val intent = Intent(context, LyricPopupService::class.java)
