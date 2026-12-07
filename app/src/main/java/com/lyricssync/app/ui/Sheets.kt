@@ -15,6 +15,7 @@ import android.widget.ListView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import com.lyricssync.app.LyricPopupService
 import com.lyricssync.app.PlayerActivity
 import com.lyricssync.app.R
 import com.lyricssync.app.media.Track
@@ -359,6 +360,58 @@ object SettingsSheet {
             }
         }
 
+        val onlineLyricsRow = content.findViewById<TextView>(R.id.settingsOnlineLyrics)
+        fun renderOnlineLyrics() {
+            onlineLyricsRow.text = (if (prefs.onlineLyrics) "✓ " else "○ ") + "Fetch timed lyrics online"
+            onlineLyricsRow.setTextColor(if (prefs.onlineLyrics) Theme.colors(activity).accent else Theme.colors(activity).textSecondary)
+        }
+        renderOnlineLyrics()
+        onlineLyricsRow.setOnClickListener {
+            if (prefs.onlineLyrics) {
+                prefs.onlineLyrics = false
+                renderOnlineLyrics()
+            } else {
+                AlertDialog.Builder(activity)
+                    .setTitle("Fetch lyrics online?")
+                    .setMessage(
+                        "When a song has no local .lrc, Lyrics Sync will ask LRCLIB and public .lrc mirrors " +
+                            "for timed lyrics. Only the title, artist and length are sent; the result is " +
+                            "saved on this device. You can turn this off at any time."
+                    )
+                    .setNegativeButton("Keep offline", null)
+                    .setPositiveButton("Turn on") { _, _ ->
+                        prefs.onlineLyrics = true
+                        renderOnlineLyrics()
+                    }
+                    .show()
+            }
+        }
+
+        val popupRow = content.findViewById<TextView>(R.id.settingsLyricPopup)
+        fun renderPopup() {
+            popupRow.text = (if (prefs.lyricPopup) "✓ " else "○ ") + "Floating lyric card"
+            popupRow.setTextColor(if (prefs.lyricPopup) Theme.colors(activity).accent else Theme.colors(activity).textSecondary)
+        }
+        renderPopup()
+        popupRow.setOnClickListener {
+            val on = LyricPopupService.toggle(activity)
+            renderPopup()
+            if (on) {
+                val canDraw = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M ||
+                    android.provider.Settings.canDrawOverlays(activity)
+                if (!canDraw) {
+                    runCatching {
+                        activity.startActivity(
+                            Intent(
+                                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                android.net.Uri.parse("package:" + activity.packageName)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
         content.findViewById<TextView>(R.id.settingsLibraryInfo).text =
             "Library index: ${prefs.playlistNames().size} playlists · ${prefs.bookmarks().size} bookmarks\n" +
                 "Music access: " + (if (Prefs(activity).themeMode >= 0) "controls whether your songs appear" else "")
@@ -367,7 +420,8 @@ object SettingsSheet {
             (activity as? PlayerActivity)?.recreate()
         }
         content.findViewById<TextView>(R.id.settingsAbout).text =
-            "Lyrics Sync Player 2.0\nNo ads · no accounts · no network permission.\n" +
+            "Lyrics Sync Player 2.2\nNo ads · no accounts. Works fully offline;\n" +
+                "online artwork and lyrics are opt-in.\n" +
                 "Your queue, playlists and lyrics live on this device."
         Sheets.show(activity, content, 0.82f)
     }

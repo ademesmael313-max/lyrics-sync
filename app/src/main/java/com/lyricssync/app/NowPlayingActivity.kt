@@ -105,6 +105,10 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         findViewById<View>(R.id.npLyrics).setOnClickListener {
             startActivity(Intent(this, LyricsActivity::class.java))
         }
+        findViewById<View>(R.id.npLyrics).setOnLongClickListener {
+            startActivity(Intent(this, LyricsActivity::class.java).putExtra(LyricsActivity.EXTRA_FIND, true))
+            true
+        }
         findViewById<View>(R.id.npEqualizer).setOnClickListener { Equalizer.show(this) }
 
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {

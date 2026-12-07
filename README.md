@@ -5,7 +5,8 @@ no network use unless you switch it on yourself. It browses your device library,
 foreground service with lockscreen/notification controls, finds cover art automatically, and keeps the
 original **tap-to-stamp lyrics** feature attached to the real player.
 
-Open the folder in **Android Studio** and press Run — the project has zero third-party dependencies.
+Open the folder in **Android Studio** and press Run — the app itself has zero third-party dependencies
+(the only test dependency is JUnit, for the JVM unit tests).
 
 ## Player features
 
@@ -22,7 +23,8 @@ Open the folder in **Android Studio** and press Run — the project has zero thi
 | **Equalizer** | Device equalizer exposed as vertical band sliders with presets |
 | **Themes** | Dark, pure black (AMOLED) and light, plus four accent colours |
 | **Background playback** | Foreground service + `MediaSession`: notification, lockscreen, Bluetooth and Android Auto controls, audio-focus ducking, pause on headphone unplug |
-| **Lyrics** | A `.lrc` next to the audio file is detected automatically; the lyric sheet follows the playing song and can stamp/nudge/import/export |
+| **Lyrics** | A `.lrc` next to the audio file is detected automatically; the lyric sheet follows the playing song, can stamp/nudge/import/export, and can fetch timed lyrics online |
+| **Floating lyrics** | A draggable lyric card on top of other apps, like Musixmatch: current line bright, next line dimmed, progress rail, auto-advancing second by second |
 | **Album artwork** | Automatic cover discovery per album, per-album cover manager, optional online lookup |
 
 **Offline by default** — the app works fully with no network. The only network code is the optional
@@ -54,6 +56,47 @@ with **Choose image / Clear / Use embedded** actions. Clearing falls back to the
 the Cover Art Archive (`front-500`), one request at a time with a short pause between lookups. Requests
 carry only the artist/album/track names. Leaving the toggle off means the app never touches the network.
 
+## Automatic lyrics (online)
+
+**Local is still first.** A sibling `.lrc` wins, then the copy the app saved earlier — no network at
+all in that path. Online lookup only runs when you turn it on in **Settings → Lyrics** (or accept the
+prompt shown by *Find lyrics*).
+
+When it runs, `lrc/LyricsFinder.kt` asks, in order:
+
+1. **LRCLIB exact** — `GET lrclib.net/api/get?track_name=…&artist_name=…&duration=…`, matched against
+   the track's real length so remixes and covers don't collide.
+2. **LRCLIB search** — `api/search?q=…`, then every hit is scored: title match, artist match, duration
+   within 2 s / 5 s / 12 s. Best score wins; instrumentals are skipped.
+3. **Lyrics.ovh** — plain text for songs LRCLIB lacks.
+
+Song names are cleaned first (`Song (Remastered 2011) [Official Video] - Live` → `Song`), accents are
+folded, and only timed lines are kept. The result is saved next to the audio file **and** in the app's
+own store with its source label, so the second run is offline and instant.
+
+**Second by second:** the sheet and the floating card both drive off `Lrc.indexAt(lines, positionMs)`
+against the player's playhead, refreshed every ~160 ms — the highlighted line changes exactly when its
+timestamp is reached, the same way the lyrics view works with a hand-written `.lrc`.
+
+If a source only has plain text, the lines are spread evenly across the song length (6 % intro, 90 %
+body) and the sheet labels them **"estimated timing"** instead of pretending they are synced.
+
+## Floating lyric card (Musixmatch style)
+
+*Floating lyrics* in the lyric sheet (long-press the lyric button on Now Playing too, or Settings →
+Lyrics) starts `LyricPopupService`:
+
+- a `TYPE_APPLICATION_OVERLAY` card — drag it anywhere by its handle, tap the words to open the full
+  sheet, `×` to close, the search icon to look the lyrics up again;
+- current line large and bright, the next line dimmed underneath, thin progress rail with the accent;
+- a "specialUse" foreground service with a silent, minimal notification so Android keeps it alive;
+- needs **Display over other apps**; the app sends you to that system screen the first time and the
+  card simply doesn't appear if you decline.
+
+Both features are opt-in, disclosed in-app, and can be switched off at any time. The app never sends
+anything except the song title, artist and length during a lyrics lookup, and the album/artist/album
+names during an artwork lookup.
+
 ## Project layout
 
 ```
@@ -66,6 +109,9 @@ app/src/main/java/com/lyricssync/app/
   LyricsStore.kt             lyric documents on disk
   demo/DemoContent.kt        synthesised demo tracks (WAV) so a fresh install plays something
   lrc/Lrc.kt                 LRC parser / writer / index lookup (pure Kotlin)
+  lrc/LyricsFinder.kt        online timed-lyrics lookup: LRCLIB, scoring, timing estimation
+  LyricPopupService.kt       floating lyric card over other apps
+  LyricPopupView.kt          the two-line lyric strip it draws
   media/Track.kt             Track model + MediaStore row mapping
   media/MediaRepository.kt   MediaStore queries, imports, sibling .lrc/cover lookup
   art/ArtStore.kt            assigned covers on disk, folder-image and tag-art discovery
@@ -90,7 +136,7 @@ apk/                                   prebuilt signed debug APK
 
 ```bash
 ./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
-./gradlew :app:testDebugUnitTest    # 40 JVM tests: LRC engine, queue rules, media mapping, artwork rules
+./gradlew :app:testDebugUnitTest    # 52 JVM tests: LRC engine, queue rules, media mapping, artwork and lyric-lookup rules
 ./gradlew :app:assembleRelease      # unsigned; sign with your own keystore to ship
 ```
 
@@ -101,7 +147,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-2.1.0-debug.apk
+adb install -r apk/lyrics-sync-2.2.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
@@ -117,6 +163,8 @@ your own keystore.
    lyrics and tap **Stamp line** as each line starts.
 4. Long-press any song for play-next, queue, playlists, bookmarks and file info.
 5. Covers are found automatically; open *Album artwork…* to fix or clear one.
+6. No `.lrc` for a song? Tap **Find lyrics** in the lyric sheet (or the magnifier in the floating card)
+   to fetch timed lyrics; tap **Floating lyrics** to keep them on screen over other apps.
 
 ## Lyrics file format
 

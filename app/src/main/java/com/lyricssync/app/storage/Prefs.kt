@@ -74,6 +74,16 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(KEY_ONLINE_ART, false)
         set(value) = prefs.edit().putBoolean(KEY_ONLINE_ART, value).apply()
 
+    /** Fetch lyrics for the playing song from the internet (opt-in). */
+    var onlineLyrics: Boolean
+        get() = prefs.getBoolean(KEY_ONLINE_LYRICS, false)
+        set(value) = prefs.edit().putBoolean(KEY_ONLINE_LYRICS, value).apply()
+
+    /** Keep the Musixmatch-style floating lyrics card over other apps. */
+    var lyricPopup: Boolean
+        get() = prefs.getBoolean(KEY_LYRIC_POPUP, false)
+        set(value) = prefs.edit().putBoolean(KEY_LYRIC_POPUP, value).apply()
+
     /** Album key -> art file name inside the album-art folder. */
     fun artFor(albumKey: String): String? = prefs.getString("art:$albumKey", null)
 
@@ -146,6 +156,8 @@ class Prefs(context: Context) {
         const val KEY_BOOKMARKS = "bookmarks"
         const val KEY_AUTO_ART = "auto_art"
         const val KEY_ONLINE_ART = "online_art"
+        const val KEY_ONLINE_LYRICS = "online_lyrics"
+        const val KEY_LYRIC_POPUP = "lyric_popup"
         const val KEY_PLAYLISTS = "playlists"
     }
 }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.lyricssync.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "2.1.0"
+        versionCode = 4
+        versionName = "2.2.0"
     }
 
     buildTypes {
@@ -50,4 +50,7 @@ android {
 // Intentionally no dependencies: the app is built only on the Android framework,
 // which keeps the APK tiny and Gradle sync fast even on a slow connection.
 dependencies {
+    // JVM-only: the unit tests (LRC rules, queue rules, artwork and lyric-lookup
+    // rules) run on the desktop JVM, never shipped in the APK.
+    testImplementation("junit:junit:4.13.2")
 }
