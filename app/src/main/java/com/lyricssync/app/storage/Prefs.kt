@@ -126,6 +126,11 @@ class Prefs(context: Context) {
         get() = prefs.getInt(KEY_CARD_Y, 0)
         set(value) = prefs.edit().putInt(KEY_CARD_Y, value).apply()
 
+    /** Height of the floating lyric card in pixels, restored on reopen. */
+    var cardHeight: Int
+        get() = prefs.getInt(KEY_CARD_HEIGHT, 0)
+        set(value) = prefs.edit().putInt(KEY_CARD_HEIGHT, value).apply()
+
     /** Player volume, 0..1, restored between launches. */
     var volume: Float
         get() = prefs.getFloat(KEY_VOLUME, 1f)
@@ -276,6 +281,7 @@ class Prefs(context: Context) {
         const val KEY_TRACK_COUNT = "track_count"
         const val KEY_VOLUME = "volume"
         const val KEY_CARD_Y = "card_y"
+        const val KEY_CARD_HEIGHT = "card_height"
         const val KEY_WORD_BY_WORD = "word_by_word"
         const val KEY_LYRIC_FONT = "lyric_font"
         const val KEY_LYRIC_BG = "lyric_bg"
