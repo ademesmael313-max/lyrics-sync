@@ -62,6 +62,32 @@ class Prefs(context: Context) {
         get() = prefs.getInt(KEY_SLEEP_SONGS, 0)
         set(value) = prefs.edit().putInt(KEY_SLEEP_SONGS, value).apply()
 
+    // ---------------------------------------------------------- album art
+
+    /** Master switch for automatic artwork lookup. */
+    var autoArt: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_ART, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_ART, value).apply()
+
+    /** Allow a look-up on the internet for albums with no local artwork. */
+    var onlineArt: Boolean
+        get() = prefs.getBoolean(KEY_ONLINE_ART, false)
+        set(value) = prefs.edit().putBoolean(KEY_ONLINE_ART, value).apply()
+
+    /** Album key -> art file name inside the album-art folder. */
+    fun artFor(albumKey: String): String? = prefs.getString("art:$albumKey", null)
+
+    fun setArt(albumKey: String, fileName: String?) {
+        val editor = prefs.edit()
+        if (fileName == null) editor.remove("art:$albumKey") else editor.putString("art:$albumKey", fileName)
+        editor.apply()
+    }
+
+    fun artAssignments(): Map<String, String> =
+        prefs.all.filterKeys { it.startsWith("art:") }
+            .mapNotNull { (key, value) -> (value as? String)?.let { key.removePrefix("art:") to it } }
+            .toMap()
+
     // ------------------------------------------------------------ bookmarks
 
     /** "uri\nuri" set of bookmarked tracks. */
@@ -118,6 +144,8 @@ class Prefs(context: Context) {
         const val KEY_SLEEP_MIN = "sleep_min"
         const val KEY_SLEEP_SONGS = "sleep_songs"
         const val KEY_BOOKMARKS = "bookmarks"
+        const val KEY_AUTO_ART = "auto_art"
+        const val KEY_ONLINE_ART = "online_art"
         const val KEY_PLAYLISTS = "playlists"
     }
 }

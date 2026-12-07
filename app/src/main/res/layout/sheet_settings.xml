@@ -64,6 +64,50 @@
             android:textSize="11sp"
             android:textAllCaps="true"
             android:letterSpacing="0.1"
+            android:text="Artwork" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_input"
+            android:tag="input"
+            android:layout_marginTop="8dp"
+            android:padding="14dp">
+
+            <TextView
+                android:id="@+id/settingsAutoArt"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                android:text="✓ Add album art automatically" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="4dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp"
+                android:text="Looks in your folders and inside the audio files for covers." />
+
+            <Button
+                android:id="@+id/settingsArtwork"
+                style="@style/Button.Ghost"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Manage album artwork" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="22dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp"
+            android:textAllCaps="true"
+            android:letterSpacing="0.1"
             android:text="Library" />
 
         <LinearLayout

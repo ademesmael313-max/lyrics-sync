@@ -19,6 +19,8 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
+import com.lyricssync.app.art.ArtScanner
+import com.lyricssync.app.art.ArtStore
 import com.lyricssync.app.demo.DemoContent
 import com.lyricssync.app.lrc.Lrc
 import com.lyricssync.app.media.MediaRepository
@@ -28,6 +30,8 @@ import com.lyricssync.app.player.PlayerController
 import com.lyricssync.app.player.RepeatMode
 import com.lyricssync.app.player.SleepTimer
 import com.lyricssync.app.storage.Prefs
+import com.lyricssync.app.ui.Artwork
+import com.lyricssync.app.ui.ArtworkSheet
 import com.lyricssync.app.ui.EntryAdapter
 import com.lyricssync.app.ui.Grouping
 import com.lyricssync.app.ui.Headers
@@ -198,8 +202,52 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 }
                 if (player.queue.isEmpty) restoreQueue()
                 renderMiniPlayer()
+                if (prefs.autoArt) runArtPass()
             }
         }
+    }
+
+    /**
+     * Automatic artwork pass. Runs quietly after the library loads: shares a
+     * cover between folders that belong to the same album, fills in whatever is
+     * missing on disk, and (only when enabled) asks the internet.
+     */
+    private fun runArtPass() {
+        if (artPassRunning || tracks.isEmpty()) return
+        artPassRunning = true
+        worker.execute {
+            var changed = false
+            val grouped = tracks.groupBy { it.albumKey }
+            for ((key, songs) in grouped) {
+                if (ArtStore.assignedFile(this, key) != null) continue
+                // Another folder of the same album may already have a cover.
+                val borrowed = songs.firstNotNullOfOrNull { song ->
+                    tracks.firstOrNull {
+                        it.albumKey == key && ArtStore.bestLocalFile(this, it) != null
+                    }?.let { ArtStore.bestLocalFile(this, it) }
+                }
+                val cover = ArtScanner.findLocalCover(this, songs) ?: borrowed ?: continue
+                if (ArtStore.assign(this, key, cover) != null) changed = true
+            }
+            if (changed) Artwork.clearMemory()
+            runOnUiThread {
+                artPassRunning = false
+                if (changed) {
+                    renderMiniPlayer()
+                    invalidateArt()
+                }
+            }
+        }
+    }
+
+    /** Re-binds list rows so freshly assigned covers appear without a reload. */
+    private fun invalidateArt() {
+        Artwork.clearMemory()
+        (host.getChildAt(0) as? android.widget.FrameLayout)?.let { screen ->
+            screen.findViewById<android.widget.ListView>(android.R.id.list)?.invalidateViews()
+        }
+        currentScreen?.listView?.invalidateViews()
+        renderMiniPlayer()
     }
 
     private fun importedTracks(): List<Track> {
@@ -437,6 +485,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private fun showMainMenu(anchor: View) {
         val options = arrayListOf(
             "Import audio file…",
+            "Album artwork…",
             "Sleep timer",
             "Equalizer",
             "Settings",
@@ -448,11 +497,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             .setItems(options.toTypedArray()) { _, index ->
                 when (index) {
                     0 -> launchImport()
-                    1 -> SleepSheet.show(this, sleep, prefs)
-                    2 -> Equalizer.show(this)
-                    3 -> SettingsSheet.show(this) { recreate() }
-                    4 -> { refreshLibrary(rescan = true); toast("Library refreshed") }
-                    5 -> { player.pause(); toast("Playback stopped") }
+                    1 -> ArtworkSheet.show(this, tracks) { invalidateArt() }
+                    2 -> SleepSheet.show(this, sleep, prefs)
+                    3 -> Equalizer.show(this)
+                    4 -> SettingsSheet.show(this) { recreate() }
+                    5 -> { refreshLibrary(rescan = true); toast("Library refreshed") }
+                    6 -> { player.pause(); toast("Playback stopped") }
                 }
             }
             .show()
@@ -460,6 +510,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     private var pendingImport: (() -> Unit)? = null
     private var loadingLibrary = false
+    private var artPassRunning = false
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private fun launchImport() {
@@ -473,6 +524,13 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == ArtworkSheet.REQ_PICK) {
+            if (resultCode == RESULT_OK) {
+                ArtworkSheet.handlePicked(this, data)
+                invalidateArt()
+            }
+            return
+        }
         if (requestCode != REQ_IMPORT || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         val copied = runCatching {
@@ -610,6 +668,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             super.onBackPressed()
         }
     }
+
+    /** Library snapshot for other screens (settings, artwork manager). */
+    fun libraryTracks(): List<Track> = tracks
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 

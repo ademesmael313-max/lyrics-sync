@@ -16,6 +16,10 @@ data class Track(
     val year: Int = 0,
     val hasLyricsTag: Boolean = false
 ) {
+    /** Stable per-album key: real albums by id, loose files by folder. */
+    val albumKey: String
+        get() = if (albumId > 0L) "id:$albumId" else "folder:" + folder.substringBeforeLast('/')
+
     /** Text used by the search box. */
     val searchKey: String by lazy {
         (title + " " + artist + " " + album + " " + folder).lowercase(Locale.US)

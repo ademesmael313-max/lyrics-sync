@@ -30,6 +30,7 @@ object TrackSheet {
             "Add to queue",
             "Add to playlist…",
             "Play with lyrics",
+            "Album artwork…",
             "Sleep timer",
             if (prefs.isBookmarked(track)) "Remove bookmark" else "Bookmark"
         )
@@ -44,6 +45,7 @@ object TrackSheet {
                     "Add to queue" -> { player.append(listOf(track)); toast(activity, "Added to queue") }
                     "Add to playlist…" -> addToPlaylist(activity, track, prefs)
                     "Play with lyrics" -> activity.startActivity(Intent(activity, LyricsActivity::class.java))
+                    "Album artwork…" -> ArtworkSheet.pickCover(activity, track.albumKey, listOf(track)) {}
                     "Sleep timer" -> SleepSheet.show(activity, sleep, prefs)
                     "Bookmark", "Remove bookmark" -> {
                         val added = prefs.toggleBookmark(track)
