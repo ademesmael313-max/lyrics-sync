@@ -152,7 +152,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-3.1.0-debug.apk
+adb install -r apk/lyrics-sync-3.2.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
@@ -164,13 +164,30 @@ your own keystore.
 Built to the reference player:
 
 - header collapse chevron · **queue capsule** (`Songs`) · overflow
-- **plain square cover** — no rounding, no clipping; it is sized to the content width instead of being
-  clamped to half the screen height (that clamp is what made covers letterbox and stretch)
+- **spinning vinyl record** (`ui/VinylView`) — the cover sits on the label and the whole disc turns while
+  playing; the tonearm drops onto the groove and lifts when paused
 - centred title / artist / album
 - one action row of dark rounded squares: favourite · info · ＋ · ⋮ —— then **repeat** (off/queue/song) and shuffle
 - seek with `0:39 · 3:37` underneath, transport with a 76 dp cream circle play button, volume left, EQ right
 - shortcut row: `Queue` · `Lyrics` · `EQ`
 - a **pinned bottom bar** (small cover, title, seek, play) so transport stays reachable while the list scrolls
+
+## Vinyl record
+
+`ui/VinylView` is a single custom `View` that draws a record (grooves, specular sheen, edge ring, artwork
+on the label, spindle) plus a tonearm, and owns its own physics:
+
+| Behaviour | Implementation |
+|---|---|
+| Continuous rotation | 33⅓ rpm ≈ 3.49 rad/s, spun by elapsed time — never a fixed per-frame step, so 60 Hz and 120 Hz panels turn at the same speed |
+| Inertia on pause | angular velocity decays with a first-order friction term (~1.5 s coast) and snaps to zero below 0.015 rad/s |
+| Motor spool-up | accelerating from rest uses a faster constant (2.6/s) than coasting, so play feels like a motor catching |
+| Tonearm | underdamped spring to engage (settles with a small overshoot), stiffer and critically damped to park, so it lifts smoothly |
+| Frame rate | `postInvalidateOnAnimation` (vsync-aligned), drawn on the hardware layer, with **all** geometry, clip paths and shaders cached — shaders rebuild only when the arm actually moves |
+| No leaks | the frame runnable is removed in `onDetachedFromWindow` and on hidden/backgrounded windows; the loop stops as soon as the platter is idle and the arm is at rest, so an idle screen costs nothing |
+
+`setImmediate(playing)` restores the state on screen entry (a track change should not visibly rewind the
+platter); `start()` / `pause()` run the real animation from `onStateChanged`.
 
 ## Song info
 

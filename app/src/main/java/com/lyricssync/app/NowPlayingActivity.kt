@@ -51,6 +51,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private lateinit var barSeek: SeekBar
     private lateinit var barPlay: ImageButton
     private lateinit var repeatButton: ImageButton
+    private lateinit var vinyl: com.lyricssync.app.ui.VinylView
 
     private var scrubbing = false
     private var lastTrackKey: String? = null
@@ -87,6 +88,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         barSeek = findViewById(R.id.npBarSeek)
         barPlay = findViewById(R.id.npBarPlay)
         repeatButton = findViewById(R.id.npRepeat)
+        vinyl = findViewById(R.id.npVinyl)
 
         // Glass lyric pill on the artwork plus a large tap target on the cover.
         findViewById<View>(R.id.npLyricPill).setOnClickListener { openLyrics() }
@@ -111,6 +113,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
         findViewById<View>(R.id.npCollapse).setOnClickListener { finish() }
         findViewById<View>(R.id.npOverflow).setOnClickListener { current()?.let { showOptions(it) } }
+        vinyl.setOnClickListener { current()?.let { showCoverActions(it) } }
         findViewById<View>(R.id.npArt).setOnClickListener { current()?.let { showCoverActions(it) } }
         findViewById<View>(R.id.npArt).setOnLongClickListener {
             openLyrics()
@@ -301,6 +304,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         shuffle.setColorFilter(if (player.queue.shuffleEnabled) colors.accent else colors.textSecondary)
         renderRepeat()
         renderLike()
+        // The platter follows playback: spinning while playing, coasting down when paused.
+        vinyl.setImmediate(player.isPlaying)
 
         val key = Artwork.key(track, 1024)
         if (forceArt || key != lastTrackKey) {
@@ -310,6 +315,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
                 art.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(110L).start()
                 art.postDelayed({
                     art.setImageBitmap(bitmap)
+                    vinyl.setArt(bitmap)
                     art.animate().alpha(if (bitmap == null) 0f else 1f)
                         .scaleX(1f).scaleY(1f).setDuration(240L).start()
                 }, 90L)
@@ -386,6 +392,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     override fun onStateChanged(playing: Boolean) {
         playButton.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         barPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        if (playing) vinyl.start() else vinyl.pause()
     }
 
     override fun onProgress(positionMs: Long, durationMs: Long) = updateProgress()

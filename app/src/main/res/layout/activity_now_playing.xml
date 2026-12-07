@@ -76,20 +76,25 @@
                     android:contentDescription="More" />
             </LinearLayout>
 
-            <!-- Artwork: a plain square, no rounding, as in the reference -->
+            <!-- Artwork: the spinning record, which also carries the cover -->
             <FrameLayout
                 android:id="@+id/npArtFrame"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_marginTop="18dp">
 
+                <com.lyricssync.app.ui.VinylView
+                    android:id="@+id/npVinyl"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+
+                <!-- The cover stays available for the tap-to-change-cover gesture -->
                 <ImageView
                     android:id="@+id/npArt"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
+                    android:layout_width="1dp"
+                    android:layout_height="1dp"
                     android:adjustViewBounds="false"
                     android:scaleType="fitCenter"
-                    android:background="@drawable/bg_art_placeholder"
                     android:contentDescription="Album art" />
 
                 <!-- Glass lyric pill on the cover's bottom-right corner -->
