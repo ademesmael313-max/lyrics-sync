@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lyrics Sync</string>
+    <string name="library">Library</string>
+    <string name="tagline">Stamp every line to the beat.</string>
+    <string name="new_song">New song</string>
+    <string name="edit_lyrics">Edit lyrics</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="cancel">Cancel</string>
+    <string name="stamp_line">Stamp line</string>
+    <string name="stamp">Stamp</string>
+    <string name="tap_lyric">Tap a lyric line in the sheet to jump the playhead.</string>
+    <string name="sync_title">Sync</string>
+    <string name="library_empty">Your library is empty.\nCreate a song and paste its lyrics to start syncing.</string>
+    <string name="attach_audio">Attach audio</string>
+    <string name="import_lrc">Import .lrc</string>
+    <string name="export_lrc">Export .lrc</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="demo_song">Song</string>
+</resources>
