@@ -340,6 +340,25 @@ object SettingsSheet {
         }
         rebuild()
 
+        val autoArtRow = content.findViewById<TextView>(R.id.settingsAutoArt)
+        fun renderArtRow() {
+            autoArtRow.text = (if (prefs.autoArt) "✓ " else "○ ") + "Add album art automatically"
+            autoArtRow.setTextColor(if (prefs.autoArt) Theme.colors(activity).accent else Theme.colors(activity).textSecondary)
+        }
+        renderArtRow()
+        autoArtRow.setOnClickListener {
+            prefs.autoArt = !prefs.autoArt
+            renderArtRow()
+        }
+        content.findViewById<View>(R.id.settingsArtwork).setOnClickListener {
+            val tracks = (activity as? PlayerActivity)?.libraryTracks().orEmpty()
+            if (tracks.isEmpty()) {
+                Toast.makeText(activity, "No songs loaded yet", Toast.LENGTH_SHORT).show()
+            } else {
+                ArtworkSheet.show(activity, tracks) { }
+            }
+        }
+
         content.findViewById<TextView>(R.id.settingsLibraryInfo).text =
             "Library index: ${prefs.playlistNames().size} playlists · ${prefs.bookmarks().size} bookmarks\n" +
                 "Music access: " + (if (Prefs(activity).themeMode >= 0) "controls whether your songs appear" else "")

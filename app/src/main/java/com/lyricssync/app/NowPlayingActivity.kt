@@ -17,6 +17,7 @@ import com.lyricssync.app.player.RepeatMode
 import com.lyricssync.app.player.SleepTimer
 import com.lyricssync.app.storage.Prefs
 import com.lyricssync.app.ui.Artwork
+import com.lyricssync.app.ui.ArtworkSheet
 import com.lyricssync.app.ui.ColorPalette
 import com.lyricssync.app.ui.Equalizer
 import com.lyricssync.app.ui.QueueSheet
@@ -76,6 +77,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
         findViewById<View>(R.id.npCollapse).setOnClickListener { finish() }
         findViewById<View>(R.id.npOverflow).setOnClickListener { current()?.let { showOptions(it) } }
+        findViewById<View>(R.id.npArt).setOnClickListener { current()?.let { showCoverActions(it) } }
         playButton.setOnClickListener { PlaybackService.start(this); player.toggle() }
         findViewById<View>(R.id.npNext).setOnClickListener { player.next() }
         findViewById<View>(R.id.npPrevious).setOnClickListener { player.previous() }
@@ -127,6 +129,40 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     }
 
     private fun current(): Track? = player.current()
+
+    /** Long-press/tap on the artwork offers to replace it for the whole album. */
+    private fun showCoverActions(track: Track) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle(track.album)
+            .setItems(
+                arrayOf("Choose album cover…", "Clear cover", "Use art from the audio file")
+            ) { _, index ->
+                when (index) {
+                    0 -> ArtworkSheet.pickCover(this, track.albumKey, listOf(track)) { refreshArt() }
+                    1 -> {
+                        com.lyricssync.app.art.ArtStore.clear(this, track.albumKey)
+                        Artwork.clearMemory()
+                        refreshArt()
+                    }
+                    2 -> {
+                        val embedded = com.lyricssync.app.art.ArtStore.embeddedPicture(this, track)
+                        if (embedded == null) {
+                            toast("No picture inside this file")
+                        } else {
+                            com.lyricssync.app.art.ArtStore.store(this, track.albumKey, embedded)
+                            Artwork.clearMemory()
+                            refreshArt()
+                        }
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun refreshArt() {
+        lastTrackKey = null
+        render(forceArt = true)
+    }
 
     private fun showOptions(track: Track) {
         val sleep = SleepTimer { player.pause() }
@@ -221,6 +257,14 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     override fun onProgress(positionMs: Long, durationMs: Long) = updateProgress()
 
     override fun onQueueChanged() = render()
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == ArtworkSheet.REQ_PICK && resultCode == RESULT_OK) {
+            ArtworkSheet.handlePicked(this, data)
+            refreshArt()
+        }
+    }
 
     override fun onResume() {
         super.onResume()

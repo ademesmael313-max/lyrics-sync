@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
+import com.lyricssync.app.art.ArtStore
 import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.media.Track
 import java.io.File
@@ -61,9 +62,28 @@ object Artwork {
         }
     }
 
-    fun key(track: Track, sizePx: Int): String = "${track.albumId}:${track.uri}:$sizePx"
+    /** Cache key; includes the assigned-art marker so new covers show up immediately. */
+    fun key(track: Track, sizePx: Int): String {
+        val assigned = try {
+            PrefsHolder.version
+        } catch (t: Throwable) {
+            0
+        }
+        return "${track.albumId}:${track.uri}:$sizePx:$assigned"
+    }
 
+    /**
+     * Resolution order: art the user picked for the album, then a cover file in
+     * the album folder, then the system provider and finally embedded art.
+     */
     private fun decode(context: Context, track: Track, sizePx: Int): Bitmap? {
+        ArtStore.loadAssigned(context, track, sizePx)?.let { return it }
+
+        ArtStore.bestLocalFile(context, track)?.let { file ->
+            val fromDisk = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+            if (fromDisk != null) return scale(fromDisk, sizePx)
+        }
+
         val albumUri = MediaRepository.albumArtUri(track.albumId)
         if (albumUri != null) {
             val fromProvider = runCatching {
@@ -106,6 +126,13 @@ object Artwork {
     fun clearMemory() {
         cache.evictAll()
         missing.clear()
+        PrefsHolder.version++
+    }
+
+    /** Bumped whenever art changes so stale negative lookups are not reused. */
+    private object PrefsHolder {
+        @Volatile
+        var version: Int = 0
     }
 }
 

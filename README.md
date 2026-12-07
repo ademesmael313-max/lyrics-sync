@@ -1,9 +1,9 @@
 # Lyrics Sync — offline music player with synced lyrics
 
-An Android music player in the spirit of **Musicolet**: local files only, no ads, no accounts, no
-network permission. It browses your device library, plays through a foreground service with
-lockscreen/notification controls, and keeps the original **tap-to-stamp lyrics** feature attached to
-the real player.
+An Android music player in the spirit of **Musicolet**: local files only, no ads, no accounts, and
+no network use unless you switch it on yourself. It browses your device library, plays through a
+foreground service with lockscreen/notification controls, finds cover art automatically, and keeps the
+original **tap-to-stamp lyrics** feature attached to the real player.
 
 Open the folder in **Android Studio** and press Run — the project has zero third-party dependencies.
 
@@ -23,8 +23,36 @@ Open the folder in **Android Studio** and press Run — the project has zero thi
 | **Themes** | Dark, pure black (AMOLED) and light, plus four accent colours |
 | **Background playback** | Foreground service + `MediaSession`: notification, lockscreen, Bluetooth and Android Auto controls, audio-focus ducking, pause on headphone unplug |
 | **Lyrics** | A `.lrc` next to the audio file is detected automatically; the lyric sheet follows the playing song and can stamp/nudge/import/export |
+| **Album artwork** | Automatic cover discovery per album, per-album cover manager, optional online lookup |
 
-**No internet permission** — nothing leaves the device.
+**Offline by default** — the app works fully with no network. The only network code is the optional
+artwork lookup, which is off until you enable it in **Settings → Artwork** (the app asks for
+confirmation and explains what is sent before it is switched on).
+
+## Automatic album artwork
+
+Every song resolves a cover in this order, first hit wins:
+
+1. **Your choice** — a cover you picked, or one the automatic scan assigned. Stored once per album
+   (`Track.albumKey`), so every track of the album shows the same art, even across folders.
+2. **Folder image** — `cover`, `folder`, `albumart`, `album art`, `front`, `artwork`, `album`,
+   `thumb` or `folderart` (`.jpg/.jpeg/.png/.webp`) next to the audio file.
+3. **MediaStore album art** — the art Android itself indexed for the album.
+4. **Embedded tag art** — the picture inside the file's ID3/FLAC tags.
+5. **Sibling image** — any other image in the track's folder.
+
+On every launch (when enabled) the scanner walks the library, matches images by file name against the
+song title, and lets an album borrow a cover that was only found in one of its other folders. It never
+overwrites a cover you set yourself.
+
+**Managing covers:** menu → *Album artwork…* (also by tapping the big art in Now Playing) opens the
+artwork manager: it shows how many albums have art, runs *Find missing covers*, and lists every album
+with **Choose image / Clear / Use embedded** actions. Clearing falls back to the automatic sources, so
+"no art" is only ever the result of having no candidate at all.
+
+**Online lookup (opt-in):** when enabled, missing covers are searched on MusicBrainz and downloaded from
+the Cover Art Archive (`front-500`), one request at a time with a short pause between lookups. Requests
+carry only the artist/album/track names. Leaving the toggle off means the app never touches the network.
 
 ## Project layout
 
@@ -40,6 +68,8 @@ app/src/main/java/com/lyricssync/app/
   lrc/Lrc.kt                 LRC parser / writer / index lookup (pure Kotlin)
   media/Track.kt             Track model + MediaStore row mapping
   media/MediaRepository.kt   MediaStore queries, imports, sibling .lrc/cover lookup
+  art/ArtStore.kt            assigned covers on disk, folder-image and tag-art discovery
+  art/ArtScanner.kt          library-wide auto-assign pass + optional online lookup
   player/PlayerController.kt the single MediaPlayer, audio focus, queue transport
   player/Queue.kt            order, repeat/shuffle, insert/remove
   player/PlaybackService.kt  foreground service, MediaSession, notification, lockscreen
@@ -51,6 +81,7 @@ app/src/main/java/com/lyricssync/app/
   ui/Sheets.kt               queue, equalizer and sleep bottom sheets
   ui/Theme.kt                runtime dark/black/light theming
   ui/TrackSheet.kt           per-song menu (play next, queue, playlist, bookmark, info)
+  ui/ArtworkSheet.kt         album-artwork manager (scan, pick, clear, online toggle)
 app/src/test/java/com/lyricssync/app/   LRC + queue/media unit tests (JVM, no device)
 apk/                                   prebuilt signed debug APK
 ```
@@ -59,7 +90,7 @@ apk/                                   prebuilt signed debug APK
 
 ```bash
 ./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
-./gradlew :app:testDebugUnitTest    # 25 JVM tests: LRC engine, queue rules, media mapping
+./gradlew :app:testDebugUnitTest    # 40 JVM tests: LRC engine, queue rules, media mapping, artwork rules
 ./gradlew :app:assembleRelease      # unsigned; sign with your own keystore to ship
 ```
 
@@ -70,7 +101,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-2.0.0-debug.apk
+adb install -r apk/lyrics-sync-2.1.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
@@ -85,6 +116,7 @@ your own keystore.
 3. Open **Lyrics** from Now Playing: a sibling `.lrc` is picked up automatically, otherwise paste the
    lyrics and tap **Stamp line** as each line starts.
 4. Long-press any song for play-next, queue, playlists, bookmarks and file info.
+5. Covers are found automatically; open *Album artwork…* to fix or clear one.
 
 ## Lyrics file format
 
