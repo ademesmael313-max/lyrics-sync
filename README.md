@@ -1,86 +1,92 @@
-# Lyrics Sync
+# Lyrics Sync — offline music player with synced lyrics
 
-A small Android app (Kotlin, framework-only) for **timing lyrics to a song**: load or write the
-lyrics, tap **Stamp** on each line as it is sung, and the sheet plays back like karaoke.
+An Android music player in the spirit of **Musicolet**: local files only, no ads, no accounts, no
+network permission. It browses your device library, plays through a foreground service with
+lockscreen/notification controls, and keeps the original **tap-to-stamp lyrics** feature attached to
+the real player.
 
-Open the folder in **Android Studio** and press Run. No setup, no API keys, no third-party libraries.
+Open the folder in **Android Studio** and press Run — the project has zero third-party dependencies.
 
-![icon](app/src/main/res/drawable/ic_launcher_foreground.xml)
+## Player features
 
-## What it does
+| Area | What it does |
+|---|---|
+| **Library tabs** | Songs · Albums · Artists · Folders · Playlists across one bottom row, exactly one tap away |
+| **Mini player** | Always-on bar above the tabs with art, title, play/pause, next and a progress line |
+| **Now Playing** | Big artwork, background gradient extracted from the album art, seek, shuffle, repeat (off/all/one), bookmark, queue/EQ/lyrics shortcuts |
+| **Queue** | Live queue with jump-to-track, remove, shuffle, save-as-playlist |
+| **Search** | Instant filtering across title, artist, album and folder |
+| **Playlists & bookmarks** | Created from the queue or any song's menu; stored locally |
+| **Audio import** | System file picker copies audio into the app so it survives the original file moving |
+| **Sleep timer** | Stop after N minutes (with countdown) or after N songs |
+| **Equalizer** | Device equalizer exposed as vertical band sliders with presets |
+| **Themes** | Dark, pure black (AMOLED) and light, plus four accent colours |
+| **Background playback** | Foreground service + `MediaSession`: notification, lockscreen, Bluetooth and Android Auto controls, audio-focus ducking, pause on headphone unplug |
+| **Lyrics** | A `.lrc` next to the audio file is detected automatically; the lyric sheet follows the playing song and can stamp/nudge/import/export |
 
-- **Library** of songs, stored as plain files you can copy off the device
-- **Tap-to-stamp sync**: paste plain lyrics (or an existing `.lrc`) and tap *Stamp line* on every
-  line while the song plays; the first unstamped line is always the next one
-- **Karaoke sheet**: a custom `SyncView` keeps the active line centred and large, fades the rest,
-  and follows the playhead (it re-attaches itself if you drag the sheet by hand)
-- **Transport**: play/pause, scrubbable timeline, ±0.1 s nudge, tap any line to jump to it
-- **Per-line editor**: tap a line to fine-tune its start (±10 ms), restamp it, or overwrite time
-- **Audio**: attach an MP3/M4A/WAV/OGG to a song for playback; without audio the app still runs a
-  clock so you can stamp against a song playing in the room
-- **LRC in / out**: import via the system file picker, export a `.lrc` for other players
-- Ships with a demo song so the app is usable the moment it is installed
+**No internet permission** — nothing leaves the device.
 
 ## Project layout
 
 ```
-app/
-  build.gradle.kts                     compileSdk 36, minSdk 26, no dependencies
-  src/main/AndroidManifest.xml
-  src/main/java/com/lyricssync/app/
-    MainActivity.kt                    screens, stamping flow, import/export, audio picking
-    SyncView.kt                        custom painted lyric sheet (no RecyclerView needed)
-    PlaybackEngine.kt                  MediaPlayer + fallback clock + 20 fps ticker
-    LyricsStore.kt                     song library on disk (one folder per song)
-    lrc/Lrc.kt                         LRC parser / writer / index lookup (pure Kotlin)
-  src/main/res/                        layouts, themes, colors, adaptive icon
-  src/test/java/com/lyricssync/app/LrcTest.kt   JVM unit tests for the lyric engine
-apk/lyrics-sync-1.0.0-debug.apk        prebuilt, signed debug APK (side-load to try it)
+app/src/main/java/com/lyricssync/app/
+  PlayerActivity.kt          library tabs, mini player, menus, import, playlists
+  NowPlayingActivity.kt      full-screen player, palette from artwork, transport
+  SearchActivity.kt          instant search
+  LyricsActivity.kt          lyric sheet bound to the real player (stamp / nudge / import / export)
+  SyncView.kt                custom painted karaoke lyric view
+  LyricsStore.kt             lyric documents on disk
+  demo/DemoContent.kt        synthesised demo tracks (WAV) so a fresh install plays something
+  lrc/Lrc.kt                 LRC parser / writer / index lookup (pure Kotlin)
+  media/Track.kt             Track model + MediaStore row mapping
+  media/MediaRepository.kt   MediaStore queries, imports, sibling .lrc/cover lookup
+  player/PlayerController.kt the single MediaPlayer, audio focus, queue transport
+  player/Queue.kt            order, repeat/shuffle, insert/remove
+  player/PlaybackService.kt  foreground service, MediaSession, notification, lockscreen
+  player/SleepTimer.kt       minutes / song-count timers
+  storage/Prefs.kt           theme, queue restore, playlists, bookmarks, sleep settings
+  ui/Adapters.kt             track / entry / queue list adapters
+  ui/Artwork.kt              album art decoding + palette extraction
+  ui/LibraryScreens.kt       list scaffolding and grouping (albums/artists/folders)
+  ui/Sheets.kt               queue, equalizer and sleep bottom sheets
+  ui/Theme.kt                runtime dark/black/light theming
+  ui/TrackSheet.kt           per-song menu (play next, queue, playlist, bookmark, info)
+app/src/test/java/com/lyricssync/app/   LRC + queue/media unit tests (JVM, no device)
+apk/                                   prebuilt signed debug APK
 ```
 
-## Build it in Android Studio
-
-1. **File → Open** and choose this repository folder (the one containing `settings.gradle.kts`).
-2. Let Gradle sync. The wrapper is `Gradle 8.14.3`; AGP `8.7.3` and Kotlin `2.2.20` download from
-   Google Maven / Maven Central.
-   If your Android Studio is older and complains about the Gradle or AGP version, use the
-   **AGP Upgrade Assistant** (`Tools → AGP Upgrade Assistant`) or install a current Android
-   Studio — nothing in the source depends on a specific toolchain version.
-3. **Run ▶** on an emulator or a phone (Android 8.0 / API 26 or newer).
-
-Command line, same result:
+## Build
 
 ```bash
 ./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
-./gradlew :app:testDebugUnitTest    # run the LRC unit tests
-./gradlew :app:assembleRelease      # unsigned; needs your own keystore to ship
+./gradlew :app:testDebugUnitTest    # 25 JVM tests: LRC engine, queue rules, media mapping
+./gradlew :app:assembleRelease      # unsigned; sign with your own keystore to ship
 ```
 
-### Install the APK in this repo
+Toolchain: Gradle 8.14.3 wrapper · AGP 8.7.3 · Kotlin 2.2.20 · `compileSdk 36` · `minSdk 26`.
+If Studio complains about the AGP version, use **Tools → AGP Upgrade Assistant**; no source change is
+needed.
 
-`apk/lyrics-sync-1.0.0-debug.apk` was built from the sources at the commit that added it
-(Kotlin → D8 → aapt2 → apksigner, v1+v2 signed, debug certificate) and verified with
-`apksigner verify` and `aapt2 dump badging`.
+### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-1.0.0-debug.apk
+adb install -r apk/lyrics-sync-2.0.0-debug.apk
 ```
 
-It is signed with a throwaway debug key, so it installs side-by-side with nothing — regenerate your
-own signed build for the Play Store.
+Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
+verified with `apksigner verify` and `aapt2 dump badging`. For distribution, build a release with
+your own keystore.
 
-## How the stamping flow works
+## First run
 
-1. **New song** → title, artist, paste the lyrics (one line per lyric, timestamps optional).
-2. Open the song, press **Play**, and hit **Stamp line** (or long-press a line in the sheet) as each
-   line starts. Stamps always land on the *next unstamped* line, which is what makes blind stamping
-   practical.
-3. Tap any stamped line to nudge it by ±10 ms or restamp it from the current position.
-4. **Export .lrc** writes a standard file: `[mm:ss.mmm]` timestamps plus `[ti:]`, `[ar:]`, `[by:]`.
+1. Grant **music access** to see your device library (you can decline and still use demo songs and
+   imported files).
+2. Tap a song to play, or **Shuffle all**. Playback continues in the notification.
+3. Open **Lyrics** from Now Playing: a sibling `.lrc` is picked up automatically, otherwise paste the
+   lyrics and tap **Stamp line** as each line starts.
+4. Long-press any song for play-next, queue, playlists, bookmarks and file info.
 
 ## Lyrics file format
-
-Standard LRC subset:
 
 ```lrc
 [ti:Song title]
@@ -90,10 +96,10 @@ Standard LRC subset:
 [00:12.000][00:47.000]Repeated chorus line
 ```
 
-`[mm:ss]`, `[mm:ss.xx]`, `[mm:ss.xxx]` and `[mm:ss:xx]` are all accepted; unknown `[tags]` are
-preserved as comments and plain text lines are kept as *unstamped* drafts, so pasting from a lyrics
-site works directly.
+`[mm:ss]`, `[mm:ss.xx]`, `[mm:ss.xxx]` and `[mm:ss:xx]` are accepted; plain text lines are kept as
+unstamped drafts so lyrics pasted from a lyrics site work directly. Writes `.lrc` next to the audio
+file when the file is writable, plus an internal copy.
 
 ## License
 
-Released under the MIT License — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

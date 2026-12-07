@@ -1,0 +1,244 @@
+package com.lyricssync.app
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import com.lyricssync.app.lrc.Lrc
+import com.lyricssync.app.media.Track
+import com.lyricssync.app.player.PlayerController
+import com.lyricssync.app.player.PlaybackService
+import com.lyricssync.app.player.RepeatMode
+import com.lyricssync.app.player.SleepTimer
+import com.lyricssync.app.storage.Prefs
+import com.lyricssync.app.ui.Artwork
+import com.lyricssync.app.ui.ColorPalette
+import com.lyricssync.app.ui.Equalizer
+import com.lyricssync.app.ui.QueueSheet
+import com.lyricssync.app.ui.Theme
+import com.lyricssync.app.ui.TrackSheet
+
+/** Full screen player: artwork, palette-tinted background, transport, shortcuts. */
+class NowPlayingActivity : Activity(), PlayerController.Listener {
+
+    private lateinit var player: PlayerController
+    private lateinit var prefs: Prefs
+    private lateinit var colors: Theme.Colors
+
+    private lateinit var wash: View
+    private lateinit var art: ImageView
+    private lateinit var title: TextView
+    private lateinit var artist: TextView
+    private lateinit var album: TextView
+    private lateinit var seek: SeekBar
+    private lateinit var position: TextView
+    private lateinit var duration: TextView
+    private lateinit var playButton: ImageButton
+    private lateinit var shuffle: ImageButton
+    private lateinit var repeat: ImageButton
+    private lateinit var like: ImageButton
+    private lateinit var origin: TextView
+
+    private var scrubbing = false
+    private var lastTrackKey: String? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_now_playing)
+        player = PlayerController.get(this)
+        prefs = Prefs(this)
+        colors = Theme.colors(this)
+        player.addListener(this)
+        bind()
+        Theme.apply(this)
+        render(forceArt = true)
+    }
+
+    private fun bind() {
+        wash = findViewById(R.id.nowPlayingWash)
+        art = findViewById(R.id.npArt)
+        title = findViewById(R.id.npTitle)
+        artist = findViewById(R.id.npArtist)
+        album = findViewById(R.id.npAlbum)
+        seek = findViewById(R.id.npSeek)
+        position = findViewById(R.id.npPosition)
+        duration = findViewById(R.id.npDuration)
+        playButton = findViewById(R.id.npPlay)
+        shuffle = findViewById(R.id.npShuffle)
+        repeat = findViewById(R.id.npRepeat)
+        like = findViewById(R.id.npLike)
+        origin = findViewById(R.id.npOrigin)
+
+        findViewById<View>(R.id.npCollapse).setOnClickListener { finish() }
+        findViewById<View>(R.id.npOverflow).setOnClickListener { current()?.let { showOptions(it) } }
+        playButton.setOnClickListener { PlaybackService.start(this); player.toggle() }
+        findViewById<View>(R.id.npNext).setOnClickListener { player.next() }
+        findViewById<View>(R.id.npPrevious).setOnClickListener { player.previous() }
+        shuffle.setOnClickListener {
+            val on = player.toggleShuffle()
+            toast(if (on) "Shuffle on" else "Shuffle off")
+        }
+        repeat.setOnClickListener {
+            val mode = player.cycleRepeat()
+            toast(
+                when (mode) {
+                    RepeatMode.OFF -> "Repeat off"
+                    RepeatMode.ALL -> "Repeat queue"
+                    RepeatMode.ONE -> "Repeat song"
+                }
+            )
+        }
+        like.setOnClickListener {
+            val track = current() ?: return@setOnClickListener
+            val added = prefs.toggleBookmark(track)
+            toast(if (added) "Bookmarked" else "Bookmark removed")
+            renderLike()
+        }
+        findViewById<View>(R.id.npQueue).setOnClickListener { QueueSheet.show(this, player) }
+        findViewById<View>(R.id.npLyrics).setOnClickListener {
+            startActivity(Intent(this, LyricsActivity::class.java))
+        }
+        findViewById<View>(R.id.npEqualizer).setOnClickListener { Equalizer.show(this) }
+
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                if (fromUser) position.text = Lrc.clock(value.toLong())
+            }
+
+            override fun onStartTrackingTouch(bar: SeekBar) { scrubbing = true }
+
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                scrubbing = false
+                player.seekTo(bar.progress.toLong())
+            }
+        })
+
+        // Artwork takes a square share of the short side so it looks right on tablets too.
+        art.post {
+            val size = minOf(resources.displayMetrics.widthPixels - dp(40), resources.displayMetrics.heightPixels / 2)
+            art.layoutParams.height = size.coerceAtLeast(dp(180))
+            art.requestLayout()
+        }
+    }
+
+    private fun current(): Track? = player.current()
+
+    private fun showOptions(track: Track) {
+        val sleep = SleepTimer { player.pause() }
+        TrackSheet.show(this, track, player, sleep)
+    }
+
+    private fun render(forceArt: Boolean = false) {
+        val track = current()
+        if (track == null) {
+            title.text = "Nothing playing"
+            artist.text = "Pick a song from your library"
+            album.text = ""
+            playButton.setImageResource(R.drawable.ic_play)
+            return
+        }
+        title.text = track.title
+        artist.text = track.subtitle
+        album.text = track.album
+        origin.text = player.queue.origin.ifBlank { "Playing now" }
+        playButton.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        shuffle.setColorFilter(if (player.queue.shuffleEnabled) colors.accent else colors.textSecondary)
+        repeat.setImageResource(
+            when (player.queue.repeatMode) {
+                RepeatMode.ONE -> R.drawable.ic_repeat_one
+                else -> R.drawable.ic_repeat
+            }
+        )
+        repeat.setColorFilter(if (player.queue.repeatMode != RepeatMode.OFF) colors.accent else colors.textSecondary)
+        renderLike()
+
+        val key = Artwork.key(track, 1024)
+        if (forceArt || key != lastTrackKey) {
+            lastTrackKey = key
+            Artwork.load(this, track, 1024) { bitmap ->
+                art.setImageBitmap(bitmap)
+                art.alpha = if (bitmap == null) 0f else 1f
+                if (prefs.dynamicColors) applyPalette(bitmap) else applyStaticWash()
+            }
+        } else if (!prefs.dynamicColors) {
+            applyStaticWash()
+        }
+        updateProgress()
+    }
+
+    private fun renderLike() {
+        val track = current() ?: return
+        like.setImageResource(
+            if (prefs.isBookmarked(track)) R.drawable.ic_heart else R.drawable.ic_heart_outline
+        )
+        like.setColorFilter(if (prefs.isBookmarked(track)) colors.accent else colors.textPrimary)
+    }
+
+    private fun applyPalette(bitmap: android.graphics.Bitmap?) {
+        val palette = ColorPalette.from(bitmap)
+        wash.background = Theme.gradient(palette.primary, colors.background)
+        title.setTextColor(if (colors.isLight) colors.textPrimary else palette.onPrimary)
+        artist.setTextColor(if (colors.isLight) colors.textSecondary else colors.textPrimary)
+        applyBarColors(palette.primary)
+    }
+
+    private fun applyStaticWash() {
+        wash.background = Theme.gradient(colors.surface, colors.background)
+        title.setTextColor(colors.textPrimary)
+        artist.setTextColor(colors.textSecondary)
+        applyBarColors(colors.background)
+    }
+
+    private fun applyBarColors(barColor: Int) {
+        window?.statusBarColor = barColor
+        window?.navigationBarColor = colors.background
+        @Suppress("DEPRECATION")
+        window?.decorView?.systemUiVisibility =
+            if (colors.isLight) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
+    }
+
+    private fun updateProgress() {
+        val total = player.durationMs
+        seek.max = total.toInt().coerceAtLeast(1)
+        if (!scrubbing) {
+            seek.progress = player.positionMs.toInt()
+            position.text = Lrc.clock(player.positionMs)
+        }
+        duration.text = if (total > 0) Lrc.clock(total) else "--:--"
+    }
+
+    override fun onTrackChanged(track: Track?) = render(forceArt = true)
+
+    override fun onStateChanged(playing: Boolean) {
+        playButton.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+    }
+
+    override fun onProgress(positionMs: Long, durationMs: Long) = updateProgress()
+
+    override fun onQueueChanged() = render()
+
+    override fun onResume() {
+        super.onResume()
+        colors = Theme.colors(this)
+        Theme.apply(this)
+        render(forceArt = false)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        player.removeListener(this)
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+
+    companion object {
+        fun intent(activity: Activity) = Intent(activity, NowPlayingActivity::class.java)
+    }
+}

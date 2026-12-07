@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="58dp"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:gravity="center_horizontal">
+
+    <TextView
+        android:id="@+id/bandGain"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textColor="@color/text_primary"
+        android:textSize="11sp"
+        android:fontFamily="monospace"
+        android:text="0" />
+
+    <SeekBar
+        android:id="@+id/bandSlider"
+        android:layout_width="44dp"
+        android:layout_height="132dp"
+        android:layout_marginTop="4dp"
+        android:rotation="270"
+        android:max="2400"
+        android:progress="1200"
+        android:progressTint="@color/accent"
+        android:thumbTint="@color/accent"
+        android:progressBackgroundTint="@color/bg_elevated_alt" />
+
+    <TextView
+        android:id="@+id/bandLabel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:textColor="@color/text_secondary"
+        android:textSize="10sp"
+        android:text="60" />
+</LinearLayout>

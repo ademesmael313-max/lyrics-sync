@@ -1,0 +1,387 @@
+package com.lyricssync.app.player
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import com.lyricssync.app.media.Track
+import java.io.File
+
+/**
+ * MediaPlayer wrapper that serves both the music player and the lyrics feature.
+ *
+ * It owns the only MediaPlayer in the app, exposes the small surface both
+ * screens need, and reports state through a single listener so the UI, the
+ * notification and the lyric sheet all stay in sync.
+ */
+class PlayerController(private val context: Context) {
+
+    interface Listener {
+        fun onTrackChanged(track: Track?) {}
+        fun onStateChanged(playing: Boolean) {}
+        fun onProgress(positionMs: Long, durationMs: Long) {}
+        fun onQueueChanged() {}
+    }
+
+    private val handlers = ArrayList<Listener>()
+    private val main = Handler(Looper.getMainLooper())
+    private var player: MediaPlayer? = null
+    private var focusRequest: AudioFocusRequest? = null
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    val queue = Queue()
+
+    var isPlaying: Boolean = false
+        private set
+
+    /** When set, playback is driven by the paused clock (used for videos/external songs). */
+    var virtualMode: Boolean = false
+        private set
+
+    private var virtualPosition = 0L
+    private var virtualStartedAt = 0L
+    var virtualDuration: Long = 240_000L
+
+    val durationMs: Long
+        get() = if (virtualMode) virtualDuration else (player?.duration?.toLong() ?: 0L)
+
+    val positionMs: Long
+        get() {
+            if (virtualMode) {
+                return if (isPlaying) {
+                    (System.currentTimeMillis() - virtualStartedAt).coerceIn(0L, virtualDuration)
+                } else {
+                    virtualPosition
+                }
+            }
+            return runCatching { player?.currentPosition?.toLong() ?: 0L }.getOrDefault(0L)
+        }
+
+    fun current(): Track? = queue.current()
+
+    /** Plays the next track (used by the sleep timer to stop gracefully). */
+    fun skipNext() = next()
+
+    fun addListener(listener: Listener) {
+        if (listener !in handlers) handlers += listener
+    }
+
+    fun removeListener(listener: Listener) {
+        handlers -= listener
+    }
+
+    // ------------------------------------------------------------------ queue
+
+    /** Plays [tracks] starting at [index]; [origin] labels the screen it came from. */
+    fun play(tracks: List<Track>, index: Int, origin: String = "") {
+        queue.set(tracks, index, origin)
+        virtualMode = false
+        loadCurrent(autoPlay = true)
+        notifyQueue()
+    }
+
+    fun playTrack(track: Track, from: List<Track> = listOf(track), origin: String = "") {
+        val index = from.indexOfFirst { it.sameAs(track) }.coerceAtLeast(0)
+        play(if (from.isEmpty()) listOf(track) else from, index, origin)
+    }
+
+    fun next() {
+        val index = queue.nextIndex() ?: return stopAtEnd()
+        queue.moveTo(index)
+        virtualMode = false
+        loadCurrent(autoPlay = true)
+    }
+
+    fun previous() {
+        // Standard behaviour: restart the song unless we are in the first 3 s.
+        if (positionMs > 3_000L) {
+            seekTo(0)
+            return
+        }
+        val index = queue.previousIndex() ?: return seekTo(0)
+        queue.moveTo(index)
+        virtualMode = false
+        loadCurrent(autoPlay = true)
+    }
+
+    fun jumpTo(index: Int) {
+        if (!queue.moveTo(index)) return
+        virtualMode = false
+        loadCurrent(autoPlay = true)
+    }
+
+    fun enqueueNext(tracks: List<Track>) {
+        queue.insertNext(tracks)
+        notifyQueue()
+    }
+
+    fun append(tracks: List<Track>) {
+        queue.append(tracks)
+        notifyQueue()
+    }
+
+    fun removeAt(index: Int) {
+        val wasCurrent = index == queue.currentIndex()
+        if (!queue.removeAt(index)) return
+        if (queue.isEmpty) {
+            stop()
+        } else if (wasCurrent) {
+            loadCurrent(autoPlay = isPlaying)
+        }
+        notifyQueue()
+    }
+
+    fun toggleShuffle(): Boolean {
+        val on = queue.toggleShuffle()
+        notifyQueue()
+        return on
+    }
+
+    fun cycleRepeat(): RepeatMode {
+        val mode = queue.cycleRepeat()
+        notifyQueue()
+        return mode
+    }
+
+    // -------------------------------------------------------------- transport
+
+    fun toggle() = if (isPlaying) pause() else resume()
+
+    fun resume() {
+        val track = current() ?: return
+        if (virtualMode) {
+            virtualStartedAt = System.currentTimeMillis() - virtualPosition
+            isPlaying = true
+            requestFocus()
+            startTicker()
+            notifyState()
+            return
+        }
+        val mp = player
+        if (mp == null) {
+            loadCurrent(autoPlay = true)
+            return
+        }
+        runCatching {
+            if (mp.currentPosition >= mp.duration - 300) mp.seekTo(0)
+            mp.start()
+        }
+        isPlaying = true
+        requestFocus()
+        startTicker()
+        notifyState()
+        onTrackMaybeChanged(track)
+    }
+
+    fun pause() {
+        if (!isPlaying) return
+        if (virtualMode) {
+            virtualPosition = positionMs
+        } else {
+            runCatching { player?.pause() }
+        }
+        isPlaying = false
+        stopTicker()
+        abandonFocus()
+        notifyState()
+        notifyProgress()
+    }
+
+    fun stop() {
+        stopTicker()
+        isPlaying = false
+        runCatching { player?.stop() }
+        runCatching { player?.reset() }
+        virtualPosition = 0L
+        notifyState()
+        notifyProgress()
+    }
+
+    fun seekTo(ms: Long) {
+        if (virtualMode) {
+            virtualPosition = ms.coerceIn(0L, virtualDuration)
+            virtualStartedAt = System.currentTimeMillis() - virtualPosition
+        } else {
+            runCatching { player?.seekTo(ms.coerceIn(0L, durationMs).toInt()) }
+        }
+        notifyProgress()
+    }
+
+    fun nudge(deltaMs: Long) = seekTo(positionMs + deltaMs)
+
+    /** Switches to a clock-driven song (no audio file), used by the lyric sync screen. */
+    fun useVirtualClock(durationMs: Long, startAt: Long = 0L) {
+        releasePlayer()
+        virtualMode = true
+        virtualDuration = durationMs.coerceAtLeast(30_000L)
+        virtualPosition = startAt
+        isPlaying = false
+        notifyState()
+        notifyProgress()
+    }
+
+    fun setVolume(level: Float) {
+        runCatching { player?.setVolume(level, level) }
+    }
+
+    fun release() {
+        stopTicker()
+        abandonFocus()
+        releasePlayer()
+        handlers.clear()
+    }
+
+    // ----------------------------------------------------------------- internals
+
+    private fun loadCurrent(autoPlay: Boolean) {
+        val track = queue.current()
+        if (track == null) {
+            stop()
+            notifyTrack()
+            return
+        }
+        releasePlayer()
+        val mp = MediaPlayer()
+        val prepared = runCatching {
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            val uri = Uri.parse(track.uri)
+            if (uri.scheme == null || uri.scheme == "file") {
+                val file = File(track.folder.ifBlank { track.uri })
+                if (file.exists()) mp.setDataSource(file.absolutePath) else mp.setDataSource(track.uri)
+            } else {
+                mp.setDataSource(context, uri)
+            }
+            mp.setOnCompletionListener { onCompleted() }
+            mp.prepare()
+        }.isSuccess
+        if (!prepared) {
+            // Broken file: skip ahead instead of dying silently.
+            runCatching { mp.release() }
+            notifyTrack()
+            if (queue.size > 1) main.post { next() } else stop()
+            return
+        }
+        player = mp
+        notifyTrack()
+        notifyProgress()
+        if (autoPlay) {
+            runCatching { mp.start() }
+            isPlaying = true
+            requestFocus()
+            startTicker()
+            notifyState()
+        } else {
+            isPlaying = false
+            notifyState()
+        }
+    }
+
+    /** Called when a track reaches its end (also by sleep-timer bookkeeping). */
+    var onTrackFinished: (() -> Unit)? = null
+
+    private fun onCompleted() {
+        onTrackFinished?.invoke()
+        val index = queue.nextIndex(auto = true)
+        if (index == null) {
+            stopAtEnd()
+        } else {
+            queue.moveTo(index)
+            loadCurrent(autoPlay = true)
+        }
+    }
+
+    private fun stopAtEnd() {
+        isPlaying = false
+        stopTicker()
+        runCatching { player?.seekTo(0) }
+        virtualPosition = 0L
+        notifyState()
+        notifyProgress()
+    }
+
+    private fun onTrackMaybeChanged(track: Track) {
+        // Hook for notification refresh; the service listens to onTrackChanged.
+        if (current()?.sameAs(track) != true) notifyTrack()
+    }
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (!isPlaying) return
+            notifyProgress()
+            main.postDelayed(this, 250L)
+        }
+    }
+
+    private fun startTicker() {
+        main.removeCallbacks(ticker)
+        main.post(ticker)
+    }
+
+    private fun stopTicker() = main.removeCallbacks(ticker)
+
+    private fun releasePlayer() {
+        val mp = player ?: return
+        runCatching {
+            mp.stop()
+            mp.reset()
+            mp.release()
+        }
+        player = null
+    }
+
+    private fun requestFocus() {
+        if (focusRequest != null) return
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            .setOnAudioFocusChangeListener { change ->
+                when (change) {
+                    AudioManager.AUDIOFOCUS_LOSS -> pause()
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> pause()
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK ->
+                        runCatching { player?.setVolume(0.25f, 0.25f) }
+                    AudioManager.AUDIOFOCUS_GAIN -> runCatching { player?.setVolume(1f, 1f) }
+                }
+            }
+            .build()
+        runCatching { audioManager.requestAudioFocus(request) }
+        focusRequest = request
+    }
+
+    private fun abandonFocus() {
+        focusRequest?.let { runCatching { audioManager.abandonAudioFocusRequest(it) } }
+        focusRequest = null
+    }
+
+    private fun notifyTrack() = handlers.toList().forEach { it.onTrackChanged(current()) }
+    private fun notifyState() = handlers.toList().forEach { it.onStateChanged(isPlaying) }
+    private fun notifyQueue() = handlers.toList().forEach {
+        it.onQueueChanged()
+        it.onTrackChanged(current())
+    }
+    private fun notifyProgress() = handlers.toList().forEach { it.onProgress(positionMs, durationMs) }
+
+    companion object {
+        @Volatile
+        private var instance: PlayerController? = null
+
+        /** Process-wide player so every screen and the service share one session. */
+        fun get(context: Context): PlayerController =
+            instance ?: synchronized(this) {
+                instance ?: PlayerController(context.applicationContext).also { instance = it }
+            }
+    }
+}

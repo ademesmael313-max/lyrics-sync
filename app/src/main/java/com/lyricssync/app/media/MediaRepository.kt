@@ -1,0 +1,169 @@
+package com.lyricssync.app.media
+
+import android.Manifest
+import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.Context
+import android.content.pm.PackageManager
+import android.database.Cursor
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import java.io.File
+
+/**
+ * Reads the on-device audio library through MediaStore and imports individual
+ * files picked with the system document picker.
+ */
+class MediaRepository(private val context: Context) {
+
+    fun hasPermission(): Boolean {
+        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun requiredPermission(): String =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+
+    /** All playable songs on the device, name-sorted. Never throws. */
+    fun loadLibrary(): List<Track> {
+        if (!hasPermission()) return emptyList()
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        }
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.ALBUM_ID,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.DATA,
+            MediaStore.Audio.Media.TRACK,
+            MediaStore.Audio.Media.YEAR
+        )
+        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND " +
+            "${MediaStore.Audio.Media.DURATION} > 5000"
+        val tracks = ArrayList<Track>(512)
+        runCatching {
+            context.contentResolver.query(
+                collection, projection, selection, null,
+                "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
+            )?.use { cursor ->
+                val idCol = cursor.column("_id")
+                val titleCol = cursor.column("title")
+                val artistCol = cursor.column("artist")
+                val albumCol = cursor.column("album")
+                val albumIdCol = cursor.column("album_id")
+                val durationCol = cursor.column("duration")
+                val dataCol = cursor.column("_data")
+                val trackCol = cursor.column("track")
+                val yearCol = cursor.column("year")
+
+                while (cursor.moveToNext()) {
+                    val id = cursor.long(idCol)
+                    val row = MediaRowMapper.map(
+                        id = id,
+                        title = cursor.str(titleCol),
+                        artist = cursor.str(artistCol),
+                        album = cursor.str(albumCol),
+                        albumId = cursor.long(albumIdCol),
+                        durationMs = cursor.long(durationCol),
+                        path = cursor.str(dataCol),
+                        uri = ContentUris.withAppendedId(collection, id).toString(),
+                        trackNumber = cursor.int(trackCol),
+                        year = cursor.int(yearCol),
+                        hasLyrics = false
+                    )
+                    if (row != null) tracks += row
+                }
+            }
+        }
+        return tracks
+    }
+
+    /** Description of a file chosen with ACTION_OPEN_DOCUMENT. */
+    fun describe(uri: Uri): Track? {
+        val resolver = context.contentResolver
+        var displayName: String? = null
+        var size = 0L
+        runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameCol = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeCol = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (nameCol >= 0) displayName = cursor.getString(nameCol)
+                        if (sizeCol >= 0) size = cursor.getLong(sizeCol)
+                    }
+                }
+        }
+        val name = displayName ?: uri.lastPathSegment ?: return null
+        val title = name.substringBeforeLast('.', name)
+        return Track(
+            id = -uri.toString().hashCode().toLong(), // stable negative id for imported files
+            title = title,
+            artist = "Imported file",
+            album = "Imports",
+            albumId = 0L,
+            durationMs = 0L, // filled in by the player once it is prepared
+            folder = uri.toString(),
+            uri = uri.toString()
+        )
+    }
+
+    fun delete(uri: Uri): Boolean = runCatching {
+        context.contentResolver.delete(uri, null, null) > 0
+    }.getOrDefault(false)
+
+    fun fileExists(path: String): Boolean = runCatching { File(path).exists() }.getOrDefault(false)
+
+    private fun Cursor.column(name: String): Int = getColumnIndex(name)
+
+    private fun Cursor.str(index: Int): String? =
+        if (index >= 0 && !isNull(index)) getString(index) else null
+
+    private fun Cursor.long(index: Int): Long =
+        if (index >= 0 && !isNull(index)) getLong(index) else 0L
+
+    private fun Cursor.int(index: Int): Int =
+        if (index >= 0 && !isNull(index)) getInt(index) else 0
+
+    companion object {
+        fun albumArtUri(albumId: Long): Uri? =
+            if (albumId > 0) Uri.parse("content://media/external/audio/albumart/$albumId") else null
+
+        /** Recursively finds `<name>.lrc` next to an audio file. */
+        fun siblingLrc(path: String?): File? {
+            if (path.isNullOrBlank()) return null
+            val audio = File(path)
+            val base = audio.name.substringBeforeLast('.')
+            val sibling = File(audio.parentFile ?: return null, "$base.lrc")
+            return if (sibling.exists()) sibling else null
+        }
+
+        fun siblingArt(path: String?): File? {
+            if (path.isNullOrBlank()) return null
+            val audio = File(path)
+            val parent = audio.parentFile ?: return null
+            val base = audio.name.substringBeforeLast('.')
+            val art = listOf("$base.jpg", "$base.png", "cover.jpg", "folder.jpg", "albumart.jpg")
+                .map { File(parent, it) }
+                .firstOrNull { it.exists() }
+            return art
+        }
+
+        fun resolverOf(context: Context): ContentResolver = context.contentResolver
+    }
+}
