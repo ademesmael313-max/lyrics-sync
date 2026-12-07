@@ -63,6 +63,8 @@ class LyricsStore(private val root: File) {
                 append("title=").append(song.title).append('\n')
                 append("artist=").append(song.artist).append('\n')
                 append("audio=").append(song.audioName.orEmpty()).append('\n')
+                append("source=").append(song.source.orEmpty()).append('\n')
+                append("duration=").append(song.durationMs).append('\n')
                 append("updated=").append(System.currentTimeMillis()).append('\n')
             }
         )
@@ -111,6 +113,8 @@ class LyricsStore(private val root: File) {
             title = title,
             artist = meta["artist"] ?: doc.tags["ar"].orEmpty(),
             audioName = meta["audio"]?.takeIf { it.isNotBlank() },
+            source = meta["source"].orEmpty(),
+            durationMs = meta["duration"]?.toLongOrNull() ?: 0L,
             lrc = lrc,
             updatedAt = meta["updated"]?.toLongOrNull() ?: dir.lastModified()
         )
@@ -127,7 +131,11 @@ data class Song(
     val artist: String = "",
     val audioName: String? = null,
     val lrc: String = "",
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    /** Where the text came from: "local .lrc", "LRCLIB (synced)", ... */
+    val source: String = "",
+    /** Song length when the lyrics came from the network. */
+    val durationMs: Long = 0L
 ) {
     val document: LrcDocument get() = Lrc.parse(lrc)
     val lineCount: Int get() = document.lines.count { it.text.isNotBlank() }

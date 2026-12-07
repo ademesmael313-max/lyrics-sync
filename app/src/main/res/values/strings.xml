@@ -15,6 +15,9 @@
     <string name="library_empty">Your library is empty.\nCreate a song and paste its lyrics to start syncing.</string>
     <string name="attach_audio">Attach audio</string>
     <string name="import_lrc">Import .lrc</string>
+    <string name="find_lyrics">Find lyrics</string>
+    <string name="floating_lyrics">Floating lyrics</string>
+    <string name="close">Close</string>
     <string name="export_lrc">Export .lrc</string>
     <string name="play">Play</string>
     <string name="pause">Pause</string>

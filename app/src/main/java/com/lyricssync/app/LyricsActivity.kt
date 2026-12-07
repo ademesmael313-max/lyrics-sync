@@ -14,7 +14,9 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import com.lyricssync.app.lrc.Lrc
+import com.lyricssync.app.lrc.LrcDocument
 import com.lyricssync.app.lrc.LyricLine
+import com.lyricssync.app.lrc.LyricsFinder
 import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.player.PlayerController
 import com.lyricssync.app.storage.Prefs
@@ -43,6 +45,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     private var activeIndex = -1
     private var scrubbing = false
     private var editing = false
+    private var source = ""
+    private var fetching = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,6 +58,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         Theme.apply(this)
         bind()
         loadForCurrent()
+        if (intent?.getBooleanExtra(EXTRA_FIND, false) == true) fetchOnline(manual = true)
     }
 
     private fun bind() {
@@ -75,6 +80,12 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                 .onFailure { toast("No file manager available") }
         }
         findViewById<View>(R.id.btnExport).setOnClickListener { exportLrc() }
+        findViewById<View>(R.id.btnFind).setOnClickListener { fetchOnline(manual = true) }
+        findViewById<View>(R.id.btnPopup).setOnClickListener {
+            val on = LyricPopupService.toggle(this)
+            toast(if (on) "Floating lyrics on" else "Floating lyrics off")
+            if (on && !hasOverlayPermission()) askOverlayPermission()
+        }
 
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
@@ -118,23 +129,109 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             return
         }
         titleView.text = track.title
-        lines = loadLyrics(track)
+        val loaded = loadLyrics(track)
+        lines = loaded.first
+        source = loaded.second
         activeIndex = -1
         syncView.setLines(lines)
         renderCounts(track)
         onTick(player.positionMs, player.durationMs, player.isPlaying)
+        // No local lyrics at all: fetch automatically when the user opted in.
+        if (lines.isEmpty() && prefs.onlineLyrics) fetchOnline(manual = false)
     }
 
-    /** Lyrics come from a sibling .lrc, the app's store, or an empty sheet. */
-    private fun loadLyrics(track: com.lyricssync.app.media.Track): List<LyricLine> {
-        MediaRepository.siblingLrc(track.folder)?.let { file ->
-            runCatching { return Lrc.parse(file.readText()).sorted().lines }
-        }
+    /**
+     * Lyrics come from a sibling .lrc, the app's store (which also caches online
+     * results), or an empty sheet. The second value is the provenance label.
+     */
+    private fun loadLyrics(track: com.lyricssync.app.media.Track): Pair<List<LyricLine>, String> {
         val stored = store.song(idFor(track))
-        if (stored != null && stored.lrc.isNotBlank()) {
-            return Lrc.parse(stored.lrc).sorted().lines
+        MediaRepository.siblingLrc(track.folder)?.let { file ->
+            val parsed = runCatching { Lrc.parse(file.readText()).sorted().lines }.getOrNull()
+            if (!parsed.isNullOrEmpty()) return parsed to "local .lrc"
         }
-        return emptyList()
+        if (stored != null && stored.lrc.isNotBlank()) {
+            return Lrc.parse(stored.lrc).sorted().lines to stored.source
+        }
+        return emptyList<LyricLine>() to ""
+    }
+
+    // ----------------------------------------------------------------- online
+
+    private fun hasOverlayPermission(): Boolean =
+        android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M ||
+            android.provider.Settings.canDrawOverlays(this)
+
+    private fun askOverlayPermission() {
+        if (hasOverlayPermission()) return
+        runCatching {
+            startActivity(
+                Intent(
+                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        }.onFailure { toast("Allow display over other apps in Settings") }
+    }
+
+    /**
+     * Looks the song up online (LRCLIB, then community .lrc mirrors), saves the
+     * result next to the audio file and in the app store, and re-renders.
+     */
+    private fun fetchOnline(manual: Boolean) {
+        val track = player.current() ?: return
+        if (fetching) return
+        if (!prefs.onlineLyrics) {
+            if (manual) {
+                AlertDialog.Builder(this)
+                    .setTitle("Find lyrics online?")
+                    .setMessage(
+                        "Lyrics Sync can search LRCLIB and public .lrc mirrors for timed lyrics. " +
+                            "Only the song title, artist and length leave this device, and results are " +
+                            "saved locally for offline use."
+                    )
+                    .setNegativeButton("Not now", null)
+                    .setPositiveButton("Enable and search") { _, _ ->
+                        prefs.onlineLyrics = true
+                        fetchOnline(manual = true)
+                    }
+                    .show()
+            }
+            return
+        }
+        fetching = true
+        subtitleView.text = "Searching online for timed lyrics…"
+        val duration = if (player.durationMs > 0) player.durationMs else track.durationMs
+        Thread {
+            val found = LyricsFinder.lookup(track.title, track.subtitle, duration)
+            runOnUiThread {
+                fetching = false
+                val stillSame = player.current()?.id == track.id
+                when {
+                    found == null -> {
+                        toast("No lyrics found for this song")
+                        if (stillSame) renderCounts(track)
+                    }
+                    !stillSame -> Unit
+                    else -> {
+                        val parsed = Lrc.parse(found.text).sorted().lines
+                        if (parsed.isEmpty()) {
+                            toast("No lyrics found for this song")
+                            renderCounts(track)
+                            return@runOnUiThread
+                        }
+                        lines = parsed
+                        source = found.source
+                        syncView.setLines(lines)
+                        activeIndex = Lrc.indexAt(lines, player.positionMs)
+                        syncView.focusLine(activeIndex, smooth = false)
+                        saveAll(quiet = true)
+                        renderCounts(track)
+                        toast("Lyrics found · ${found.source}")
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun renderCounts(track: com.lyricssync.app.media.Track) {
@@ -142,7 +239,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         subtitleView.text = buildString {
             append(track.subtitle)
             append("  ·  ")
-            append("$stamped/${lines.size} lines stamped")
+            append("$stamped/${lines.size} lines")
+            if (source.isNotBlank()) append("  ·  ").append(source)
         }
     }
 
@@ -215,7 +313,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         val track = player.current()
         title.setText(track?.title.orEmpty())
         artist.setText(track?.subtitle.orEmpty())
-        lyrics.setText(Lrc.format(com.lyricssync.app.lrc.LrcDocument().apply { lines.addAll(lines) }))
+        lyrics.setText(Lrc.format(LrcDocument().apply { lines.addAll(lines) }))
         val container = FrameLayout(this).apply {
             setPadding(Sheets.dp(this@LyricsActivity, 20), Sheets.dp(this@LyricsActivity, 8),
                 Sheets.dp(this@LyricsActivity, 20), 0)
@@ -258,21 +356,23 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     /** Writes the .lrc beside the audio file when possible, plus the app store copy. */
     private fun saveAll(quiet: Boolean = false) {
         val track = player.current() ?: return
-        val doc = com.lyricssync.app.lrc.LrcDocument()
+        val doc = LrcDocument()
         doc.lines.addAll(lines)
         doc.tags["ti"] = track.title
         doc.tags["ar"] = track.subtitle
         doc.tags["by"] = "Lyrics Sync"
         val text = Lrc.format(doc)
 
-        store.song(idFor(track))?.let { store.save(it.copy(lrc = text)) }
+        store.song(idFor(track))?.let { store.save(it.copy(lrc = text, source = source)) }
             ?: store.save(
-                com.lyricssync.app.Song(
+                Song(
                     id = idFor(track),
                     title = track.title,
                     artist = track.subtitle,
                     audioName = track.title,
-                    lrc = text
+                    lrc = text,
+                    source = source,
+                    durationMs = player.durationMs
                 )
             )
 
@@ -297,7 +397,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     private fun exportLrc() {
         val track = player.current() ?: return
-        val doc = com.lyricssync.app.lrc.LrcDocument()
+        val doc = LrcDocument()
         doc.lines.addAll(lines)
         doc.tags["ti"] = track.title
         doc.tags["ar"] = track.subtitle
@@ -381,8 +481,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
-    private companion object {
-        const val REQ_IMPORT = 3001
-        const val REQ_EXPORT = 3002
+    companion object {
+        const val EXTRA_FIND = "find_lyrics"
+        private const val REQ_IMPORT = 3001
+        private const val REQ_EXPORT = 3002
     }
 }
