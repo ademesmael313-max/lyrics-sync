@@ -30,6 +30,14 @@ class PlayerController(private val context: Context) {
     private val handlers = ArrayList<Listener>()
     private val main = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
+
+    /**
+     * Audio session of the current [MediaPlayer]. The equalizer must be attached
+     * to this session — attaching it to session 0 (the old code) builds an
+     * Equalizer that is not wired to any output, so every band change was lost.
+     */
+    var audioSessionId: Int = 0
+        private set
     private var focusRequest: AudioFocusRequest? = null
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
@@ -245,6 +253,7 @@ class PlayerController(private val context: Context) {
             return
         }
         releasePlayer()
+        audioSessionId = 0
         val mp = MediaPlayer()
         val prepared = runCatching {
             mp.setAudioAttributes(
@@ -271,6 +280,7 @@ class PlayerController(private val context: Context) {
             return
         }
         player = mp
+        audioSessionId = runCatching { mp.audioSessionId }.getOrDefault(0)
         notifyTrack()
         notifyProgress()
         if (autoPlay) {

@@ -367,36 +367,50 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     /**
-     * Queue tab: the plays-in-waiting list. Uses the shared queue sheet's data
-     * but as a full screen list, with the current track highlighted.
+     * Queue tab: the plays-in-waiting list.
+     *
+     * One screen and one adapter are kept for the lifetime of the tab. Rebuilding
+     * both on every change (the first version did) reset the scroll position and
+     * flashed the whole list each time the current track advanced.
      */
     private fun showQueueTab() {
-        val screen = ListScreen(this)
+        val screen = queueScreen ?: ListScreen(this).also { created ->
+            created.listView.addHeaderView(queueHeader(), null, false)
+            queueScreen = created
+        }
+        val adapter = queueTabAdapter ?: QueueAdapter(
+            onPlay = { index -> player.jumpTo(index) },
+            onRemove = { index -> player.removeAt(index); renderQueueTab() }
+        ).also { queueTabAdapter = it }
+        if (screen.listView.adapter !== adapter) screen.listView.adapter = adapter
+        mount(screen)
+        renderQueueTab()
+    }
+
+    /** Header row of pills for the queue tab. */
+    private fun queueHeader(): View = com.lyricssync.app.ui.QuickChips.row(this, listOf(
+        "Shuffle queue" to {
+            val on = player.toggleShuffle()
+            toast(if (on) "Shuffle on" else "Shuffle off")
+            renderQueueTab()
+        },
+        "Play all" to { if (player.queue.size > 0) player.jumpTo(0) },
+        "Clear queue" to { confirmClearQueue() },
+        "Save as playlist" to { saveQueueAsPlaylist() }
+    ))
+
+    /** Refreshes header counts and rows without rebuilding the screen. */
+    private fun renderQueueTab() {
+        val screen = queueScreen ?: return
         val queue = player.queue
         if (queue.isEmpty) {
-            screen.showEmpty("The queue is empty.\nPlay something, or add songs from a list.")
-            mount(screen)
+            screen.showEmpty("The queue is empty.\nTap Play, then long-press a song → Play next.")
             titleView.text = "Queue"
             subtitleView.text = "Nothing queued"
             return
         }
-        val adapter = TrackListAdapter(TrackRow.Subtitle.ARTIST_ALBUM, { _, position ->
-            player.jumpTo(position)
-        }, { track -> TrackSheet.show(this, track, player, sleep, onLibraryChanged = { renderMiniPlayer() }) })
-        adapter.updateNowPlaying(player.current()?.uri)
-        adapter.submit(queue.all())
-        screen.listView.adapter = adapter
-        screen.listView.addHeaderView(
-            com.lyricssync.app.ui.QuickChips.row(this, listOf(
-                "Shuffle queue" to { player.toggleShuffle(); showQueueTab() },
-                "Play all" to { player.jumpTo(0) },
-                "Clear queue" to { confirmClearQueue() },
-                "Save as playlist" to { saveQueueAsPlaylist() }
-            )),
-            null,
-            false
-        )
-        mount(screen)
+        screen.hideEmpty()
+        queueTabAdapter?.submit(queue.all(), queue.currentIndex())
         titleView.text = "Queue"
         subtitleView.text = "${queue.size} queued · ${queue.origin.ifBlank { "Queue" }}"
     }
@@ -745,7 +759,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     override fun onTrackChanged(track: Track?) {
         if (track != null) currentPlayUri = null
         renderMiniPlayer()
-        if (tab == Tab.QUEUE && filter == null) showQueueTab()
+        if (tab == Tab.QUEUE && filter == null) renderQueueTab()
     }
 
     override fun onStateChanged(playing: Boolean) = renderMiniPlayer()
@@ -766,10 +780,17 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }
     }
 
-    override fun onQueueChanged() = renderMiniPlayer()
+    override fun onQueueChanged() {
+        renderMiniPlayer()
+        if (tab == Tab.QUEUE && filter == null) renderQueueTab()
+    }
 
     private var lastRemember = 0L
     private var currentPlayUri: String? = null
+
+    /** Kept alive so the Queue tab does not rebuild on every change. */
+    private var queueScreen: ListScreen? = null
+    private var queueTabAdapter: QueueAdapter? = null
 
     private fun rememberPositionThrottled(position: Long) {
         val now = System.currentTimeMillis()
