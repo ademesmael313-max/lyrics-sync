@@ -58,6 +58,10 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".ui.HelpActivity"
+            android:theme="@style/Theme.LyricsSync" />
+
+        <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:launchMode="singleTop" />

@@ -152,7 +152,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-2.8.0-debug.apk
+adb install -r apk/lyrics-sync-2.9.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
@@ -171,6 +171,19 @@ Built to the reference player:
 - seek with `0:39 · 3:37` underneath, transport with a 76 dp cream circle play button, volume left, EQ right
 - shortcut row: `Queue` · `Lyrics` · `EQ`
 - a **pinned bottom bar** (small cover, title, seek, play) so transport stays reachable while the list scrolls
+
+## Glass menu and motion
+
+The **More** button no longer opens a platform popup (which cannot be translucent and always paints an
+opaque rectangle). `ui/GlassMenu` draws a frosted card — translucent gradient, hairline highlight,
+24 dp radius, dimmed scrim — anchored under the button, scaling out of it with a slight overshoot and
+shrinking away on dismiss. Rows: Equalizer · Sleep timer · Scan library · Album artwork · Import audio ·
+Settings · Help and info · Close app. "Help and info" opens a real `HelpActivity` (the old menu had no
+help at all).
+
+Every bottom sheet (`Sheets.show`) now rises from the bottom edge over 260 ms with its children
+staggered 30 ms apart, and shrinks back down when you tap outside instead of vanishing. Tab swaps fade
+and rise; nav tabs, menu rows and icon buttons have springy press feedback.
 
 ## Floating card
 
