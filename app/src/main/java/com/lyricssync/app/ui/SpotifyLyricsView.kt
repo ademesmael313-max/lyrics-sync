@@ -1,0 +1,515 @@
+package com.lyricssync.app.ui
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.os.SystemClock
+import android.util.AttributeSet
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.View
+import com.lyricssync.app.lrc.LyricLine
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.roundToInt
+
+/**
+ * Spotify-style synchronised lyric sheet.
+ *
+ * Layout is a **linear list of measured rows** centred in the viewport; the
+ * "scroll" is a single long offset animated toward the active row, which keeps
+ * the text crisp (no per-row canvas translation, no recycled views to fight).
+ *
+ * Everything time-based runs off elapsed milliseconds, never off a fixed
+ * per-frame step, so it behaves identically at 60 Hz and 120 Hz:
+ *
+ *  - the active **row springs up in scale and weight**, using a real
+ *    spring-damper integration per row rather than a tween that can snap;
+ *  - a line **cross-fades** between dim (`#60FFFFFF`) and pure white as it
+ *    becomes active, with the fade driven by the same spring's displacement;
+ *  - the auto-scroll uses a critically damped spring toward the active row's
+ *    centre, so a seek glides instead of jumping;
+ *  - drag/flick input takes over instantly and the sheet stays where it was
+ *    released; after [RESUME_AFTER_MS] of no touching it springs back to the
+ *    active line.
+ */
+class SpotifyLyricsView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : View(context, attrs) {
+
+    // ------------------------------------------------------------------ model
+
+    /** Called with `line.startMs` when a row is tapped. */
+    var onSeekTo: ((Long) -> Unit)? = null
+
+    /** Long-press on a row (the editor uses this to re-stamp a line). */
+    var onLineLongPressed: ((Int) -> Unit)? = null
+
+    private var lines: List<LyricLine> = emptyList()
+    private var activeIndex = -1
+    private var playheadMs = 0L
+
+    /** Per-row animation state: 0 = inactive, 1 = fully active. */
+    private var rowAnim = FloatArray(0)
+    private var rowVelocity = FloatArray(0)
+
+    /** Row geometry, recomputed only when the line list or the width changes. */
+    private var rowTop = FloatArray(0)
+    private var rowHeight = FloatArray(0)
+    private var rowWrapped = ArrayList<List<String>>()
+
+    private val density = resources.displayMetrics.density
+    private fun dp(v: Float) = v * density
+
+    // ------------------------------------------------------------------ paints
+
+    private var textSizeSp = 30f
+
+    private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        textAlign = Paint.Align.LEFT
+        color = 0xFFFFFFFF.toInt()
+    }
+    private val idlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        textAlign = Paint.Align.LEFT
+        color = 0x60FFFFFF
+    }
+
+    /** Type scale from preferences (0.86 / 1 / 1.18). */
+    var scale = 1f
+        set(value) {
+            field = value.coerceIn(0.7f, 1.6f)
+            remeasureRows()
+            invalidate()
+        }
+
+    // --------------------------------------------------------------- scrolling
+
+    /** Current vertical scroll offset in px (0 = first row at the anchor). */
+    private var scrollY = 0f
+    private var scrollVelocity = 0f
+
+    /** True while the user is dragging or the sheet is settling after a drag. */
+    private var userHolding = false
+    private var lastTouchAt = 0L
+    private var flingVelocity = 0f
+
+    /** Auto-scroll is off from the moment the user touches until the quiet period. */
+    private val autoFollow: Boolean
+        get() = !userHolding && SystemClock.uptimeMillis() - lastTouchAt > RESUME_AFTER_MS
+
+    private var lastFrameMs = 0L
+    private var running = false
+
+    private val gesture = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent): Boolean {
+            stopAutoScroll()
+            return true
+        }
+
+        override fun onSingleTapUp(e: MotionEvent): Boolean {
+            val index = indexAtScreenY(e.y)
+            val line = lines.getOrNull(index) ?: return true
+            onSeekTo?.invoke(line.startMs)
+            return true
+        }
+
+        override fun onLongPress(e: MotionEvent) {
+            val index = indexAtScreenY(e.y)
+            if (index in lines.indices) onLineLongPressed?.invoke(index)
+        }
+
+        override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+            scrollY -= dy
+            clampScroll()
+            userHolding = true
+            lastTouchAt = SystemClock.uptimeMillis()
+            invalidate()
+            return true
+        }
+
+        override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+            flingVelocity = -vy.coerceIn(-MAX_FLING, MAX_FLING)
+            lastTouchAt = SystemClock.uptimeMillis()
+            userHolding = true
+            ensureFrames()
+            return true
+        }
+    })
+
+    // -------------------------------------------------------------------- API
+
+    /** Replaces the lyric list. Resets animation state and re-centres. */
+    fun setLines(newLines: List<LyricLine>) {
+        lines = newLines
+        rowAnim = FloatArray(newLines.size)
+        rowVelocity = FloatArray(newLines.size)
+        activeIndex = -1
+        remeasureRows()
+        scrollY = 0f
+        scrollVelocity = 0f
+        userHolding = false
+        invalidate()
+    }
+
+    /**
+     * Updates the playhead. Cheap: a binary search over the line start times,
+     * and the row springs are only re-targeted when the active index changes.
+     * Safe to call on every progress tick.
+     */
+    fun setPosition(positionMs: Long) {
+        playheadMs = positionMs
+        if (lines.isEmpty()) return
+        val index = activeIndexAt(positionMs)
+        if (index != activeIndex) {
+            activeIndex = index
+            if (autoFollow) ensureFrames()
+        }
+        if (needsFrames()) ensureFrames()
+    }
+
+    /** Jumps the sheet to [index] without animating (used after a seek). */
+    fun jumpTo(index: Int) {
+        if (index !in lines.indices) return
+        activeIndex = index
+        scrollY = -rowTop[index]
+        scrollVelocity = 0f
+        scrollY = clamp(scrollY, minScroll(), maxScroll())
+        invalidate()
+    }
+
+    // ------------------------------------------------------------------ index
+
+    /**
+     * Last line whose start is at or before [time]. Binary search over `startMs`
+     * — O(log n) per tick instead of filtering the list.
+     */
+    private fun activeIndexAt(timeMs: Long): Int {
+        var low = 0
+        var high = lines.size - 1
+        var found = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val start = lines[mid].startMs
+            if (start < 0L) {
+                // Unstamped lines are skipped: they never become active.
+                low = mid + 1
+                continue
+            }
+            if (start <= timeMs) {
+                found = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        return found
+    }
+
+    // --------------------------------------------------------------- measuring
+
+    private fun remeasureRows() {
+        if (lines.isEmpty() || width == 0) {
+            rowTop = FloatArray(0)
+            rowHeight = FloatArray(0)
+            rowWrapped = ArrayList()
+            return
+        }
+        val available = width - dp(HORIZONTAL_PADDING_DP) * 2f
+        activePaint.textSize = dp(textSizeSp) * scale
+        idlePaint.textSize = dp(textSizeSp) * scale
+
+        val tops = FloatArray(lines.size)
+        val heights = FloatArray(lines.size)
+        val wrapped = ArrayList<List<String>>(lines.size)
+        // Every row is measured at the *active* size, so when a line grows the
+        // rows around it do not shuffle — the type scales inside a fixed box.
+        val measurePaint = Paint(activePaint)
+        var cursor = 0f
+        for (index in lines.indices) {
+            val rows = wrap(lines[index].text.ifBlank { "♪" }, measurePaint, available)
+            wrapped.add(rows)
+            val lineHeight = measurePaint.textSize * LINE_SPACING
+            val height = rows.size * lineHeight + dp(ROW_GAP_DP)
+            tops[index] = cursor
+            heights[index] = height
+            cursor += height
+        }
+        rowTop = tops
+        rowHeight = heights
+        rowWrapped = wrapped
+        clampScroll()
+    }
+
+    private fun rowY(index: Int): Float = rowTop.getOrElse(index) { 0f }
+    private fun rowAt(index: Int): Float = rowHeight.getOrElse(index) { 0f }
+
+    private fun minScroll(): Float = -(rowTop.lastOrNull() ?: 0f)
+    private fun maxScroll(): Float = if (lines.isEmpty()) 0f else height / 2f
+
+    private fun clampScroll() {
+        scrollY = clamp(scrollY, minScroll(), maxScroll())
+    }
+
+    private fun clamp(value: Float, low: Float, high: Float): Float =
+        if (low > high) (low + high) / 2f else value.coerceIn(low, high)
+
+    private fun indexAtScreenY(y: Float): Int {
+        val contentY = y - height / 2f - scrollY
+        // Row heights vary, so a short scan is the honest lookup here.
+        var low = 0
+        var high = rowTop.lastIndex
+        var found = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (rowTop[mid] <= contentY) { found = mid; low = mid + 1 } else high = mid - 1
+        }
+        return found
+    }
+
+    // ------------------------------------------------------------------ frames
+
+    private val tick = object : Runnable {
+        override fun run() {
+            running = false
+            if (!isAttachedToWindow) return
+            if (stepNow()) ensureFrames()
+        }
+    }
+
+    private fun ensureFrames() {
+        if (running || !isAttachedToWindow || visibility != VISIBLE) return
+        running = true
+        postInvalidateOnAnimation()
+    }
+
+    private fun needsFrames(): Boolean {
+        var moving = scrollVelocity > 0.5f || !autoFollow
+        if (autoFollow && activeIndex in rowAnim.indices) {
+            moving = moving || abs(rowAnim[activeIndex] - 1f) > 0.002f ||
+                abs(rowVelocity[activeIndex]) > 0.002f
+        }
+        for (i in rowAnim.indices) {
+            if (abs(rowVelocity[i]) > 0.002f || abs(rowAnim[i] - target(i)) > 0.002f) {
+                moving = true
+                break
+            }
+        }
+        return moving || scrollVelocity > 0.5f || userHolding
+    }
+
+    /** Advances one frame. Returns true if another frame is needed. */
+    private fun stepNow(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        val last = lastFrameMs
+        lastFrameMs = now
+        if (last == 0L) {
+            postInvalidateOnAnimation()
+            return true
+        }
+        val dtMs = (now - last).coerceIn(0L, 64L)
+        if (dtMs <= 0L) return true
+        val dt = dtMs / 1000f
+
+        // --- row springs (position/velocity per row, semi-implicit Euler).
+        for (i in rowAnim.indices) {
+            val target = target(i)
+            val accel = (target - rowAnim[i]) * ROW_STIFFNESS - rowVelocity[i] * ROW_DAMPING
+            rowVelocity[i] += accel * dt
+            rowAnim[i] = (rowAnim[i] + rowVelocity[i] * dt).coerceIn(-0.05f, 1.15f)
+            if (abs(rowVelocity[i]) < 0.0015f && abs(target - rowAnim[i]) < 0.0015f) {
+                rowAnim[i] = target
+                rowVelocity[i] = 0f
+            }
+        }
+
+        // --- scrolling: fling while held, spring back to the active row after.
+        if (userHolding) {
+            if (abs(flingVelocity) > 1f) {
+                scrollY += flingVelocity * dt
+                flingVelocity *= exp(-FLING_FRICTION * dt)
+                clampScroll()
+                if (abs(flingVelocity) <= 1f) {
+                    flingVelocity = 0f
+                    userHolding = false
+                    lastTouchAt = now
+                }
+            }
+        } else if (autoFollow && activeIndex in rowTop.indices) {
+            val target = -rowTop[activeIndex]
+            val delta = target - scrollY
+            if (abs(delta) < 0.6f && abs(scrollVelocity) < 2f) {
+                scrollY = target
+                scrollVelocity = 0f
+            } else {
+                // Critically damped spring: glides, never overshoots a lyric line.
+                val accel = delta * SCROLL_STIFFNESS - scrollVelocity * SCROLL_DAMPING
+                scrollVelocity += accel * dt
+                scrollY += scrollVelocity * dt
+                clampScroll()
+            }
+        }
+
+        invalidate()
+        return needsFrames()
+    }
+
+    private fun target(index: Int): Float = if (index == activeIndex) 1f else 0f
+
+    private fun stopAutoScroll() {
+        userHolding = true
+        lastTouchAt = SystemClock.uptimeMillis()
+        flingVelocity = 0f
+        scrollVelocity = 0f
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val handled = gesture.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                stopAutoScroll()
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                // Hold the position briefly, then let the auto-follow spring win.
+                lastTouchAt = SystemClock.uptimeMillis()
+                if (abs(flingVelocity) < 1f) userHolding = false
+                ensureFrames()
+            }
+        }
+        return handled || super.onTouchEvent(event)
+    }
+
+    // -------------------------------------------------------------------- draw
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (lines.isEmpty()) {
+            drawEmpty(canvas)
+            return
+        }
+        val centre = height / 2f
+        val left = dp(HORIZONTAL_PADDING_DP)
+        val available = width - left * 2f
+
+        for (index in lines.indices) {
+            val anim = rowAnim.getOrElse(index) { 0f }.coerceIn(0f, 1f)
+            val top = centre + scrollY + rowTop[index]
+            val bottom = top + rowHeight[index]
+            if (bottom < -dp(40f) || top > height + dp(40f)) continue
+
+            // Fade by distance from the centre so the sheet has depth.
+            val distance = abs((top + rowHeight[index] / 2f) - centre) / (height / 2f).coerceAtLeast(1f)
+            val dim = (1f - distance * 0.55f).coerceIn(0.35f, 1f)
+
+            val scaleUp = 1f + 0.055f * anim
+            val size = dp(textSizeSp) * scale * scaleUp
+            val paint = if (anim > 0.5f) activePaint else idlePaint
+            paint.textSize = size
+            // Cross-fade colour: idle #60FFFFFF → active #FFFFFF via the spring value.
+            val alpha = ((0x60 + (0xFF - 0x60) * anim) * dim).roundToInt().coerceIn(0, 255)
+            paint.color = (alpha shl 24) or 0x00FFFFFF
+
+            val rows = rowWrapped.getOrElse(index) { listOf(lines[index].text) }
+            val lineHeight = size * LINE_SPACING
+            // Vertical centring of the wrapped block inside the row box.
+            val blockHeight = rows.size * lineHeight
+            var baseline = top + (rowHeight[index] - blockHeight) / 2f + size * 0.74f
+            canvas.save()
+            // Scale from the row's left edge so wide lines never spill.
+            canvas.scale(scaleUp, scaleUp, left, top + rowHeight[index] / 2f)
+            rows.forEach { row ->
+                canvas.drawText(row, left, baseline, paint)
+                baseline += lineHeight
+            }
+            canvas.restore()
+        }
+    }
+
+    private fun drawEmpty(canvas: Canvas) {
+        idlePaint.textSize = dp(17f)
+        idlePaint.color = 0x80FFFFFF.toInt()
+        idlePaint.textAlign = Paint.Align.CENTER
+        canvas.drawText("No lyrics yet", width / 2f, height / 2f - dp(6f), idlePaint)
+        idlePaint.textSize = dp(14f)
+        canvas.drawText("Tap Edit lyrics to paste or write lines", width / 2f, height / 2f + dp(22f), idlePaint)
+        idlePaint.textAlign = Paint.Align.LEFT
+    }
+
+    // ------------------------------------------------------------------ gutter
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        remeasureRows()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (activeIndex >= 0 || !autoFollow) ensureFrames()
+    }
+
+    override fun onDetachedFromWindow() {
+        running = false
+        removeCallbacks(tick)
+        super.onDetachedFromWindow()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != VISIBLE) {
+            running = false
+            removeCallbacks(tick)
+        }
+    }
+
+    // ----------------------------------------------------------------- wrapping
+
+    /** Greedy word wrap at [maxWidth]; long words are broken rather than clipped. */
+    private fun wrap(text: String, paint: Paint, maxWidth: Float): List<String> {
+        if (text.isBlank()) return listOf("♪")
+        val rows = ArrayList<String>()
+        val words = text.split(' ').filter { it.isNotEmpty() }
+        var current = StringBuilder()
+        for (word in words) {
+            val candidate = if (current.isEmpty()) word else "$current $word"
+            if (paint.measureText(candidate) <= maxWidth) {
+                current = StringBuilder(candidate)
+            } else {
+                if (current.isNotEmpty()) rows.add(current.toString())
+                current = StringBuilder(word)
+                // A single word wider than the viewport: split on characters.
+                while (paint.measureText(current.toString()) > maxWidth && current.length > 1) {
+                    var cut = current.length - 1
+                    while (cut > 1 && paint.measureText(current.substring(0, cut)) > maxWidth) cut--
+                    rows.add(current.substring(0, cut))
+                    current = StringBuilder(current.substring(cut))
+                }
+            }
+        }
+        if (current.isNotEmpty()) rows.add(current.toString())
+        return if (rows.isEmpty()) listOf(text) else rows
+    }
+
+    private companion object {
+        const val HORIZONTAL_PADDING_DP = 26f
+        const val ROW_GAP_DP = 14f
+        const val LINE_SPACING = 1.22f
+
+        /** Spring for the per-row emphasis: a touch of overshoot, settles fast. */
+        const val ROW_STIFFNESS = 190f
+        const val ROW_DAMPING = 22f
+
+        /** Scroll spring: slightly over-damped so seeking glides. */
+        const val SCROLL_STIFFNESS = 120f
+        const val SCROLL_DAMPING = 24f
+
+        const val FLING_FRICTION = 3.4f
+        const val MAX_FLING = 4200f
+
+        /** Quiet period before the sheet snaps back to the active line. */
+        const val RESUME_AFTER_MS = 3200L
+    }
+}

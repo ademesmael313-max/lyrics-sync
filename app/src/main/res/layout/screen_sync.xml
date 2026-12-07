@@ -11,10 +11,18 @@
     android:background="@color/bg"
     android:fitsSystemWindows="true">
 
-    <View
+    <!-- Ambient backdrop: blurred artwork + palette blooms, cross-faded per track -->
+    <com.lyricssync.app.ui.AmbientBackdrop
         android:id="@+id/syncWash"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
+
+    <!-- Keeps text legible no matter how bright the artwork is -->
+    <View
+        android:id="@+id/syncScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#47000000" />
 
     <LinearLayout
         android:id="@+id/syncRoot"
@@ -107,7 +115,7 @@
         </LinearLayout>
 
         <!-- The lyric -->
-        <com.lyricssync.app.SyncView
+        <com.lyricssync.app.ui.SpotifyLyricsView
             android:id="@+id/syncView"
             android:layout_width="match_parent"
             android:layout_height="0dp"
