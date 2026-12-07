@@ -64,6 +64,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private var lines: List<LyricLine> = emptyList()
     private var activeIndex = -2
     private var fetching = false
+    private var closing = false
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -112,7 +113,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
         spinner = card.findViewById(R.id.popupProgress)
         linesView.wordByWord = prefs.lyricWordByWord
         linesView.scale = prefs.lyricScale
-        cardRoot.findViewById<ImageButton>(R.id.popupClose).setOnClickListener { stopSelf() }
+        cardRoot.findViewById<ImageButton>(R.id.popupClose).setOnClickListener { closeWithAnimation() }
         cardRoot.findViewById<ImageButton>(R.id.popupAdd).setOnClickListener { refreshLyrics(manual = true) }
         cardRoot.findViewById<ImageButton>(R.id.popupMore).setOnClickListener { showMore() }
         cardRoot.findViewById<ImageButton>(R.id.popupTextOptions).setOnClickListener { showTextOptions() }
@@ -121,9 +122,12 @@ class LyricPopupService : Service(), PlayerController.Listener {
 
         val width = (resources.displayMetrics.widthPixels * 0.94f).toInt()
         val margin = (resources.displayMetrics.widthPixels * 0.03f).toInt()
+        val minHeight = (resources.displayMetrics.heightPixels * 0.16f).toInt()
+        val maxHeight = (resources.displayMetrics.heightPixels * 0.78f).toInt()
+        val cardHeight = prefs.cardHeight.coerceIn(minHeight, maxHeight)
         params = WindowManager.LayoutParams(
             width,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            cardHeight,
             overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -167,7 +171,42 @@ class LyricPopupService : Service(), PlayerController.Listener {
         }
         cardRoot.findViewById<View>(R.id.popupDrag).setOnTouchListener(drag)
 
+        // Corner grip: vertical drag changes the card height (Musixmatch-style).
+        var resizeStartY = 0f
+        var resizeStartHeight = 0
+        cardRoot.findViewById<View>(R.id.popupResize).setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    resizeStartY = event.rawY
+                    resizeStartHeight = params.height
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val delta = (event.rawY - resizeStartY).toInt()
+                    params.height = (resizeStartHeight + delta).coerceIn(minHeight, maxHeight)
+                    runCatching { windowManager.updateViewLayout(cardRoot, params) }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    prefs.cardHeight = params.height
+                    view.performClick()
+                    true
+                }
+                else -> false
+            }
+        }
+
+        // Small scale-in so the card arrives rather than appearing.
+        cardRoot.scaleX = 0.92f
+        cardRoot.scaleY = 0.92f
+        cardRoot.alpha = 0f
         runCatching { windowManager.addView(cardRoot, params) }
+            .onSuccess {
+                cardRoot.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(200L)
+                    .setInterpolator(android.view.animation.OvershootInterpolator(1.4f))
+                    .start()
+            }
             .onFailure {
                 stopSelf()
                 return false
@@ -318,7 +357,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
                         3 -> toggleFavourite()
                         4 -> openLyrics()
                         5 -> refreshLyrics(manual = true)
-                        6 -> stopSelf()
+                        6 -> closeWithAnimation()
                     }
                 }
                 .show()
@@ -358,11 +397,29 @@ class LyricPopupService : Service(), PlayerController.Listener {
                             openLyrics()
                             stopSelf()
                         }
-                        3 -> stopSelf()
+                        3 -> closeWithAnimation()
                     }
                 }
                 .show()
         }
+    }
+
+    /**
+     * Shrinks the card toward the corner and fades it before the service stops,
+     * so tapping × never leaves a hard cut on screen.
+     */
+    private fun closeWithAnimation() {
+        if (closing) return
+        closing = true
+        runCatching {
+            cardRoot.animate()
+                .alpha(0f)
+                .scaleX(0.88f)
+                .scaleY(0.88f)
+                .setDuration(160L)
+                .withEndAction { stopSelf() }
+                .start()
+        }.onFailure { stopSelf() }
     }
 
     // --------------------------------------------------------------- lifecycle

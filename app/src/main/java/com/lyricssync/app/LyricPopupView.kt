@@ -104,19 +104,29 @@ class LyricPopupView @JvmOverloads constructor(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        setMeasuredDimension(width, dp(150f).toInt())
+        // The card can be resized, so the lyric area fills whatever space the
+        // user dragged out instead of being stuck at 150 dp.
+        val height = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) {
+            MeasureSpec.getSize(heightMeasureSpec)
+        } else {
+            dp(150f).toInt()
+        }
+        setMeasuredDimension(width, height)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val centerX = w / 2f
-        main.textSize = dp(21f) * scale
+        val compact = height < dp(170f)
+        main.textSize = dp(if (compact) 20f else 27f) * scale
+        // Taller cards fit more of the line; keep the block vertically centred.
+        val maxRows = if (compact) 3 else (height / (dp(30f) * scale)).toInt().coerceIn(3, 8)
         secondary.textSize = dp(16f) * scale
         chip.textSize = dp(10f)
 
         // The current line wraps over up to four rows, centred like a lyric card.
-        val rows = wrap(current, main, w - dp(44f), 4)
+        val rows = wrap(current, main, w - dp(44f), maxRows)
         val lineHeight = main.textSize * 1.28f
         val blockHeight = rows.size * lineHeight
         val top = maxOf(dp(26f), (height - blockHeight) / 2f + main.textSize)

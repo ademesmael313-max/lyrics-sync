@@ -87,7 +87,8 @@ body) and the sheet labels them **"estimated timing"** instead of pretending the
 Lyrics) starts `LyricPopupService`:
 
 - a `TYPE_APPLICATION_OVERLAY` card — drag it anywhere by its handle, tap the words to open the full
-  sheet, `×` to close, the search icon to look the lyrics up again;
+  sheet, `×` (or the round bubble at the card's edge) to close it with a shrink-and-fade, the corner
+  grip to make it taller/shorter (the height is remembered), the search icon to look lyrics up again;
 - current line large and bright, the next line dimmed underneath, thin progress rail with the accent;
 - a "specialUse" foreground service with a silent, minimal notification so Android keeps it alive;
 - needs **Display over other apps**; the app sends you to that system screen the first time and the
@@ -151,7 +152,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-2.5.0-debug.apk
+adb install -r apk/lyrics-sync-2.6.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
