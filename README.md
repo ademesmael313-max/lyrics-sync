@@ -152,7 +152,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-2.9.0-debug.apk
+adb install -r apk/lyrics-sync-3.0.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
@@ -171,6 +171,22 @@ Built to the reference player:
 - seek with `0:39 · 3:37` underneath, transport with a 76 dp cream circle play button, volume left, EQ right
 - shortcut row: `Queue` · `Lyrics` · `EQ`
 - a **pinned bottom bar** (small cover, title, seek, play) so transport stays reachable while the list scrolls
+
+## Lyric sheet
+
+The sheet used to end in **five stacked rows of full-width buttons** fighting the lyric for space. It is
+now one frosted panel at the foot of the screen holding everything:
+
+- seek + `0:15` / `4:16` (was `0:15.584` / `4:16.810` — a debug clock)
+- transport: shuffle · previous · 60 dp cream play · next · repeat
+- timing row: `-10s` · **Stamp line** (the one emphasised control) · `+10s`
+- actions in a horizontal scroller so they never wrap: Edit lyrics · Find lyrics · Float · Import .lrc
+
+The lyric itself is the hero: 24 sp on the active line falling smoothly to 18 / 15.5 / 14 sp, the fade
+now distance-based rather than a hard step, and a **soft accent pill under the active line that pulses**
+with the song. The stray progress rail drawn at the top of the canvas is gone (the seek bar already
+shows position), the header's source label sits in a quiet pill, and the panel rises in after the lyric
+so the screen settles instead of appearing all at once.
 
 ## Glass menu and motion
 

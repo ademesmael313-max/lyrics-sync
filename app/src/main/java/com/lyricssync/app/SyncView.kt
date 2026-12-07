@@ -202,7 +202,16 @@ class SyncView @JvmOverloads constructor(
             val distance = abs(i - activeRow)
             val isActive = i == activeIndex
 
-            body.textSize = ((if (isActive) dp(23f) else dp(17f)) - dp((distance * 0.9f).coerceAtMost(4f))) * scale
+            // Size falls off smoothly with distance: 24 sp on the active line,
+            // 18 sp beside it, 15 sp two rows away. The old fixed step made the
+            // sheet look like a list of separate labels rather than one lyric.
+            val size = when {
+                isActive -> 24f
+                distance <= 1.2f -> 18f
+                distance <= 2.2f -> 15.5f
+                else -> 14f
+            }
+            body.textSize = dp(size) * scale
             body.color = blend(idleColor, activeColor, closeness(distance))
             val text = line.text.ifBlank { "\u266A" }
             if (isActive && wordByWord && line.isTimed) {
@@ -214,16 +223,19 @@ class SyncView @JvmOverloads constructor(
             if (!line.isTimed) drawStampChip(canvas, w, y)
 
             if (isActive) {
-                stroke.strokeWidth = dp(2.5f)
-                stroke.color = accentColor
-                val width = w * 0.16f
+                // A soft pill under the active line, pulsing gently with the
+                // song so the sheet feels alive rather than static.
+                val pulse = 0.86f + 0.14f * kotlin.math.sin((System.currentTimeMillis() % 2200L) / 2200f * Math.PI.toFloat())
+                val width = w * 0.20f * pulse
                 val left = w / 2f - width / 2f
-                val top = y + dp(13f)
-                canvas.drawRoundRect(RectF(left, top, left + width, top + dp(2.5f)), dp(2f), dp(2f), stroke)
+                val top = y + dp(12f)
+                chipFill.color = accentColor
+                chipFill.alpha = (140 * pulse).toInt().coerceIn(60, 200)
+                canvas.drawRoundRect(RectF(left, top, left + width, top + dp(4f)), dp(2f), dp(2f), chipFill)
+                if (scrollAnimating || followPlayback) postInvalidateOnAnimation()
             }
         }
 
-        drawProgressRail(canvas, w)
     }
 
     /**
@@ -261,23 +273,12 @@ class SyncView @JvmOverloads constructor(
         canvas.drawText(label, w / 2f, baseline, chipText)
     }
 
-    private fun drawProgressRail(canvas: Canvas, w: Float) {
-        val top = dp(10f)
-        val left = dp(18f)
-        val right = w - dp(18f)
-        stroke.strokeWidth = dp(2f)
-        stroke.color = idleColor and 0x40FFFFFF
-        canvas.drawLine(left, top, right, top, stroke)
-        stroke.color = accentColor
-        canvas.drawLine(left, top, left + (right - left) * progress, top, stroke)
-    }
-
     private fun drawEmptyState(canvas: Canvas, w: Float, anchor: Float) {
         body.textSize = dp(18f)
         body.color = idleColor
         canvas.drawText("No lyrics yet", w / 2f, anchor - dp(6f), body)
         body.textSize = dp(14f)
-        canvas.drawText("Tap  Edit lyrics  to paste or write lines", w / 2f, anchor + dp(24f), body)
+        canvas.drawText("Tap Edit lyrics to paste or write lines", w / 2f, anchor + dp(24f), body)
     }
 
     private fun closeness(distance: Float): Float = (1f - distance / 3.2f).coerceIn(0f, 1f)

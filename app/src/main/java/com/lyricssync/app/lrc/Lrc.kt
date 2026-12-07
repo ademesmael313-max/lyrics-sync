@@ -111,6 +111,17 @@ object Lrc {
         return String.format(Locale.US, "%d:%02d.%03d", ms / 60_000L, (ms % 60_000L) / 1000L, ms % 1000L)
     }
 
+    /** Clock for the lyric sheet: `4:16` under an hour, `1:02:16` above it. */
+    fun clockReadable(ms: Long): String {
+        if (ms < 0L) return "--:--"
+        val total = ms / 1000L
+        val hours = total / 3600L
+        val minutes = (total % 3600L) / 60L
+        val seconds = total % 60L
+        return if (hours > 0) String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        else String.format(Locale.US, "%d:%02d", minutes, seconds)
+    }
+
     /**
      * Index of the line that is "active" at [timeMs]: the last timed line whose
      * start is at or before the playhead. Returns -1 before the first line.
