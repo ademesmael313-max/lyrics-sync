@@ -74,7 +74,62 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(KEY_ONLINE_ART, false)
         set(value) = prefs.edit().putBoolean(KEY_ONLINE_ART, value).apply()
 
+    // ------------------------------------------------------------- lyrics UI
+
+    /** Highlight the words of the current line as they are sung. */
+    var lyricWordByWord: Boolean
+        get() = prefs.getBoolean(KEY_WORD_BY_WORD, false)
+        set(value) = prefs.edit().putBoolean(KEY_WORD_BY_WORD, value).apply()
+
+    /** 0 = small, 1 = normal, 2 = large lyric type. */
+    var lyricFontStep: Int
+        get() = prefs.getInt(KEY_LYRIC_FONT, 1)
+        set(value) = prefs.edit().putInt(KEY_LYRIC_FONT, value.coerceIn(0, 2)).apply()
+
+    /** 0 = album artwork, 1 = charcoal, 2 = indigo, 3 = plum, 4 = ocean. */
+    var lyricBackground: Int
+        get() = prefs.getInt(KEY_LYRIC_BG, 0)
+        set(value) = prefs.edit().putInt(KEY_LYRIC_BG, value).apply()
+
+    /** Scale factor for the lyric sheet type, from [lyricFontStep]. */
+    val lyricScale: Float
+        get() = when (lyricFontStep) {
+            0 -> 0.86f
+            2 -> 1.18f
+            else -> 1f
+        }
+
+    // ------------------------------------------------------ edited song info
+
+    /** Local title/artist overrides: `<uri>` → new title, `<uri>#artist` → artist. */
+    fun displayTitle(uri: String, fallback: String): String =
+        prefs.getString("title:$uri", null)?.takeIf { it.isNotBlank() } ?: fallback
+
+    fun displayArtist(uri: String, fallback: String): String =
+        prefs.getString("artist:$uri", null)?.takeIf { it.isNotBlank() } ?: fallback
+
+    fun editInfo(uri: String, title: String, artist: String) {
+        val editor = prefs.edit()
+        if (title.isBlank()) editor.remove("title:$uri") else editor.putString("title:$uri", title)
+        if (artist.isBlank()) editor.remove("artist:$uri") else editor.putString("artist:$uri", artist)
+        editor.apply()
+    }
+
+    fun clearInfo(uri: String) {
+        prefs.edit().remove("title:$uri").remove("artist:$uri").apply()
+    }
+
     // ------------------------------------------------------------- settings
+
+    /** Vertical offset of the floating lyric card, so it reopens where it was left. */
+    var cardY: Int
+        get() = prefs.getInt(KEY_CARD_Y, 0)
+        set(value) = prefs.edit().putInt(KEY_CARD_Y, value).apply()
+
+    /** Player volume, 0..1, restored between launches. */
+    var volume: Float
+        get() = prefs.getFloat(KEY_VOLUME, 1f)
+        set(value) = prefs.edit().putFloat(KEY_VOLUME, value.coerceIn(0f, 1f)).apply()
 
     /** Pause instead of blasting the speaker when headphones are pulled out. */
     var pauseOnUnplug: Boolean
@@ -219,6 +274,11 @@ class Prefs(context: Context) {
         const val KEY_REMEMBER_QUEUE = "remember_queue"
         const val KEY_LIBRARY_PATH = "library_path"
         const val KEY_TRACK_COUNT = "track_count"
+        const val KEY_VOLUME = "volume"
+        const val KEY_CARD_Y = "card_y"
+        const val KEY_WORD_BY_WORD = "word_by_word"
+        const val KEY_LYRIC_FONT = "lyric_font"
+        const val KEY_LYRIC_BG = "lyric_bg"
         const val KEY_LYRIC_POPUP = "lyric_popup"
         const val KEY_PLAYLISTS = "playlists"
     }

@@ -31,12 +31,17 @@ class SyncView @JvmOverloads constructor(
     private var lines: List<LyricLine> = emptyList()
     private var activeIndex = -1
     private var progress = 0f
+    private var playhead = 0L
 
     private val density = resources.displayMetrics.density
     private fun dp(v: Float) = v * density
     private val rowHeight get() = dp(58f)
 
     private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        textAlign = Paint.Align.CENTER
+    }
+    private val sung = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         textAlign = Paint.Align.CENTER
     }
@@ -59,6 +64,16 @@ class SyncView @JvmOverloads constructor(
 
     /** When false, a manual scroll stays where the user left it. */
     var autoFollow = true
+
+    /** Paint the words of the active line as they are sung. */
+    var wordByWord = false
+
+    /** Type scale for the whole sheet: 0.86 small, 1 normal, 1.18 large. */
+    var scale = 1f
+        set(value) {
+            field = value.coerceIn(0.7f, 1.5f)
+            invalidate()
+        }
 
     private val gesture = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean = true
@@ -91,6 +106,12 @@ class SyncView @JvmOverloads constructor(
         this.activeIndex = -1
         this.followPlayback = true
         this.scrollOffset = 0f
+        invalidate()
+    }
+
+    /** Position used for the word-by-word fill. */
+    fun setPlayhead(positionMs: Long) {
+        playhead = positionMs
         invalidate()
     }
 
@@ -181,9 +202,14 @@ class SyncView @JvmOverloads constructor(
             val distance = abs(i - activeRow)
             val isActive = i == activeIndex
 
-            body.textSize = (if (isActive) dp(23f) else dp(17f)) - dp((distance * 0.9f).coerceAtMost(4f))
+            body.textSize = ((if (isActive) dp(23f) else dp(17f)) - dp((distance * 0.9f).coerceAtMost(4f))) * scale
             body.color = blend(idleColor, activeColor, closeness(distance))
-            canvas.drawText(line.text.ifBlank { "\u266A" }, w / 2f, y, body)
+            val text = line.text.ifBlank { "\u266A" }
+            if (isActive && wordByWord && line.isTimed) {
+                drawSung(canvas, text, w, y)
+            } else {
+                canvas.drawText(text, w / 2f, y, body)
+            }
 
             if (!line.isTimed) drawStampChip(canvas, w, y)
 
@@ -198,6 +224,29 @@ class SyncView @JvmOverloads constructor(
         }
 
         drawProgressRail(canvas, w)
+    }
+
+    /**
+     * Draws the active line twice: dim for the whole sentence, then the part
+     * already sung in the bright accent colour, clipped at a word boundary so
+     * no half word is ever coloured.
+     */
+    private fun drawSung(canvas: Canvas, text: String, w: Float, y: Float) {
+        val start = lines.getOrNull(activeIndex)?.startMs ?: return
+        val next = lines.getOrNull(activeIndex + 1)
+        val end = if (next != null && next.isTimed) next.startMs else start + 4_000L
+        val fraction = com.lyricssync.app.lrc.WordTiming.progress(start, end, playhead)
+        canvas.drawText(text, w / 2f, y, body)
+        if (fraction <= 0f) return
+        sung.textSize = body.textSize
+        sung.color = accentColor
+        sung.alpha = 255
+        val left = w / 2f - body.measureText(text) / 2f
+        val sungWidth = body.measureText(text) * fraction
+        canvas.save()
+        canvas.clipRect(left, y - body.textSize * 1.4f, left + sungWidth, y + body.textSize * 0.6f)
+        canvas.drawText(text, w / 2f, y, sung)
+        canvas.restore()
     }
 
     private fun drawStampChip(canvas: Canvas, w: Float, y: Float) {

@@ -34,7 +34,8 @@ object TrackRow {
         cache: MutableMap<String, Bitmap?>,
         playing: Boolean
     ) {
-        view.findViewById<TextView>(R.id.trackTitle).text = track.title
+        val prefs = com.lyricssync.app.storage.Prefs(view.context)
+        view.findViewById<TextView>(R.id.trackTitle).text = prefs.displayTitle(track.uri, track.title)
         view.findViewById<TextView>(R.id.trackTitle).setTextColor(
             if (playing) view.resources.getColor(R.color.accent, null)
             else RowColors.textPrimary(view)
@@ -43,10 +44,10 @@ object TrackRow {
         view.findViewById<TextView>(R.id.trackDuration).setTextColor(RowColors.textSecondary(view))
         view.findViewById<TextView>(R.id.trackBadge).setTextColor(Theme.colors(view.context).accentAlt)
         view.findViewById<TextView>(R.id.trackSubtitle).text = when (subtitleMode) {
-            Subtitle.ARTIST_ALBUM -> "${track.subtitle} · ${track.album}"
+            Subtitle.ARTIST_ALBUM -> "${prefs.displayArtist(track.uri, track.subtitle)} · ${track.album}"
             Subtitle.ALBUM -> track.album
             Subtitle.FOLDER -> MediaRepository.let { com.lyricssync.app.media.MediaRowMapper.folderName(track.folder) }
-            Subtitle.ARTIST -> track.subtitle
+            Subtitle.ARTIST -> prefs.displayArtist(track.uri, track.subtitle)
         }
         view.findViewById<TextView>(R.id.trackDuration).text = Formats.duration(track.durationMs)
 

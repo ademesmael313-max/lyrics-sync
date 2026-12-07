@@ -24,7 +24,7 @@ Open the folder in **Android Studio** and press Run — the app itself has zero 
 | **Settings** | Full-screen list like Musicolet: Interface, Audio, Song library and tags, Lyrics and artwork, Playback, Advanced |
 | **Background playback** | Foreground service + `MediaSession`: notification, lockscreen, Bluetooth and Android Auto controls, audio-focus ducking, pause on headphone unplug |
 | **Lyrics** | A `.lrc` next to the audio file is detected automatically; the lyric sheet follows the playing song, can stamp/nudge/import/export, and can fetch timed lyrics online |
-| **Floating lyrics** | A draggable lyric card on top of other apps, like Musixmatch: current line bright, next line dimmed, progress rail, auto-advancing second by second |
+| **Floating lyrics** | A big draggable lyric card on top of other apps, like Musixmatch: wrapped current line, next line dimmed, word-by-word fill, close bubble, text options |
 | **Album artwork** | Automatic cover discovery per album, per-album cover manager, optional online lookup |
 
 **Offline by default** — the app works fully with no network. The only network code is the optional
@@ -111,7 +111,9 @@ app/src/main/java/com/lyricssync/app/
   lrc/Lrc.kt                 LRC parser / writer / index lookup (pure Kotlin)
   lrc/LyricsFinder.kt        online timed-lyrics lookup: LRCLIB, scoring, timing estimation
   LyricPopupService.kt       floating lyric card over other apps
-  LyricPopupView.kt          the two-line lyric strip it draws
+  LyricPopupView.kt          the wrapped lyric line it draws (word-by-word aware)
+  widget/LyricsWidgetProvider.kt  home-screen widget: song, artist, current line
+  ui/LyricOptionsSheet.kt    the "A" sheet: word-by-word, font size, background
   media/Track.kt             Track model + MediaStore row mapping
   media/MediaRepository.kt   MediaStore queries, imports, sibling .lrc/cover lookup
   art/ArtStore.kt            assigned covers on disk, folder-image and tag-art discovery
@@ -138,7 +140,7 @@ apk/                                   prebuilt signed debug APK
 
 ```bash
 ./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
-./gradlew :app:testDebugUnitTest    # 52 JVM tests: LRC engine, queue rules, media mapping, artwork and lyric-lookup rules
+./gradlew :app:testDebugUnitTest    # 56 JVM tests: LRC engine, queue rules, media mapping, artwork and lyric-lookup rules
 ./gradlew :app:assembleRelease      # unsigned; sign with your own keystore to ship
 ```
 
@@ -149,14 +151,30 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-2.3.0-debug.apk
+adb install -r apk/lyrics-sync-2.4.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
 verified with `apksigner verify` and `aapt2 dump badging`. For distribution, build a release with
 your own keystore.
 
+## Word-by-word lyrics
+
+The lyric sheet and the floating card can fill each line word by word (`Lyrics → Word by word`, or the
+`A` button on the lyric screen). LRC only stores one time per line, so the words of a line are spread
+across the gap to the next line — exact boundaries, no accumulated drift (`lrc/WordTiming.kt`), and the
+highlight snaps straight to the right word when you seek. Alongside it, the `A` sheet offers three
+type sizes and five backgrounds (Artwork wash plus four gradients), stored in `Prefs`.
+
+## Home screen widget
+
+`LyricsWidgetProvider` shows the song, the artist and the line being sung, with previous / play / next.
+Tapping the words opens the lyric sheet; tapping the title opens Now Playing. It refreshes every five
+seconds from the player listener (a widget cannot animate), and can be pinned from *Edit song info →
+Home screen widget…* on Android 8+.
+
 ## Settings
+
 
 A dedicated screen (`SettingsActivity`) instead of a bottom sheet: the sheet squeezed labels into a
 narrow column on wide screens. The first page lists categories — **Interface**, **Audio**, **Song

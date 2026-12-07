@@ -109,17 +109,29 @@ class PlaybackService : Service(), PlayerController.Listener {
 
     // ------------------------------------------------------------- listener
 
+    private var lastWidgetRefresh = 0L
+
     override fun onTrackChanged(track: Track?) {
+        refreshWidget()
         artwork = null
         publish()
     }
 
     override fun onStateChanged(playing: Boolean) {
+        refreshWidget()
         if (playing) startForegroundCompat()
         publish()
     }
 
-    override fun onProgress(positionMs: Long, durationMs: Long) = publishState()
+    override fun onProgress(positionMs: Long, durationMs: Long) {
+        publishState()
+        // The widget only needs the current line, so five seconds is plenty.
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastWidgetRefresh > 5_000L) {
+            lastWidgetRefresh = now
+            refreshWidget()
+        }
+    }
 
     override fun onQueueChanged() = publish()
 
@@ -196,6 +208,10 @@ class PlaybackService : Service(), PlayerController.Listener {
             this, 7, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+    }
+
+    private fun refreshWidget() = runCatching {
+        com.lyricssync.app.widget.LyricsWidgetProvider.refresh(this)
     }
 
     private fun publish() {

@@ -1,50 +1,140 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/popupCard"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:background="@drawable/bg_card"
-    android:tag="card"
-    android:paddingTop="8dp"
-    android:paddingBottom="2dp">
+    android:layout_height="wrap_content">
 
+    <!-- The draggable card -->
     <LinearLayout
+        android:id="@+id/popupCard"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="14dp"
-        android:paddingEnd="6dp"
-        android:paddingBottom="2dp">
+        android:orientation="vertical"
+        android:background="@drawable/bg_popup_card"
+        android:tag="card"
+        android:paddingTop="14dp"
+        android:paddingBottom="10dp">
 
-        <View
-            android:id="@+id/popupGrip"
-            android:layout_width="0dp"
-            android:layout_height="20dp"
-            android:layout_weight="1" />
+        <LinearLayout
+            android:id="@+id/popupHeader"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="20dp"
+            android:paddingEnd="4dp">
 
-        <ImageButton
-            android:id="@+id/popupFetch"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:src="@drawable/ic_search"
-            android:tint="@color/text_secondary"
-            android:contentDescription="@string/find_lyrics" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
 
-        <ImageButton
-            android:id="@+id/popupClose"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:src="@drawable/ic_close"
-            android:tint="@color/text_secondary"
-            android:contentDescription="@string/close" />
+                <TextView
+                    android:id="@+id/popupTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/text_primary"
+                    android:textSize="17sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:text="Nothing playing" />
+
+                <TextView
+                    android:id="@+id/popupArtist"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingTop="2dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp"
+                    android:maxLines="1"
+                    android:ellipsize="end" />
+            </LinearLayout>
+
+            <ProgressBar
+                android:id="@+id/popupProgress"
+                style="?android:attr/progressBarStyleSmall"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:indeterminateTint="@color/text_secondary"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/popupMore"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_more"
+                android:tint="@color/text_secondary"
+                android:contentDescription="More" />
+        </LinearLayout>
+
+        <com.lyricssync.app.LyricPopupView
+            android:id="@+id/popupLines"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="120dp" />
+
+        <!-- Bottom strip: text options, move, add -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:paddingTop="6dp">
+
+            <ImageButton
+                android:id="@+id/popupTextOptions"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_translate"
+                android:tint="@color/text_secondary"
+                android:contentDescription="Text options" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <ImageButton
+                android:id="@+id/popupDrag"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_drag"
+                android:tint="@color/text_secondary"
+                android:contentDescription="Move card" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <ImageButton
+                android:id="@+id/popupAdd"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_plus"
+                android:tint="@color/text_secondary"
+                android:contentDescription="Find lyrics" />
+        </LinearLayout>
     </LinearLayout>
 
-    <com.lyricssync.app.LyricPopupView
-        android:id="@+id/popupLines"
-        android:layout_width="match_parent"
-        android:layout_height="84dp" />
-</LinearLayout>
+    <!-- Floating close button, outside the card like the reference -->
+    <ImageButton
+        android:id="@+id/popupClose"
+        android:layout_width="56dp"
+        android:layout_height="56dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="-14dp"
+        android:layout_marginEnd="-8dp"
+        android:background="@drawable/bg_popup_close"
+        android:src="@drawable/ic_close"
+        android:tint="@color/text_primary"
+        android:contentDescription="Close" />
+</FrameLayout>

@@ -40,7 +40,7 @@
                     android:background="?android:attr/selectableItemBackgroundBorderless"
                     android:src="@drawable/ic_chevron_down"
                     android:tint="@color/text_primary"
-                    android:contentDescription="Back" />
+                    android:contentDescription="Collapse" />
 
                 <TextView
                     android:id="@+id/npOrigin"
@@ -84,18 +84,17 @@
                     android:contentDescription="Album art" />
             </FrameLayout>
 
-            <!-- Titles -->
+            <!-- Titles, centred like the reference player -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:paddingTop="18dp">
-
+                android:orientation="vertical"
+                android:gravity="center_horizontal"
+                android:paddingTop="22dp">
                 <LinearLayout
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
+                    android:gravity="center_horizontal"
                     android:orientation="vertical">
 
                     <TextView
@@ -103,7 +102,8 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:textColor="@color/text_primary"
-                        android:textSize="21sp"
+                        android:textSize="23sp"
+                        android:gravity="center"
                         android:fontFamily="sans-serif-medium"
                         android:maxLines="2"
                         android:ellipsize="end"
@@ -114,6 +114,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:paddingTop="4dp"
+                        android:gravity="center"
                         android:textColor="@color/text_secondary"
                         android:textSize="15sp"
                         android:maxLines="1"
@@ -126,19 +127,80 @@
                         android:paddingTop="2dp"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"
+                        android:gravity="center"
                         android:alpha="0.8"
                         android:maxLines="1"
                         android:ellipsize="end" />
                 </LinearLayout>
 
-                <ImageButton
-                    android:id="@+id/npLike"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:src="@drawable/ic_heart_outline"
-                    android:tint="@color/text_primary"
-                    android:contentDescription="Bookmark" />
+                <!-- Action row: favourite, info, add to queue, more · skip, shuffle -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingTop="16dp">
+
+                    <ImageButton
+                        android:id="@+id/npLike"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:src="@drawable/ic_heart_outline"
+                        android:tint="@color/text_secondary"
+                        android:contentDescription="Favourite" />
+
+                    <ImageButton
+                        android:id="@+id/npInfo"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:src="@drawable/ic_info"
+                        android:tint="@color/text_secondary"
+                        android:contentDescription="Song info" />
+
+                    <ImageButton
+                        android:id="@+id/npAddQueue"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:src="@drawable/ic_plus"
+                        android:tint="@color/text_secondary"
+                        android:contentDescription="Add to queue" />
+
+                    <ImageButton
+                        android:id="@+id/npMore"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:src="@drawable/ic_more"
+                        android:tint="@color/text_secondary"
+                        android:contentDescription="More" />
+
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
+
+                    <ImageButton
+                        android:id="@+id/npSkip"
+                        android:layout_width="52dp"
+                        android:layout_height="44dp"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:src="@drawable/ic_skip"
+                        android:tint="@color/text_secondary"
+                        android:contentDescription="Next"
+                        android:scaleType="centerInside" />
+
+                    <ImageButton
+                        android:id="@+id/npShuffleSmall"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:src="@drawable/ic_shuffle"
+                        android:tint="@color/text_secondary"
+                        android:contentDescription="Shuffle" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- Seek -->
@@ -188,13 +250,13 @@
                 android:paddingTop="10dp">
 
                 <ImageButton
-                    android:id="@+id/npShuffle"
+                    android:id="@+id/npVolume"
                     android:layout_width="44dp"
                     android:layout_height="44dp"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:src="@drawable/ic_shuffle"
+                    android:src="@drawable/ic_volume"
                     android:tint="@color/text_secondary"
-                    android:contentDescription="Shuffle" />
+                    android:contentDescription="Volume" />
 
                 <ImageButton
                     android:id="@+id/npPrevious"
@@ -226,13 +288,13 @@
                     android:contentDescription="Next" />
 
                 <ImageButton
-                    android:id="@+id/npRepeat"
+                    android:id="@+id/npEqualizerBtn"
                     android:layout_width="44dp"
                     android:layout_height="44dp"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:src="@drawable/ic_repeat"
+                    android:src="@drawable/ic_equalizer"
                     android:tint="@color/text_secondary"
-                    android:contentDescription="Repeat" />
+                    android:contentDescription="Equalizer" />
             </LinearLayout>
 
             <!-- Shortcuts row -->
