@@ -44,6 +44,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private lateinit var shuffle: ImageButton
     private lateinit var like: ImageButton
     private lateinit var origin: TextView
+    private lateinit var artFrame: View
 
     private var scrubbing = false
     private var lastTrackKey: String? = null
@@ -73,10 +74,36 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         shuffle = findViewById(R.id.npShuffleSmall)
         like = findViewById(R.id.npLike)
         origin = findViewById(R.id.npOrigin)
+        artFrame = findViewById(R.id.npArtFrame)
+
+        // Glass lyric pill on the artwork plus a large tap target on the cover.
+        findViewById<View>(R.id.npLyricPill).setOnClickListener { openLyrics() }
+        findViewById<View>(R.id.npLyricPill).setOnLongClickListener {
+            startActivity(Intent(this, LyricsActivity::class.java).putExtra(LyricsActivity.EXTRA_FIND, true))
+            true
+        }
+        Theme.pressable(findViewById(R.id.npLyricPill), 0.86f)
+        Theme.pressable(findViewById(R.id.npPlay), 0.92f)
+        Theme.pressable(findViewById(R.id.npLike), 0.8f)
+        Theme.pressable(findViewById(R.id.npSkip), 0.8f)
+        Theme.pressable(findViewById(R.id.npShuffleSmall), 0.8f)
+        listOf(R.id.npInfo, R.id.npAddQueue, R.id.npMore, R.id.npVolume, R.id.npEqualizerBtn)
+            .forEach { Theme.pressable(findViewById(it), 0.8f) }
+        Theme.enter(this, findViewById(R.id.nowPlayingRoot), riseDp = 0f)
+        // Artwork and titles rise in separately so the screen has depth.
+        artFrame.alpha = 0f
+        artFrame.translationY = 24f * resources.displayMetrics.density
+        artFrame.animate().alpha(1f).translationY(0f)
+            .setStartDelay(60L).setDuration(360L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f)).start()
 
         findViewById<View>(R.id.npCollapse).setOnClickListener { finish() }
         findViewById<View>(R.id.npOverflow).setOnClickListener { current()?.let { showOptions(it) } }
         findViewById<View>(R.id.npArt).setOnClickListener { current()?.let { showCoverActions(it) } }
+        findViewById<View>(R.id.npArt).setOnLongClickListener {
+            openLyrics()
+            true
+        }
         playButton.setOnClickListener { PlaybackService.start(this); player.toggle() }
         findViewById<View>(R.id.npNext).setOnClickListener { player.next() }
         findViewById<View>(R.id.npPrevious).setOnClickListener { player.previous() }
@@ -239,7 +266,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         artist.text = prefs.displayArtist(track.uri, track.subtitle)
         album.text = track.album
         album.visibility = if (prefs.showAlbumLine) View.VISIBLE else View.GONE
-        origin.text = player.queue.origin.ifBlank { "Playing now" }
+        origin.text = player.queue.origin.ifBlank { "Playing now" }.uppercase()
+        origin.background = Theme.rounded(Theme.withAlpha(colors.surface, 0x40), 999f, Theme.withAlpha(colors.textPrimary, 0x24))
+        origin.setPadding(dp(12), dp(5), dp(12), dp(5))
         playButton.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         shuffle.setColorFilter(if (player.queue.shuffleEnabled) colors.accent else colors.textSecondary)
         renderLike()
@@ -248,14 +277,23 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         if (forceArt || key != lastTrackKey) {
             lastTrackKey = key
             Artwork.load(this, track, 1024) { bitmap ->
-                art.setImageBitmap(bitmap)
-                art.alpha = if (bitmap == null) 0f else 1f
+                // Cross-fade + slight zoom so a track change feels like a transition.
+                art.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(110L).start()
+                art.postDelayed({
+                    art.setImageBitmap(bitmap)
+                    art.animate().alpha(if (bitmap == null) 0f else 1f)
+                        .scaleX(1f).scaleY(1f).setDuration(240L).start()
+                }, 90L)
                 if (prefs.dynamicColors) applyPalette(bitmap) else applyStaticWash()
             }
         } else if (!prefs.dynamicColors) {
             applyStaticWash()
         }
         updateProgress()
+    }
+
+    private fun openLyrics() {
+        startActivity(Intent(this, LyricsActivity::class.java))
     }
 
     private fun renderLike() {
@@ -268,14 +306,17 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
     private fun applyPalette(bitmap: android.graphics.Bitmap?) {
         val palette = ColorPalette.from(bitmap)
-        wash.background = Theme.gradient(palette.primary, colors.background)
+        wash.animate().alpha(0f).setDuration(90L).withEndAction {
+            wash.background = Theme.wash(palette.primary, palette.middle, colors.background)
+            wash.animate().alpha(1f).setDuration(280L).start()
+        }.start()
         title.setTextColor(if (colors.isLight) colors.textPrimary else palette.onPrimary)
         artist.setTextColor(if (colors.isLight) colors.textSecondary else colors.textPrimary)
         applyBarColors(palette.primary)
     }
 
     private fun applyStaticWash() {
-        wash.background = Theme.gradient(colors.surface, colors.background)
+        wash.background = Theme.wash(colors.surface, colors.surfaceAlt, colors.background)
         title.setTextColor(colors.textPrimary)
         artist.setTextColor(colors.textSecondary)
         applyBarColors(colors.background)

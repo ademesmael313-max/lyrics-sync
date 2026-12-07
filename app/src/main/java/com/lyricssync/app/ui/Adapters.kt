@@ -52,10 +52,13 @@ object TrackRow {
         view.findViewById<TextView>(R.id.trackDuration).text = Formats.duration(track.durationMs)
 
         val badge = view.findViewById<TextView>(R.id.trackBadge)
+        badge.background = Theme.rounded(Theme.withAlpha(Theme.colors(view.context).accent, 0x33), 999f)
         val lrc = hasLyrics(track, cache)
         badge.visibility = if (lrc) View.VISIBLE else View.GONE
 
         val art = view.findViewById<ImageView>(R.id.trackArt)
+        art.clipToOutline = true
+        art.background = Theme.rounded(Theme.colors(view.context).surfaceAlt, 12f * view.resources.displayMetrics.density)
         val cached = cache[Artwork.key(track, 160)]
         if (cached != null || cache.containsKey(Artwork.key(track, 160))) {
             art.setImageBitmap(cached)
@@ -160,6 +163,8 @@ class EntryAdapter(
         view.findViewById<TextView>(R.id.trackDuration).text = entry.count.toString()
         view.findViewById<TextView>(R.id.trackBadge).visibility = View.GONE
         val art = view.findViewById<ImageView>(R.id.trackArt)
+        art.clipToOutline = true
+        art.background = Theme.rounded(Theme.colors(view.context).surfaceAlt, 12f * view.resources.displayMetrics.density)
         val track = entry.artTrack
         if (track != null) {
             val cached = artCache[Artwork.key(track, 160)]
