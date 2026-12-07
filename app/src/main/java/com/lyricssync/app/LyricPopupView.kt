@@ -48,12 +48,16 @@ class LyricPopupView @JvmOverloads constructor(
         color = context.getColor(R.color.lyric_stamp)
         textSize = dp(9.5f)
     }
-    private val rail = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val accent = context.getColor(R.color.accent)
+    private val sung = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        textAlign = Paint.Align.CENTER
+    }
 
     /** Fills the card with the line being sung now and the one that follows. */
     fun setContent(lines: List<LyricLine>, index: Int) {
         hasLyrics = lines.isNotEmpty()
+        lineStart = if (index >= 0) lines.getOrNull(index)?.startMs ?: -1L else -1L
+        lineEnd = lines.getOrNull(index + 1)?.startMs ?: -1L
         current = when {
             lines.isEmpty() -> "No lyrics for this song"
             index < 0 -> lines.firstOrNull { it.text.isNotBlank() }?.text.orEmpty()
@@ -63,50 +67,147 @@ class LyricPopupView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun setPlayhead(positionMs: Long) {
+        playhead = positionMs
+        if (wordByWord && lineStart >= 0) invalidate()
+    }
+
     fun setProgress(fraction: Float) {
         progress = fraction.coerceIn(0f, 1f)
         invalidate()
     }
 
-    /** Small label on the right of the rail: "synced", "estimated", ... */
+    /** Small label under the lines: "synced", "estimated", ... */
     fun setBadge(text: String) {
         if (badge == text) return
         badge = text
         invalidate()
     }
 
+    /** Word-by-word fill of the current line. */
+    var wordByWord = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    /** 0.86 small, 1 normal, 1.18 large. */
+    var scale = 1f
+        set(value) {
+            field = value.coerceIn(0.7f, 1.5f)
+            invalidate()
+        }
+
+    private var playhead = 0L
+    private var lineStart = 0L
+    private var lineEnd = 0L
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        setMeasuredDimension(width, dp(84f).toInt())
+        setMeasuredDimension(width, dp(150f).toInt())
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
-        val mid = dp(34f)
+        val centerX = w / 2f
+        main.textSize = dp(21f) * scale
+        secondary.textSize = dp(16f) * scale
+        chip.textSize = dp(10f)
 
-        main.textSize = dp(16f)
-        val one = elide(current, main, w - dp(28f))
-        canvas.drawText(one, w / 2f, mid, main)
+        // The current line wraps over up to four rows, centred like a lyric card.
+        val rows = wrap(current, main, w - dp(44f), 4)
+        val lineHeight = main.textSize * 1.28f
+        val blockHeight = rows.size * lineHeight
+        val top = maxOf(dp(26f), (height - blockHeight) / 2f + main.textSize)
 
-        if (next.isNotBlank()) {
-            val two = elide(next, secondary, w - dp(28f))
-            canvas.drawText(two, w / 2f, mid + dp(21f), secondary)
-        } else if (!hasLyrics) {
-            canvas.drawText("Tap to fetch lyrics", w / 2f, mid + dp(21f), secondary)
+        rows.forEachIndexed { index, row ->
+            val baseline = top + index * lineHeight
+            main.color = context.getColor(R.color.lyric_active)
+            canvas.drawText(row, centerX, baseline, main)
         }
 
-        // Progress rail.
-        val railTop = height - dp(12f)
-        rail.strokeWidth = dp(2f)
-        rail.color = context.getColor(R.color.divider)
-        canvas.drawRect(dp(16f), railTop, w - dp(16f), railTop + dp(2f), rail)
-        rail.color = accent
-        canvas.drawRect(dp(16f), railTop, dp(16f) + (w - dp(32f)) * progress, railTop + dp(2f), rail)
+        if (wordByWord && lineStart >= 0 && lineEnd > lineStart) {
+            drawSungRows(canvas, rows, centerX, top, lineHeight, w)
+        }
+
+        if (rows.isEmpty()) {
+            secondary.color = context.getColor(R.color.lyric_idle)
+            canvas.drawText(current, centerX, top, secondary)
+        }
+
+        // Next line, dimmed, under the block.
+        if (next.isNotBlank()) {
+            secondary.textSize = dp(14f) * scale
+            secondary.color = context.getColor(R.color.lyric_idle)
+            val nextRows = wrap(next, secondary, w - dp(52f), 1)
+            val baseline = top + blockHeight + dp(4f)
+            if (baseline < height - dp(18f)) {
+                canvas.drawText(nextRows.firstOrNull().orEmpty(), centerX, baseline, secondary)
+            }
+        }
 
         if (badge.isNotBlank()) {
-            canvas.drawText(badge, w / 2f, railTop - dp(6f) - (chip.descent() + chip.ascent()) / 2f + dp(4f), chip)
+            chip.color = context.getColor(R.color.lyric_stamp)
+            val baseline = height - dp(8f)
+            canvas.drawText(badge, centerX, baseline, chip)
         }
+    }
+
+    /** Re-draws the sung portion of every row in the accent colour. */
+    private fun drawSungRows(
+        canvas: Canvas,
+        rows: List<String>,
+        centerX: Float,
+        top: Float,
+        lineHeight: Float,
+        width: Float
+    ) {
+        val fraction = com.lyricssync.app.lrc.WordTiming.progress(lineStart, lineEnd, playhead)
+        if (fraction <= 0f) return
+        sung.textSize = main.textSize
+        sung.color = context.getColor(R.color.accent)
+        // Total characters across rows, so the fill flows from row to row.
+        val total = rows.sumOf { it.length }
+        if (total == 0) return
+        var budget = (total * fraction).toInt()
+        rows.forEachIndexed { index, row ->
+            if (budget <= 0) return
+            val take = minOf(budget, row.length)
+            val baseline = top + index * lineHeight
+            val textWidth = main.measureText(row)
+            val left = centerX - textWidth / 2f
+            val sungWidth = if (take == row.length) textWidth else main.measureText(row.substring(0, take))
+            canvas.save()
+            canvas.clipRect(left, baseline - main.textSize * 1.3f, left + sungWidth, baseline + main.textSize * 0.5f)
+            canvas.drawText(row, centerX, baseline, sung)
+            canvas.restore()
+            budget -= take
+        }
+    }
+
+    /** Greedy word wrap, capped at [maxRows] rows with an ellipsis on the last. */
+    private fun wrap(text: String, paint: Paint, maxWidth: Float, maxRows: Int): List<String> {
+        if (text.isBlank()) return emptyList()
+        val rows = ArrayList<String>()
+        val line = StringBuilder()
+        for (word in text.split(' ').filter { it.isNotEmpty() }) {
+            val candidate = if (line.isEmpty()) word else "$line $word"
+            if (paint.measureText(candidate) <= maxWidth) {
+                line.clear()
+                line.append(candidate)
+            } else {
+                if (line.isNotEmpty()) rows.add(line.toString())
+                line.clear()
+                line.append(word)
+                if (rows.size == maxRows) break
+            }
+        }
+        if (rows.size < maxRows && line.isNotEmpty()) rows.add(line.toString())
+        if (rows.size == maxRows && line.isNotEmpty() && rows.last() != line.toString()) {
+            rows[maxRows - 1] = elide(rows[maxRows - 1] + " " + line, paint, maxWidth)
+        }
+        return rows
     }
 
     private fun elide(text: String, paint: Paint, maxWidth: Float): String {

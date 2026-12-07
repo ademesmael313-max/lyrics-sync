@@ -428,3 +428,70 @@ object LyricsFinder {
         return null
     }
 }
+
+/**
+ * Word-by-word highlighting (the "karaoke" fill used by the lyric sheet and the
+ * floating card).
+ *
+ * LRC files only carry one timestamp per line, so the words of a line are spread
+ * evenly between its start and the start of the following line. That is an
+ * approximation, but it makes the highlight move continuously and, crucially,
+ * jump to the right point when the user seeks.
+ */
+object WordTiming {
+
+    /** One word plus the window in which it is being sung. */
+    data class Word(val text: String, val startMs: Long, val endMs: Long) {
+        val isTimed: Boolean get() = endMs > startMs
+    }
+
+    /** Splits [text] into words spread evenly across [startMs]..[endMs]. */
+    fun words(text: String, startMs: Long, endMs: Long): List<Word> {
+        // Tidy the spacing first so offsets line up with what the caller draws.
+        val clean = text.trim().replace(Regex("""\s+"""), " ")
+        val parts = clean.split(' ').filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return emptyList()
+        val span = (endMs - startMs).coerceAtLeast(0L)
+        return parts.mapIndexed { index, word ->
+            // Exact boundaries (no accumulated rounding): word k spans k/n..(k+1)/n.
+            val from = startMs + span * index / parts.size
+            val to = if (index == parts.size - 1) endMs else startMs + span * (index + 1) / parts.size
+            Word(word, from, to)
+        }
+    }
+
+    /**
+     * Fraction (0..1) of the line that has been sung at [positionMs]. Used to
+     * draw the sung part of the active line in the accent colour.
+     */
+    fun progress(startMs: Long, endMs: Long, positionMs: Long): Float {
+        if (endMs <= startMs) return 0f
+        if (positionMs <= startMs) return 0f
+        if (positionMs >= endMs) return 1f
+        return (positionMs - startMs).toFloat() / (endMs - startMs).toFloat()
+    }
+
+    /**
+     * Character offset in [text] that is being sung now, for a text-paint
+     * highlight. Always lands on a word boundary so the highlight never cuts a
+     * word in half.
+     */
+    fun charOffset(text: String, startMs: Long, endMs: Long, positionMs: Long): Int {
+        if (progress(startMs, endMs, positionMs) <= 0f) return 0
+        val clean = text.trim().replace(Regex("""\s+"""), " ")
+        val list = words(clean, startMs, endMs)
+        if (list.isEmpty()) return 0
+        // How many words have finished by now - the count implied by time.
+        val span = (endMs - startMs).coerceAtLeast(1L)
+        val elapsed = (positionMs - startMs).coerceIn(0L, span)
+        val count = (elapsed * list.size / span).toInt().coerceIn(0, list.size)
+        if (count == 0) return 0
+        // Offset after the last sung word (words joined by single spaces).
+        var offset = 0
+        for (index in 0 until count) {
+            offset += list[index].text.length
+            if (index < count - 1) offset += 1
+        }
+        return offset.coerceAtMost(clean.length)
+    }
+}

@@ -1,6 +1,7 @@
 package com.lyricssync.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
@@ -41,7 +42,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private lateinit var duration: TextView
     private lateinit var playButton: ImageButton
     private lateinit var shuffle: ImageButton
-    private lateinit var repeat: ImageButton
     private lateinit var like: ImageButton
     private lateinit var origin: TextView
 
@@ -70,8 +70,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         position = findViewById(R.id.npPosition)
         duration = findViewById(R.id.npDuration)
         playButton = findViewById(R.id.npPlay)
-        shuffle = findViewById(R.id.npShuffle)
-        repeat = findViewById(R.id.npRepeat)
+        shuffle = findViewById(R.id.npShuffleSmall)
         like = findViewById(R.id.npLike)
         origin = findViewById(R.id.npOrigin)
 
@@ -85,7 +84,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             val on = player.toggleShuffle()
             toast(if (on) "Shuffle on" else "Shuffle off")
         }
-        repeat.setOnClickListener {
+        // Skip and repeat live in the action row; the bottom row keeps transport + EQ.
+        findViewById<View>(R.id.npSkip).setOnLongClickListener {
             val mode = player.cycleRepeat()
             toast(
                 when (mode) {
@@ -94,7 +94,21 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
                     RepeatMode.ONE -> "Repeat song"
                 }
             )
+            true
         }
+        findViewById<View>(R.id.npSkip).setOnClickListener { player.next() }
+        findViewById<View>(R.id.npInfo).setOnClickListener {
+            current()?.let { showSongInfo(it) }
+        }
+        findViewById<View>(R.id.npAddQueue).setOnClickListener {
+            current()?.let {
+                player.append(listOf(it))
+                toast("Added to queue")
+            }
+        }
+        findViewById<View>(R.id.npMore).setOnClickListener { current()?.let { showOptions(it) } }
+        findViewById<View>(R.id.npVolume).setOnClickListener { showVolume() }
+        findViewById<View>(R.id.npEqualizerBtn).setOnClickListener { Equalizer.show(this) }
         like.setOnClickListener {
             val track = current() ?: return@setOnClickListener
             val added = prefs.toggleBookmark(track)
@@ -168,6 +182,45 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         render(forceArt = true)
     }
 
+    /** Small inline volume slider, muted/restored with a tap on the icon. */
+    private fun showVolume() {
+        var level = runCatching { prefs.volume }.getOrDefault(1f)
+        val bar = SeekBar(this).apply {
+            max = 100
+            progress = (level * 100).toInt()
+            setPadding(dp(24), dp(16), dp(24), dp(16))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar, value: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        level = value / 100f
+                        player.setVolume(level)
+                    }
+                }
+                override fun onStartTrackingTouch(sb: SeekBar) {}
+                override fun onStopTrackingTouch(sb: SeekBar) {
+                    prefs.volume = level
+                }
+            })
+        }
+        AlertDialog.Builder(this).setTitle("Volume").setView(bar).setPositiveButton("Done", null).show()
+    }
+
+    /** Song details: file, album, length, artwork source and lyric state. */
+    private fun showSongInfo(track: Track) {
+        val hasLrc = com.lyricssync.app.media.MediaRepository.siblingLrc(track.folder) != null
+        val art = if (com.lyricssync.app.art.ArtStore.hasArt(this, track)) "assigned" else "automatic"
+        val message = buildString {
+            append("Title: ").append(track.title).append('\n')
+            append("Artist: ").append(track.subtitle).append('\n')
+            append("Album: ").append(track.album).append('\n')
+            append("Length: ").append(Lrc.clockFine(track.durationMs)).append('\n')
+            append("Artwork: ").append(art).append('\n')
+            append("Lyrics: ").append(if (hasLrc) "local .lrc" else "not saved yet").append('\n')
+            append("File: ").append(track.folder.ifBlank { track.uri })
+        }
+        AlertDialog.Builder(this).setTitle("Song info").setMessage(message).setPositiveButton("Close", null).show()
+    }
+
     private fun showOptions(track: Track) {
         val sleep = SleepTimer { player.pause() }
         TrackSheet.show(this, track, player, sleep)
@@ -182,20 +235,13 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             playButton.setImageResource(R.drawable.ic_play)
             return
         }
-        title.text = track.title
-        artist.text = track.subtitle
+        title.text = prefs.displayTitle(track.uri, track.title)
+        artist.text = prefs.displayArtist(track.uri, track.subtitle)
         album.text = track.album
         album.visibility = if (prefs.showAlbumLine) View.VISIBLE else View.GONE
         origin.text = player.queue.origin.ifBlank { "Playing now" }
         playButton.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         shuffle.setColorFilter(if (player.queue.shuffleEnabled) colors.accent else colors.textSecondary)
-        repeat.setImageResource(
-            when (player.queue.repeatMode) {
-                RepeatMode.ONE -> R.drawable.ic_repeat_one
-                else -> R.drawable.ic_repeat
-            }
-        )
-        repeat.setColorFilter(if (player.queue.repeatMode != RepeatMode.OFF) colors.accent else colors.textSecondary)
         renderLike()
 
         val key = Artwork.key(track, 1024)

@@ -10,6 +10,8 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -20,6 +22,9 @@ import com.lyricssync.app.lrc.LyricsFinder
 import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.player.PlayerController
 import com.lyricssync.app.storage.Prefs
+import com.lyricssync.app.ui.LyricOptionsSheet
+import com.lyricssync.app.ui.Artwork
+import com.lyricssync.app.player.RepeatMode
 import com.lyricssync.app.ui.Sheets
 import com.lyricssync.app.ui.Theme
 import java.io.File
@@ -37,9 +42,11 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     private lateinit var syncView: SyncView
     private lateinit var titleView: TextView
     private lateinit var subtitleView: TextView
-    private lateinit var playButton: Button
+    private lateinit var playButton: ImageButton
     private lateinit var clockView: TextView
     private lateinit var seekBar: SeekBar
+    private lateinit var artView: ImageView
+    private lateinit var durationView: TextView
 
     private var lines: List<LyricLine> = emptyList()
     private var activeIndex = -1
@@ -58,6 +65,10 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         Theme.apply(this)
         bind()
         syncView.autoFollow = prefs.followLyrics
+        syncView.wordByWord = prefs.lyricWordByWord
+        syncView.scale = prefs.lyricScale
+        applyBackdrop()
+        renderControls()
         loadForCurrent()
         if (intent?.getBooleanExtra(EXTRA_FIND, false) == true) fetchOnline(manual = true)
     }
@@ -66,9 +77,11 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         syncView = findViewById(R.id.syncView)
         titleView = findViewById(R.id.syncTitle)
         subtitleView = findViewById(R.id.syncSubtitle)
-        playButton = findViewById(R.id.btnPlay)
+        playButton = findViewById<ImageButton>(R.id.btnPlay)
         clockView = findViewById(R.id.clockText)
         seekBar = findViewById(R.id.seekBar)
+        artView = findViewById(R.id.syncArt)
+        durationView = findViewById(R.id.syncDuration)
 
         findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
         playButton.setOnClickListener { player.toggle() }
@@ -86,6 +99,31 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         }
         findViewById<View>(R.id.btnExport).setOnClickListener { exportLrc() }
         findViewById<View>(R.id.btnFind).setOnClickListener { fetchOnline(manual = true) }
+        findViewById<View>(R.id.btnPrev).setOnClickListener { player.previous() }
+        findViewById<View>(R.id.btnNext).setOnClickListener { player.next() }
+        findViewById<View>(R.id.btnShuffle).setOnClickListener {
+            val on = player.toggleShuffle()
+            toast(if (on) "Shuffle on" else "Shuffle off")
+            renderControls()
+        }
+        findViewById<View>(R.id.btnRepeat).setOnClickListener {
+            val mode = player.cycleRepeat()
+            toast(
+                when (mode) {
+                    RepeatMode.OFF -> "Repeat off"
+                    RepeatMode.ALL -> "Repeat queue"
+                    RepeatMode.ONE -> "Repeat song"
+                }
+            )
+            renderControls()
+        }
+        findViewById<View>(R.id.btnLyricOptions).setOnClickListener { showOptions() }
+        findViewById<View>(R.id.btnFloating).setOnClickListener {
+            val on = LyricPopupService.toggle(this)
+            toast(if (on) "Floating lyrics on" else "Floating lyrics off")
+            if (on && !hasOverlayPermission()) askOverlayPermission()
+            renderControls()
+        }
         findViewById<View>(R.id.btnPopup).setOnClickListener {
             val on = LyricPopupService.toggle(this)
             toast(if (on) "Floating lyrics on" else "Floating lyrics off")
@@ -133,13 +171,15 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             syncView.setLines(emptyList())
             return
         }
-        titleView.text = track.title
+        titleView.text = prefs.displayTitle(track.uri, track.title)
         val loaded = loadLyrics(track)
         lines = loaded.first
         source = loaded.second
         activeIndex = -1
         syncView.setLines(lines)
         renderCounts(track)
+        Artwork.load(this, track, 240) { bitmap -> if (bitmap != null) artView.setImageBitmap(bitmap) }
+        renderControls()
         onTick(player.positionMs, player.durationMs, player.isPlaying)
         // No local lyrics at all: fetch automatically when the user opted in.
         if (lines.isEmpty() && prefs.onlineLyrics) fetchOnline(manual = false)
@@ -162,6 +202,95 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     }
 
     // ----------------------------------------------------------------- online
+
+    /** Lyric background presets: artwork wash or a solid gradient. */
+    private fun applyBackdrop() {
+        val drawable = LyricOptionsSheet.backgroundDrawable(prefs)
+        val root = findViewById<View>(R.id.syncRootLayout)
+        if (drawable != null) {
+            root.background = drawable
+        } else {
+            current()?.let { track ->
+                Artwork.load(this, track, 64) { bitmap ->
+                    val wrap = findViewById<View>(R.id.syncWash)
+                    if (bitmap != null) wrap?.background = Theme.gradient(
+                        Theme.darken(dominant(bitmap), 0.55f),
+                        Theme.colors(this).background
+                    )
+                }
+            }
+        }
+    }
+
+    /** Average colour of a cover, used for the "Artwork" backdrop. */
+    private fun dominant(bitmap: android.graphics.Bitmap): Int {
+        var r = 0L; var g = 0L; var b = 0L; var n = 0L
+        val stepX = (bitmap.width / 12).coerceAtLeast(1)
+        val stepY = (bitmap.height / 12).coerceAtLeast(1)
+        var y = 0
+        while (y < bitmap.height) {
+            var x = 0
+            while (x < bitmap.width) {
+                val pixel = bitmap.getPixel(x, y)
+                r += (pixel shr 16) and 0xFF
+                g += (pixel shr 8) and 0xFF
+                b += pixel and 0xFF
+                n++
+                x += stepX
+            }
+            y += stepY
+        }
+        if (n == 0L) return android.graphics.Color.DKGRAY
+        return android.graphics.Color.rgb((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
+    }
+
+    private fun current() = player.current()
+
+    private fun renderControls() {
+        syncView.wordByWord = prefs.lyricWordByWord
+        syncView.scale = prefs.lyricScale
+        findViewById<ImageButton>(R.id.btnShuffle).setColorFilter(
+            if (player.queue.shuffleEnabled) Theme.colors(this).accent else Theme.colors(this).textSecondary
+        )
+        findViewById<ImageButton>(R.id.btnRepeat).setImageResource(
+            if (player.queue.repeatMode == RepeatMode.ONE) R.drawable.ic_repeat_one else R.drawable.ic_repeat
+        )
+        findViewById<ImageButton>(R.id.btnRepeat).setColorFilter(
+            if (player.queue.repeatMode != RepeatMode.OFF) Theme.colors(this).accent else Theme.colors(this).textSecondary
+        )
+        findViewById<ImageButton>(R.id.btnFloating).setColorFilter(
+            if (prefs.lyricPopup) Theme.colors(this).accent else Theme.colors(this).textSecondary
+        )
+    }
+
+    /** The "A" panel: word-by-word, font size, background and shortcuts. */
+    private fun showOptions() {
+        LyricOptionsSheet.show(
+            this,
+            prefs,
+            onChanged = {
+                syncView.wordByWord = prefs.lyricWordByWord
+                syncView.scale = prefs.lyricScale
+                applyBackdrop()
+                renderControls()
+            },
+            actions = listOf(
+                "Queue" to { com.lyricssync.app.ui.QueueSheet.show(this, player) },
+                "Add to Favorites" to {
+                    current()?.let { track ->
+                        val added = prefs.toggleBookmark(track)
+                        toast(if (added) "Added to favorites" else "Removed from favorites")
+                    }
+                },
+                "Edit lyrics" to { editFullSheet() },
+                "Find lyrics online" to { fetchOnline(manual = true) },
+                "Sleep timer" to {
+                    com.lyricssync.app.ui.SleepSheet.show(this, com.lyricssync.app.player.SleepTimer { player.pause() }, prefs)
+                },
+                "Equalizer" to { com.lyricssync.app.ui.Equalizer.show(this) }
+            )
+        )
+    }
 
     private fun hasOverlayPermission(): Boolean =
         android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M ||
@@ -461,7 +590,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     override fun onTrackChanged(track: com.lyricssync.app.media.Track?) = loadForCurrent()
 
     override fun onStateChanged(playing: Boolean) {
-        playButton.text = getString(if (playing) R.string.pause else R.string.play)
+        findViewById<ImageButton>(R.id.btnPlay).setImageResource(
+            if (playing) R.drawable.ic_pause else R.drawable.ic_play
+        )
     }
 
     override fun onProgress(positionMs: Long, durationMs: Long) = onTick(positionMs, durationMs, player.isPlaying)
@@ -469,6 +600,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     private fun onTick(positionMs: Long, durationMs: Long, playing: Boolean) {
         if (scrubbing) return
         clockView.text = Lrc.clockFine(positionMs)
+        durationView.text = if (durationMs > 0) Lrc.clockFine(durationMs) else "--:--.---"
+        syncView.setPlayhead(positionMs)
         seekBar.max = durationMs.toInt().coerceAtLeast(1)
         seekBar.progress = positionMs.toInt()
         syncView.setProgress(if (durationMs > 0) positionMs.toFloat() / durationMs else 0f)
@@ -477,7 +610,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             activeIndex = index
             syncView.focusLine(index)
         }
-        playButton.text = getString(if (playing) R.string.pause else R.string.play)
+        findViewById<ImageButton>(R.id.btnPlay).setImageResource(
+            if (playing) R.drawable.ic_pause else R.drawable.ic_play
+        )
     }
 
     override fun onDestroy() {

@@ -7,6 +7,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.Toast
 import com.lyricssync.app.LyricsActivity
+import com.lyricssync.app.WidgetHelper
 import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.media.Track
 import com.lyricssync.app.player.PlayerController
@@ -31,8 +32,11 @@ object TrackSheet {
             "Add to playlist…",
             "Play with lyrics",
             "Album artwork…",
+            "Edit song info…",
+            "Home screen widget…",
             "Sleep timer",
-            if (prefs.isBookmarked(track)) "Remove bookmark" else "Bookmark"
+            "Equalizer",
+            if (prefs.isBookmarked(track)) "Remove from favorites" else "Add to favorites"
         )
         if (track.id > 0) actions += "Show file info"
 
@@ -46,10 +50,13 @@ object TrackSheet {
                     "Add to playlist…" -> addToPlaylist(activity, track, prefs)
                     "Play with lyrics" -> activity.startActivity(Intent(activity, LyricsActivity::class.java))
                     "Album artwork…" -> ArtworkSheet.pickCover(activity, track.albumKey, listOf(track)) {}
+                    "Edit song info…" -> editInfo(activity, track, prefs) { onLibraryChanged() }
+                    "Home screen widget…" -> WidgetHelper.showPinDialog(activity)
                     "Sleep timer" -> SleepSheet.show(activity, sleep, prefs)
-                    "Bookmark", "Remove bookmark" -> {
+                    "Equalizer" -> Equalizer.show(activity)
+                    "Add to favorites", "Remove from favorites" -> {
                         val added = prefs.toggleBookmark(track)
-                        toast(activity, if (added) "Bookmarked" else "Bookmark removed")
+                        toast(activity, if (added) "Added to favorites" else "Removed from favorites")
                         onLibraryChanged()
                     }
                     "Show file info" -> showInfo(activity, track)
@@ -96,6 +103,48 @@ object TrackSheet {
             .setPositiveButton("Create") { _, _ ->
                 val name = input.text.toString().trim()
                 if (name.isNotEmpty()) onName(name) else toast(activity, "Name required")
+            }
+            .show()
+    }
+
+    /**
+     * Local title/artist overrides. The audio file is never modified - the
+     * change is stored per track and wins everywhere the track is shown.
+     */
+    private fun editInfo(activity: Activity, track: Track, prefs: Prefs, onSaved: () -> Unit) {
+        val content = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(
+                Sheets.dp(activity, 20), Sheets.dp(activity, 8),
+                Sheets.dp(activity, 20), Sheets.dp(activity, 0)
+            )
+        }
+        val title = EditText(activity).apply {
+            setText(prefs.displayTitle(track.uri, track.title))
+            hint = "Title"
+        }
+        val artist = EditText(activity).apply {
+            setText(prefs.displayArtist(track.uri, track.subtitle))
+            hint = "Artist"
+        }
+        content.addView(title)
+        content.addView(artist)
+        content.addView(android.widget.TextView(activity).apply {
+            text = "Shown in this app only; the file's tags are left untouched."
+            textSize = 11.5f
+            setPadding(0, Sheets.dp(activity, 6), 0, 0)
+        })
+        AlertDialog.Builder(activity)
+            .setTitle("Edit song info")
+            .setView(content)
+            .setNeutralButton("Reset") { _, _ ->
+                prefs.clearInfo(track.uri)
+                onSaved()
+            }
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                prefs.editInfo(track.uri, title.text.toString().trim(), artist.text.toString().trim())
+                onSaved()
             }
             .show()
     }

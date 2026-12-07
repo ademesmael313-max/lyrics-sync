@@ -18,6 +18,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.ImageButton
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import com.lyricssync.app.lrc.Lrc
@@ -45,6 +46,10 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private lateinit var windowManager: WindowManager
     private lateinit var card: View
     private lateinit var linesView: LyricPopupView
+    private lateinit var titleView: TextView
+    private lateinit var artistView: TextView
+    private lateinit var spinner: ProgressBar
+    private lateinit var cardRoot: View
     private lateinit var params: WindowManager.LayoutParams
 
     private val main = Handler(Looper.getMainLooper())
@@ -99,27 +104,34 @@ class LyricPopupService : Service(), PlayerController.Listener {
             Toast.makeText(this, "Allow display over other apps to use the lyric card", Toast.LENGTH_LONG).show()
             return false
         }
-        card = LayoutInflater.from(this).inflate(R.layout.view_lyric_popup, null)
+        cardRoot = LayoutInflater.from(this).inflate(R.layout.view_lyric_popup, null)
+        card = cardRoot.findViewById(R.id.popupCard)
         linesView = card.findViewById(R.id.popupLines)
-        val grip = card.findViewById<View>(R.id.popupGrip)
-        card.findViewById<ImageButton>(R.id.popupClose).setOnClickListener { stopSelf() }
-        card.findViewById<ImageButton>(R.id.popupFetch).setOnClickListener { refreshLyrics(manual = true) }
+        titleView = card.findViewById(R.id.popupTitle)
+        artistView = card.findViewById(R.id.popupArtist)
+        spinner = card.findViewById(R.id.popupProgress)
+        linesView.wordByWord = prefs.lyricWordByWord
+        linesView.scale = prefs.lyricScale
+        cardRoot.findViewById<ImageButton>(R.id.popupClose).setOnClickListener { stopSelf() }
+        cardRoot.findViewById<ImageButton>(R.id.popupAdd).setOnClickListener { refreshLyrics(manual = true) }
+        cardRoot.findViewById<ImageButton>(R.id.popupMore).setOnClickListener { showMore() }
+        cardRoot.findViewById<ImageButton>(R.id.popupTextOptions).setOnClickListener { showTextOptions() }
         linesView.setOnClickListener { openLyrics() }
-        // Tapped title area opens the full sheet too - same as the mini player.
-        grip.setOnClickListener { openLyrics() }
+        card.findViewById<View>(R.id.popupHeader).setOnClickListener { openLyrics() }
 
+        val width = (resources.displayMetrics.widthPixels * 0.94f).toInt()
+        val margin = (resources.displayMetrics.widthPixels * 0.03f).toInt()
         params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
+            width,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 0
-            y = (resources.displayMetrics.heightPixels * 0.62f).toInt()
+            x = margin
+            y = if (prefs.cardY > 0) prefs.cardY else (resources.displayMetrics.heightPixels * 0.12f).toInt()
         }
 
         val drag = object : View.OnTouchListener {
@@ -140,21 +152,22 @@ class LyricPopupService : Service(), PlayerController.Listener {
                         if (dragging) {
                             params.x = (dragOffsetX + dx).coerceAtLeast(0)
                             params.y = (dragOffsetY + dy).coerceAtLeast(0)
-                            runCatching { windowManager.updateViewLayout(card, params) }
+                            runCatching { windowManager.updateViewLayout(cardRoot, params) }
                         }
                         return true
                     }
                     MotionEvent.ACTION_UP -> {
                         if (!dragging) view.performClick()
+                        prefs.cardY = params.y
                         return true
                     }
                 }
                 return false
             }
         }
-        grip.setOnTouchListener(drag)
+        cardRoot.findViewById<View>(R.id.popupDrag).setOnTouchListener(drag)
 
-        runCatching { windowManager.addView(card, params) }
+        runCatching { windowManager.addView(cardRoot, params) }
             .onFailure {
                 stopSelf()
                 return false
@@ -196,9 +209,11 @@ class LyricPopupService : Service(), PlayerController.Listener {
             linesView.setProgress(0f)
             return
         }
+        titleView.text = prefs.displayTitle(track.uri, track.title)
+        artistView.text = prefs.displayArtist(track.uri, track.subtitle)
         val position = player.positionMs
         val duration = player.durationMs
-        linesView.setProgress(if (duration > 0) position.toFloat() / duration else 0f)
+        linesView.setPlayhead(position)
         val index = Lrc.indexAt(lines, position)
         if (index != activeIndex) {
             activeIndex = index
@@ -264,11 +279,13 @@ class LyricPopupService : Service(), PlayerController.Listener {
         if (fetching) return
         fetching = true
         linesView.setBadge("searching…")
+        spinner.visibility = View.VISIBLE
         val duration = track.durationMs.takeIf { it > 0 } ?: player.durationMs
         Thread {
             val found = LyricsFinder.lookup(track.title, track.subtitle, duration, prefs.estimateTiming)
             main.post {
                 fetching = false
+                spinner.visibility = View.GONE
                 if (player.current()?.id != track.id) return@post
                 if (found == null) {
                     linesView.setBadge("no match found")
@@ -282,6 +299,70 @@ class LyricPopupService : Service(), PlayerController.Listener {
                 Toast.makeText(this, "Lyrics found · ${found.source}", Toast.LENGTH_SHORT).show()
             }
         }.start()
+    }
+
+    /** Overflow menu of the card: everything the sheet offers, without leaving. */
+    private fun showMore() {
+        val items = arrayOf("Floating card", "Lyrics options", "Queue", "Favourite", "Edit lyrics", "Find lyrics", "Close card")
+        runCatching {
+            android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
+                .setTitle("Lyric card")
+                .setItems(items) { _, index ->
+                    when (index) {
+                        0 -> openLyrics()
+                        1 -> showTextOptions()
+                        2 -> {
+                            openLyrics()
+                            Toast.makeText(this, "Queue is on the Now Playing screen", Toast.LENGTH_SHORT).show()
+                        }
+                        3 -> toggleFavourite()
+                        4 -> openLyrics()
+                        5 -> refreshLyrics(manual = true)
+                        6 -> stopSelf()
+                    }
+                }
+                .show()
+        }
+    }
+
+    private fun toggleFavourite() {
+        val track = player.current() ?: return
+        val added = prefs.toggleBookmark(track)
+        Toast.makeText(this, if (added) "Added to favourites" else "Removed from favourites", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Quick text options: word-by-word, font size and close. */
+    private fun showTextOptions() {
+        val options = arrayOf(
+            (if (prefs.lyricWordByWord) "✓ " else "") + "Word by word",
+            "Font: " + listOf("Small", "Normal", "Large").getOrElse(prefs.lyricFontStep) { "Normal" } + " (tap to change)",
+            "Open full lyric options",
+            "Close card"
+        )
+        runCatching {
+            android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
+                .setTitle("Text options")
+                .setItems(options) { _, index ->
+                    when (index) {
+                        0 -> {
+                            prefs.lyricWordByWord = !prefs.lyricWordByWord
+                            linesView.wordByWord = prefs.lyricWordByWord
+                            showTextOptions()
+                        }
+                        1 -> {
+                            prefs.lyricFontStep = (prefs.lyricFontStep + 1) % 3
+                            linesView.scale = prefs.lyricScale
+                            showTextOptions()
+                        }
+                        2 -> {
+                            openLyrics()
+                            stopSelf()
+                        }
+                        3 -> stopSelf()
+                    }
+                }
+                .show()
+        }
     }
 
     // --------------------------------------------------------------- lifecycle
@@ -299,7 +380,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
         main.removeCallbacks(ticker)
         player.removeListener(this)
         if (shown) {
-            runCatching { windowManager.removeView(card) }
+            runCatching { windowManager.removeView(cardRoot) }
             shown = false
         }
         if (prefs.lyricPopup) prefs.lyricPopup = false
