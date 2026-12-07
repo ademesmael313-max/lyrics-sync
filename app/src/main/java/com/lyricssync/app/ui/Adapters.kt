@@ -39,6 +39,9 @@ object TrackRow {
             if (playing) view.resources.getColor(R.color.accent, null)
             else RowColors.textPrimary(view)
         )
+        view.findViewById<TextView>(R.id.trackSubtitle).setTextColor(RowColors.textSecondary(view))
+        view.findViewById<TextView>(R.id.trackDuration).setTextColor(RowColors.textSecondary(view))
+        view.findViewById<TextView>(R.id.trackBadge).setTextColor(Theme.colors(view.context).accentAlt)
         view.findViewById<TextView>(R.id.trackSubtitle).text = when (subtitleMode) {
             Subtitle.ARTIST_ALBUM -> "${track.subtitle} · ${track.album}"
             Subtitle.ALBUM -> track.album

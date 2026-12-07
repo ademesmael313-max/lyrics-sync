@@ -21,7 +21,7 @@ Open the folder in **Android Studio** and press Run — the app itself has zero 
 | **Audio import** | System file picker copies audio into the app so it survives the original file moving |
 | **Sleep timer** | Stop after N minutes (with countdown) or after N songs |
 | **Equalizer** | Device equalizer exposed as vertical band sliders with presets |
-| **Themes** | Dark, pure black (AMOLED) and light, plus four accent colours |
+| **Settings** | Full-screen list like Musicolet: Interface, Audio, Song library and tags, Lyrics and artwork, Playback, Advanced |
 | **Background playback** | Foreground service + `MediaSession`: notification, lockscreen, Bluetooth and Android Auto controls, audio-focus ducking, pause on headphone unplug |
 | **Lyrics** | A `.lrc` next to the audio file is detected automatically; the lyric sheet follows the playing song, can stamp/nudge/import/export, and can fetch timed lyrics online |
 | **Floating lyrics** | A draggable lyric card on top of other apps, like Musixmatch: current line bright, next line dimmed, progress rail, auto-advancing second by second |
@@ -128,6 +128,8 @@ app/src/main/java/com/lyricssync/app/
   ui/Theme.kt                runtime dark/black/light theming
   ui/TrackSheet.kt           per-song menu (play next, queue, playlist, bookmark, info)
   ui/ArtworkSheet.kt         album-artwork manager (scan, pick, clear, online toggle)
+  ui/SettingsAdapter.kt      row model + adapter for the Settings screen
+  SettingsActivity.kt        full-screen settings: categories, toggles, pickers
 app/src/test/java/com/lyricssync/app/   LRC + queue/media unit tests (JVM, no device)
 apk/                                   prebuilt signed debug APK
 ```
@@ -147,12 +149,23 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-2.2.0-debug.apk
+adb install -r apk/lyrics-sync-2.3.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
 verified with `apksigner verify` and `aapt2 dump badging`. For distribution, build a release with
 your own keystore.
+
+## Settings
+
+A dedicated screen (`SettingsActivity`) instead of a bottom sheet: the sheet squeezed labels into a
+narrow column on wide screens. The first page lists categories — **Interface**, **Audio**, **Song
+library and tags**, **Lyrics and artwork**, **Playback**, **Advanced** — and each opens its own page of
+full-width rows (the magnifier filters as you type).
+
+Toggles write straight to `Prefs` and take effect immediately where possible: artwork source, online
+lyrics, floating card, queue restore, skip and nudge steps, Now Playing wash and album line, manual
+lyric scrolling. Theme and accent apply on recreate.
 
 ## First run
 

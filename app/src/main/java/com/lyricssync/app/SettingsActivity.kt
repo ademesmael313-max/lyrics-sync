@@ -1,0 +1,452 @@
+package com.lyricssync.app
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.View
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.ListView
+import android.widget.Toast
+import com.lyricssync.app.media.MediaRepository
+import com.lyricssync.app.storage.Prefs
+import com.lyricssync.app.ui.ArtworkSheet
+import com.lyricssync.app.ui.Equalizer
+import com.lyricssync.app.ui.SettingRow
+import com.lyricssync.app.ui.SettingsAdapter
+import com.lyricssync.app.ui.Sheets
+import com.lyricssync.app.ui.SleepSheet
+import com.lyricssync.app.ui.Theme
+import java.io.File
+
+/**
+ * Full-screen Settings, laid out the way Musicolet does it: a list of
+ * categories (Interface, Audio, Song library and tags, Lyrics, ...) that open
+ * their own page of rows. Tablet-friendly because every row is a full-width
+ * list item rather than a chip squeezed into a bottom sheet.
+ */
+class SettingsActivity : Activity() {
+
+    private lateinit var prefs: Prefs
+    private lateinit var colors: Theme.Colors
+    private lateinit var list: ListView
+    private lateinit var filter: EditText
+    private lateinit var title: android.widget.TextView
+
+    /** null = the category list; otherwise the page being shown. */
+    private var page: String? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_settings)
+        prefs = Prefs(this)
+        colors = Theme.colors(this)
+        Theme.apply(this)
+
+        list = findViewById(R.id.setList)
+        filter = findViewById(R.id.setFilter)
+        title = findViewById(R.id.setTitle)
+
+        findViewById<View>(R.id.setBack).setOnClickListener {
+            if (page == null) finish() else open(null)
+        }
+        findViewById<View>(R.id.setClose).setOnClickListener { finish() }
+        findViewById<View>(R.id.setSearch).setOnClickListener { toggleFilter() }
+        filter.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) = render()
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+
+        page = intent?.getStringExtra(EXTRA_PAGE)
+        open(page)
+    }
+
+    // ---------------------------------------------------------------- pages
+
+    private fun open(target: String?) {
+        page = target
+        title.text = target?.let { label(it) } ?: "Settings"
+        filter.setText("")
+        filter.visibility = View.GONE
+        render()
+    }
+
+    private fun toggleFilter() {
+        val show = filter.visibility != View.VISIBLE
+        filter.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) filter.requestFocus() else filter.setText("")
+    }
+
+    private fun label(page: String): String = when (page) {
+        PAGE_INTERFACE -> "Interface"
+        PAGE_AUDIO -> "Audio"
+        PAGE_LIBRARY -> "Song library and tags"
+        PAGE_LYRICS -> "Lyrics and artwork"
+        PAGE_PLAYBACK -> "Playback"
+        PAGE_ADVANCED -> "Advanced"
+        else -> "Settings"
+    }
+
+    private fun render() {
+        val query = filter.text.toString().trim().lowercase()
+        val rows = if (page == null) {
+            categories().filter { query.isEmpty() || it.matches(query) }
+        } else {
+            pageRows(page!!).filter { query.isEmpty() || it.matches(query) }
+        }
+        list.adapter = SettingsAdapter(rows, colors)
+        list.setOnItemClickListener { _, _, position, _ ->
+            val row = rows.getOrNull(position) ?: return@setOnItemClickListener
+            when (row) {
+                is SettingRow.Entry -> row.onTap()
+                is SettingRow.Value -> row.onTap()
+                else -> Unit
+            }
+        }
+    }
+
+    private fun SettingRow.matches(query: String): Boolean = when (this) {
+        is SettingRow.Section -> title.lowercase().contains(query)
+        is SettingRow.Entry -> title.lowercase().contains(query) || subtitle.lowercase().contains(query)
+        is SettingRow.Value -> title.lowercase().contains(query) || subtitle.lowercase().contains(query)
+        is SettingRow.Toggle -> title.lowercase().contains(query) || subtitle.lowercase().contains(query)
+        is SettingRow.Slider -> title.lowercase().contains(query)
+        is SettingRow.Info -> title.lowercase().contains(query) || subtitle.lowercase().contains(query)
+        is SettingRow.Note -> text.lowercase().contains(query)
+    }
+
+    private fun categories(): List<SettingRow> = listOf(
+        SettingRow.Entry("Interface", "Theme, accent, now-playing colours", R.drawable.ic_palette) {
+            open(PAGE_INTERFACE)
+        },
+        SettingRow.Entry("Audio", "Equalizer, volume hand-off, playback speed", R.drawable.ic_headphones) {
+            open(PAGE_AUDIO)
+        },
+        SettingRow.Entry("Song library and tags", "Scan, folders, cover and lyric sources", R.drawable.ic_music_note) {
+            open(PAGE_LIBRARY)
+        },
+        SettingRow.Entry("Lyrics and artwork", "Online lookup, floating card, cover manager", R.drawable.ic_artwork) {
+            open(PAGE_LYRICS)
+        },
+        SettingRow.Entry("Playback", "Sleep timer, resume, shuffle", R.drawable.ic_timer) {
+            open(PAGE_PLAYBACK)
+        },
+        SettingRow.Entry("Advanced", "Debug facts, backup, about", R.drawable.ic_settings) {
+            open(PAGE_ADVANCED)
+        },
+        SettingRow.Note("Everything stays on this device. Online artwork and online lyrics are off until you turn them on.")
+    )
+
+    private fun pageRows(page: String): List<SettingRow> = when (page) {
+        PAGE_INTERFACE -> interfaceRows()
+        PAGE_AUDIO -> audioRows()
+        PAGE_LIBRARY -> libraryRows()
+        PAGE_LYRICS -> lyricRows()
+        PAGE_PLAYBACK -> playbackRows()
+        else -> advancedRows()
+    }
+
+    // ------------------------------------------------------------ interface
+
+    private fun interfaceRows(): List<SettingRow> = listOf(
+        SettingRow.Section("Appearance"),
+        SettingRow.Value("Theme", themeName(prefs.themeMode), "Dark, pure black for AMOLED screens, or light") {
+            choose("Theme", listOf("Dark", "Black (AMOLED)", "Light"), prefs.themeMode) {
+                prefs.themeMode = it
+                applyAndRecreate()
+            }
+        },
+        SettingRow.Value("Accent colour", accentName(prefs.accent), "Used for highlights, buttons and the lyric playhead") {
+            choose("Accent colour", listOf("Rose", "Teal", "Amber", "Violet"), prefs.accent) {
+                prefs.accent = it
+                applyAndRecreate()
+            }
+        },
+        SettingRow.Toggle(
+            "Artwork colours on Now Playing",
+            "Tint the Now Playing background from the current cover",
+            prefs.dynamicColors
+        ) { prefs.dynamicColors = it },
+        SettingRow.Section("Now Playing"),
+        SettingRow.Toggle(
+            "Show album line",
+            "Under the artist on the big player",
+            prefs.showAlbumLine
+        ) { prefs.showAlbumLine = it },
+        SettingRow.Section("Gestures"),
+        SettingRow.Info("Long-press a song", "Play next, queue, playlists, bookmarks, artwork and file info"),
+        SettingRow.Info("Long-press the lyric button", "Find the lyrics online for the playing song")
+    )
+
+    // ---------------------------------------------------------------- audio
+
+    private fun audioRows(): List<SettingRow> = listOf(
+        SettingRow.Section("Equalizer"),
+        SettingRow.Entry("Open equalizer", "Device equalizer as vertical band sliders", R.drawable.ic_equalizer) {
+            Equalizer.show(this)
+        },
+        SettingRow.Section("Volume"),
+        SettingRow.Toggle(
+            "Pause when headphones are unplugged",
+            "Stops playback instead of switching to the loudspeaker",
+            prefs.pauseOnUnplug
+        ) { prefs.pauseOnUnplug = it },
+        SettingRow.Toggle(
+            "Duck for notifications",
+            "Lower the volume while another app is speaking",
+            prefs.duckAudio
+        ) { prefs.duckAudio = it },
+        SettingRow.Section("Transport"),
+        SettingRow.Value("Skip amount", "${prefs.skipSeconds} s", "Used by the -/+ buttons in the lyric sheet") {
+            choose("Skip amount", listOf("5 s", "10 s", "15 s", "30 s"), skipIndex()) {
+                prefs.skipSeconds = listOf(5, 10, 15, 30)[it]
+                render()
+            }
+        }
+    )
+
+    // -------------------------------------------------------------- library
+
+    private fun libraryRows(): List<SettingRow> = listOf(
+        SettingRow.Section("Scan"),
+        SettingRow.Entry("Rescan device library", "Picks up files added since the last scan", R.drawable.ic_search) {
+            startActivity(Intent(this, PlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            finish()
+        },
+        SettingRow.Section("Tags and covers"),
+        SettingRow.Toggle(
+            "Add album art automatically",
+            "Uses cover.jpg / folder.jpg / embedded tag art from your folders",
+            prefs.autoArt
+        ) { prefs.autoArt = it },
+        SettingRow.Entry("Manage album artwork", "Pick, clear or replace the cover of any album", R.drawable.ic_image) {
+            val tracks = runCatching { MediaRepository(this).loadLibrary() }.getOrDefault(emptyList())
+            if (tracks.isEmpty()) toast("No songs loaded yet") else ArtworkSheet.show(this, tracks) { }
+        },
+        SettingRow.Toggle(
+            "Look for missing covers online",
+            "MusicBrainz + Cover Art Archive. Only artist, album and title are sent.",
+            prefs.onlineArt
+        ) { on -> confirmOnlineArt(on) },
+        SettingRow.Section("Information"),
+        SettingRow.Info("Supported files", "mp3 · m4a · flac · ogg · wav · opus"),
+        SettingRow.Info("Storage", prefs.lastLibraryPath.ifBlank { "Device music folders" })
+    )
+
+    private fun confirmOnlineArt(enabled: Boolean) {
+        if (!enabled) {
+            prefs.onlineArt = false
+            render()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Look for covers online?")
+            .setMessage(
+                "Missing covers are searched on MusicBrainz and downloaded from the Cover Art Archive. " +
+                    "Only the artist, album and track names leave this device, and covers are saved locally."
+            )
+            .setNegativeButton("Keep offline") { _, _ -> render() }
+            .setPositiveButton("Turn on") { _, _ ->
+                prefs.onlineArt = true
+                render()
+            }
+            .show()
+    }
+
+    // --------------------------------------------------------------- lyrics
+
+    private fun lyricRows(): List<SettingRow> = listOf(
+        SettingRow.Section("Online lyrics"),
+        SettingRow.Toggle(
+            "Fetch timed lyrics online",
+            "LRCLIB then Lyrics.ovh when a song has no local .lrc. Sends title, artist and length.",
+            prefs.onlineLyrics
+        ) { on -> confirmOnlineLyrics(on) },
+        SettingRow.Section("Floating lyric card"),
+        SettingRow.Toggle(
+            "Floating lyric card",
+            "A draggable lyric strip on top of other apps, like a karaoke card",
+            prefs.lyricPopup
+        ) { on ->
+            if (on) {
+                LyricPopupService.start(this)
+                if (!canDrawOverlays()) {
+                    toast("Allow display over other apps to see the card")
+                    askOverlayPermission()
+                }
+            } else {
+                LyricPopupService.stop(this)
+            }
+            render()
+        },
+        SettingRow.Section("Timing"),
+        SettingRow.Value(
+            "Nudge step",
+            "${prefs.nudgeMs} ms",
+            "How far each tap of ± moves a stamped line"
+        ) {
+            choose("Nudge step", listOf("10 ms", "50 ms", "100 ms", "250 ms"), nudgeIndex()) {
+                prefs.nudgeMs = listOf(10, 50, 100, 250)[it]
+                render()
+            }
+        },
+        SettingRow.Toggle(
+            "Estimate timing for plain lyrics",
+            "Spread untimed lines across the song and mark them as estimated",
+            prefs.estimateTiming
+        ) { prefs.estimateTiming = it },
+        SettingRow.Section("Sheet"),
+        SettingRow.Toggle(
+            "Keep the sheet following playback",
+            "Re-attach after you scroll the lyrics by hand",
+            prefs.followLyrics
+        ) { prefs.followLyrics = it }
+    )
+
+    private fun confirmOnlineLyrics(enabled: Boolean) {
+        if (!enabled) {
+            prefs.onlineLyrics = false
+            render()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Fetch lyrics online?")
+            .setMessage(
+                "When a song has no local .lrc, Lyrics Sync asks LRCLIB and Lyrics.ovh for timed lyrics. " +
+                    "Only the title, artist and length are sent; the result is saved on this device."
+            )
+            .setNegativeButton("Keep offline") { _, _ -> render() }
+            .setPositiveButton("Turn on") { _, _ ->
+                prefs.onlineLyrics = true
+                render()
+            }
+            .show()
+    }
+
+    // ------------------------------------------------------------- playback
+
+    private fun playbackRows(): List<SettingRow> = listOf(
+        SettingRow.Section("Timers"),
+        SettingRow.Entry("Sleep timer", sleepLabel(), R.drawable.ic_timer) {
+            SleepSheet.show(this, com.lyricssync.app.player.SleepTimer { }, prefs)
+        },
+        SettingRow.Section("Resume"),
+        SettingRow.Toggle(
+            "Remember the queue",
+            "Restore the last queue and position on the next launch",
+            prefs.rememberQueue
+        ) { prefs.rememberQueue = it },
+        SettingRow.Toggle(
+            "Shuffle by default",
+            "Start new queues in shuffle mode",
+            prefs.shuffle
+        ) { prefs.shuffle = it },
+        SettingRow.Value("Repeat", repeatName(prefs.repeatMode), "Off, whole queue, or one song") {
+            choose("Repeat", listOf("Off", "Queue", "Song"), prefs.repeatMode) {
+                prefs.repeatMode = it
+                render()
+            }
+        }
+    )
+
+    // ------------------------------------------------------------- advanced
+
+    private fun advancedRows(): List<SettingRow> = listOf(
+        SettingRow.Section("Library"),
+        SettingRow.Info("Songs indexed", "${prefs.lastTrackCount}"),
+        SettingRow.Info("Playlists", "${prefs.playlistNames().size}"),
+        SettingRow.Info("Bookmarks", "${prefs.bookmarks().size}"),
+        SettingRow.Info("Assigned covers", "${prefs.artAssignments().size}"),
+        SettingRow.Section("Data"),
+        SettingRow.Entry("Clear cached artwork", "Frees the in-memory cover cache", R.drawable.ic_image) {
+            com.lyricssync.app.ui.Artwork.clearMemory()
+            toast("Artwork cache cleared")
+        },
+        SettingRow.Entry("Delete saved lyrics", "Removes the app's copies; files next to your music stay", R.drawable.ic_lyrics) {
+            confirm("Delete saved lyrics?") {
+                LyricsStore.library(filesDir).songs().forEach { LyricsStore.library(filesDir).delete(it.id) }
+                toast("Saved lyrics deleted")
+            }
+        },
+        SettingRow.Section("About"),
+        SettingRow.Note(
+            "Lyrics Sync Player 2.3\n" +
+                "No ads · no accounts. Works fully offline; online artwork and online lyrics are opt-in.\n" +
+                "Queue, playlists, lyrics and covers live on this device."
+        ),
+        SettingRow.Info("Version", "2.3.0")
+    )
+
+    // ---------------------------------------------------------------- helpers
+
+    private fun choose(title: String, options: List<String>, selected: Int, onPick: (Int) -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(options.toTypedArray(), selected) { dialog, which ->
+                dialog.dismiss()
+                onPick(which)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun confirm(message: String, action: () -> Unit) {
+        AlertDialog.Builder(this)
+            .setMessage(message)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Delete") { _, _ -> action() }
+            .show()
+    }
+
+    private fun applyAndRecreate() {
+        colors = Theme.colors(this)
+        recreate()
+    }
+
+    private fun themeName(index: Int) = listOf("Dark", "Black (AMOLED)", "Light").getOrElse(index) { "Dark" }
+
+    private fun accentName(index: Int) = listOf("Rose", "Teal", "Amber", "Violet").getOrElse(index) { "Rose" }
+
+    private fun repeatName(index: Int) = listOf("Off", "Queue", "Song").getOrElse(index) { "Off" }
+
+    private fun skipIndex(): Int = listOf(5, 10, 15, 30).indexOf(prefs.skipSeconds).coerceAtLeast(0)
+
+    private fun nudgeIndex(): Int = listOf(10, 50, 100, 250).indexOf(prefs.nudgeMs).coerceAtLeast(0)
+
+    private fun sleepLabel(): String = when {
+        prefs.sleepMinutes > 0 -> "${prefs.sleepMinutes} min"
+        prefs.sleepSongs > 0 -> "${prefs.sleepSongs} songs"
+        else -> "Off"
+    }
+
+    private fun canDrawOverlays(): Boolean =
+        android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M ||
+            android.provider.Settings.canDrawOverlays(this)
+
+    private fun askOverlayPermission() {
+        runCatching {
+            startActivity(
+                Intent(
+                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:$packageName")
+                )
+            )
+        }
+    }
+
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+
+    companion object {
+        const val EXTRA_PAGE = "page"
+        const val PAGE_INTERFACE = "interface"
+        const val PAGE_AUDIO = "audio"
+        const val PAGE_LIBRARY = "library"
+        const val PAGE_LYRICS = "lyrics"
+        const val PAGE_PLAYBACK = "playback"
+        const val PAGE_ADVANCED = "advanced"
+    }
+}

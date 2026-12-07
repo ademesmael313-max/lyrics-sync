@@ -74,6 +74,58 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(KEY_ONLINE_ART, false)
         set(value) = prefs.edit().putBoolean(KEY_ONLINE_ART, value).apply()
 
+    // ------------------------------------------------------------- settings
+
+    /** Pause instead of blasting the speaker when headphones are pulled out. */
+    var pauseOnUnplug: Boolean
+        get() = prefs.getBoolean(KEY_PAUSE_UNPLUG, true)
+        set(value) = prefs.edit().putBoolean(KEY_PAUSE_UNPLUG, value).apply()
+
+    /** Lower the volume while another app is speaking. */
+    var duckAudio: Boolean
+        get() = prefs.getBoolean(KEY_DUCK, true)
+        set(value) = prefs.edit().putBoolean(KEY_DUCK, value).apply()
+
+    /** Seconds moved by the ± buttons in the lyric sheet. */
+    var skipSeconds: Int
+        get() = prefs.getInt(KEY_SKIP_SECONDS, 10)
+        set(value) = prefs.edit().putInt(KEY_SKIP_SECONDS, value).apply()
+
+    /** Milliseconds per tap of the line-nudge buttons. */
+    var nudgeMs: Int
+        get() = prefs.getInt(KEY_NUDGE_MS, 10)
+        set(value) = prefs.edit().putInt(KEY_NUDGE_MS, value).apply()
+
+    /** Spread plain (untimed) lyrics across the song length. */
+    var estimateTiming: Boolean
+        get() = prefs.getBoolean(KEY_ESTIMATE_TIMING, true)
+        set(value) = prefs.edit().putBoolean(KEY_ESTIMATE_TIMING, value).apply()
+
+    /** Re-attach the lyric sheet after manual scrolling. */
+    var followLyrics: Boolean
+        get() = prefs.getBoolean(KEY_FOLLOW_LYRICS, true)
+        set(value) = prefs.edit().putBoolean(KEY_FOLLOW_LYRICS, value).apply()
+
+    /** Album line under the artist on Now Playing. */
+    var showAlbumLine: Boolean
+        get() = prefs.getBoolean(KEY_ALBUM_LINE, true)
+        set(value) = prefs.edit().putBoolean(KEY_ALBUM_LINE, value).apply()
+
+    /** Restore the queue and position at launch. */
+    var rememberQueue: Boolean
+        get() = prefs.getBoolean(KEY_REMEMBER_QUEUE, true)
+        set(value) = prefs.edit().putBoolean(KEY_REMEMBER_QUEUE, value).apply()
+
+    /** Last library folder used, shown in Settings as read-only info. */
+    var lastLibraryPath: String
+        get() = prefs.getString(KEY_LIBRARY_PATH, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_LIBRARY_PATH, value).apply()
+
+    /** Number of songs the last scan found, for the Advanced page. */
+    var lastTrackCount: Int
+        get() = prefs.getInt(KEY_TRACK_COUNT, 0)
+        set(value) = prefs.edit().putInt(KEY_TRACK_COUNT, value).apply()
+
     /** Fetch lyrics for the playing song from the internet (opt-in). */
     var onlineLyrics: Boolean
         get() = prefs.getBoolean(KEY_ONLINE_LYRICS, false)
@@ -157,6 +209,16 @@ class Prefs(context: Context) {
         const val KEY_AUTO_ART = "auto_art"
         const val KEY_ONLINE_ART = "online_art"
         const val KEY_ONLINE_LYRICS = "online_lyrics"
+        const val KEY_PAUSE_UNPLUG = "pause_unplug"
+        const val KEY_DUCK = "duck_audio"
+        const val KEY_SKIP_SECONDS = "skip_seconds"
+        const val KEY_NUDGE_MS = "nudge_ms"
+        const val KEY_ESTIMATE_TIMING = "estimate_timing"
+        const val KEY_FOLLOW_LYRICS = "follow_lyrics"
+        const val KEY_ALBUM_LINE = "album_line"
+        const val KEY_REMEMBER_QUEUE = "remember_queue"
+        const val KEY_LIBRARY_PATH = "library_path"
+        const val KEY_TRACK_COUNT = "track_count"
         const val KEY_LYRIC_POPUP = "lyric_popup"
         const val KEY_PLAYLISTS = "playlists"
     }
