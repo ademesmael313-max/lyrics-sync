@@ -9,12 +9,11 @@ import android.view.View
 import com.lyricssync.app.lrc.LyricLine
 
 /**
- * The compact lyric card that floats over other apps: two or three lines, the
- * current one bright, the next one dimmed underneath, with a thin progress rail
- * underneath that keeps filling second by second.
+ * The lyric text inside the floating card.
  *
- * Small on purpose - it is a glanceable "now singing" strip, not the full sheet
- * ([SyncView] handles that screen).
+ * Big, bold, left-aligned, vertically centred — the reference card is all lyric
+ * and no chrome, so this view draws one line and nothing else. It fills whatever
+ * height the user dragged out, wrapping the line over as many rows as fit.
  */
 class LyricPopupView @JvmOverloads constructor(
     context: Context,
@@ -30,16 +29,19 @@ class LyricPopupView @JvmOverloads constructor(
     private val density = resources.displayMetrics.density
     private fun dp(v: Float) = v * density
 
+    /** Card text colour: the panel is dark, so the lyric is near-white. */
+    private val lyricColor = 0xFFF4F6F8.toInt()
+
     private val main = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        textAlign = Paint.Align.CENTER
-        color = context.getColor(R.color.lyric_active)
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        textAlign = Paint.Align.LEFT
+        color = lyricColor
         textSize = dp(16f)
     }
     private val secondary = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        textAlign = Paint.Align.CENTER
-        color = context.getColor(R.color.lyric_idle)
+        textAlign = Paint.Align.LEFT
+        color = 0x99F4F6F8.toInt()
         textSize = dp(13f)
     }
     private val chip = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -117,50 +119,32 @@ class LyricPopupView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
-        val centerX = w / 2f
-        val compact = height < dp(170f)
-        main.textSize = dp(if (compact) 20f else 27f) * scale
-        // Taller cards fit more of the line; keep the block vertically centred.
-        val maxRows = if (compact) 3 else (height / (dp(30f) * scale)).toInt().coerceIn(3, 8)
-        secondary.textSize = dp(16f) * scale
-        chip.textSize = dp(10f)
+        val margin = dp(18f)
 
-        // The current line wraps over up to four rows, centred like a lyric card.
-        val rows = wrap(current, main, w - dp(44f), maxRows)
-        val lineHeight = main.textSize * 1.28f
+        // Type grows with the card, so the short card reads like the reference
+        // and the tall one fills its extra height with bigger words.
+        val size = when {
+            height < dp(150f) -> 25f
+            height < dp(210f) -> 29f
+            height < dp(280f) -> 33f
+            else -> 37f
+        }
+        main.textSize = dp(size) * scale
+        val lineHeight = main.textSize * 1.22f
+        val maxRows = (height / lineHeight).toInt().coerceIn(1, 12)
+
+        val rows = wrap(current, main, w - margin * 2f, maxRows)
         val blockHeight = rows.size * lineHeight
-        val top = maxOf(dp(26f), (height - blockHeight) / 2f + main.textSize)
+        val firstBaseline = (height - blockHeight) / 2f + main.textSize * 0.86f
 
         rows.forEachIndexed { index, row ->
-            val baseline = top + index * lineHeight
-            main.color = context.getColor(R.color.lyric_active)
-            canvas.drawText(row, centerX, baseline, main)
+            val baseline = firstBaseline + index * lineHeight
+            main.color = if (hasLyrics) lyricColor else 0x99F4F6F8.toInt()
+            canvas.drawText(row, margin, baseline, main)
         }
 
         if (wordByWord && lineStart >= 0 && lineEnd > lineStart) {
-            drawSungRows(canvas, rows, centerX, top, lineHeight, w)
-        }
-
-        if (rows.isEmpty()) {
-            secondary.color = context.getColor(R.color.lyric_idle)
-            canvas.drawText(current, centerX, top, secondary)
-        }
-
-        // Next line, dimmed, under the block.
-        if (next.isNotBlank()) {
-            secondary.textSize = dp(14f) * scale
-            secondary.color = context.getColor(R.color.lyric_idle)
-            val nextRows = wrap(next, secondary, w - dp(52f), 1)
-            val baseline = top + blockHeight + dp(4f)
-            if (baseline < height - dp(18f)) {
-                canvas.drawText(nextRows.firstOrNull().orEmpty(), centerX, baseline, secondary)
-            }
-        }
-
-        if (badge.isNotBlank()) {
-            chip.color = context.getColor(R.color.lyric_stamp)
-            val baseline = height - dp(8f)
-            canvas.drawText(badge, centerX, baseline, chip)
+            drawSungRows(canvas, rows, margin, firstBaseline, lineHeight, w)
         }
     }
 
@@ -168,7 +152,7 @@ class LyricPopupView @JvmOverloads constructor(
     private fun drawSungRows(
         canvas: Canvas,
         rows: List<String>,
-        centerX: Float,
+        left: Float,
         top: Float,
         lineHeight: Float,
         width: Float
@@ -186,11 +170,10 @@ class LyricPopupView @JvmOverloads constructor(
             val take = minOf(budget, row.length)
             val baseline = top + index * lineHeight
             val textWidth = main.measureText(row)
-            val left = centerX - textWidth / 2f
             val sungWidth = if (take == row.length) textWidth else main.measureText(row.substring(0, take))
             canvas.save()
             canvas.clipRect(left, baseline - main.textSize * 1.3f, left + sungWidth, baseline + main.textSize * 0.5f)
-            canvas.drawText(row, centerX, baseline, sung)
+            canvas.drawText(row, left, baseline, sung)
             canvas.restore()
             budget -= take
         }

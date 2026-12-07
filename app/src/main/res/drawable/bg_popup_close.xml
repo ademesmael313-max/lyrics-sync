@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The grey close bubble that sits below the card's left edge. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-    <solid android:color="#B33A3F46" />
+    <solid android:color="#B3545960" />
 </shape>
