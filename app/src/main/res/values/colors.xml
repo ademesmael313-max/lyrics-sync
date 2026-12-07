@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0B0F14</color>
+    <color name="bg_elevated">#141A22</color>
+    <color name="bg_elevated_alt">#1B2431</color>
+    <color name="accent">#FF5C8A</color>
+    <color name="accent_dim">#33FF5C8A</color>
+    <color name="accent_alt">#4ADEC0</color>
+    <color name="lyric_active">#F7FAFF</color>
+    <color name="lyric_idle">#8A93A5</color>
+    <color name="lyric_stamp">#4ADEC0</color>
+    <color name="text_primary">#EDF1F7</color>
+    <color name="text_secondary">#9AA5B6</color>
+    <color name="divider">#22FFFFFF</color>
+    <color name="danger">#FF6B6B</color>
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
+</resources>
