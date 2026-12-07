@@ -64,6 +64,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         player.addListener(this)
         Theme.apply(this)
         bind()
+        Theme.enter(this, findViewById(R.id.syncRootLayout), delayMs = 0L, riseDp = 0f)
+        Theme.pressable(findViewById(R.id.btnPlay), 0.9f)
+        Theme.pressable(findViewById(R.id.btnLyricOptions), 0.86f)
         syncView.autoFollow = prefs.followLyrics
         syncView.wordByWord = prefs.lyricWordByWord
         syncView.scale = prefs.lyricScale

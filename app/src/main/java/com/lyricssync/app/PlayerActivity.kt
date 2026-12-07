@@ -91,6 +91,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         colors = Theme.colors(this)
         bindViews()
         wireTabs()
+        Theme.enter(this, findViewById(R.id.screenHost), delayMs = 40L)
         Theme.apply(this)
         restoreQueue()
         refreshLibrary(rescan = tracks.isEmpty(), firstRun = true)
@@ -428,6 +429,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         currentScreen = screen
         host.removeAllViews()
         host.addView(screen)
+        // Fade + rise each time a tab or filter swaps the content.
+        Theme.enter(this, screen, riseDp = 10f)
     }
 
     // ------------------------------------------------------------- playback
@@ -627,6 +630,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         if (track == null) {
             miniPlayer.visibility = View.GONE
             return
+        }
+        if (miniPlayer.visibility != View.VISIBLE) {
+            miniPlayer.alpha = 0f
+            miniPlayer.translationY = 26f * resources.displayMetrics.density
+            miniPlayer.animate().alpha(1f).translationY(0f).setDuration(280L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.5f)).start()
         }
         miniPlayer.visibility = View.VISIBLE
         miniTitle.text = track.title

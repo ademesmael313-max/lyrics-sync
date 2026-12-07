@@ -12,7 +12,9 @@
 
     <FrameLayout
         android:layout_width="48dp"
-        android:layout_height="48dp">
+        android:layout_height="48dp"
+        android:outlineProvider="background"
+        android:background="@drawable/bg_art_placeholder">
 
         <ImageView
             android:id="@+id/trackArt"

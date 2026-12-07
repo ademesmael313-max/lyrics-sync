@@ -14,7 +14,7 @@ Open the folder in **Android Studio** and press Run — the app itself has zero 
 |---|---|
 | **Library tabs** | Songs · Albums · Artists · Folders · Playlists across one bottom row, exactly one tap away |
 | **Mini player** | Always-on bar above the tabs with art, title, play/pause, next and a progress line |
-| **Now Playing** | Big artwork, background gradient extracted from the album art, seek, shuffle, repeat (off/all/one), bookmark, queue/EQ/lyrics shortcuts |
+| **Now Playing** | Big rounded artwork with a glass lyric pill, three-stop gradient wash from the cover, icon action row, transport row with volume/EQ, seek |
 | **Queue** | Live queue with jump-to-track, remove, shuffle, save-as-playlist |
 | **Search** | Instant filtering across title, artist, album and folder |
 | **Playlists & bookmarks** | Created from the queue or any song's menu; stored locally |
@@ -151,12 +151,26 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-2.4.0-debug.apk
+adb install -r apk/lyrics-sync-2.5.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
 verified with `apksigner verify` and `aapt2 dump badging`. For distribution, build a release with
 your own keystore.
+
+## Glass look and motion
+
+The player is styled around frosted glass rather than flat cards:
+
+- **Wash** — a three-stop vertical gradient built from the cover's dominant colour (`ColorPalette.middle`
+  lifts the cover colour toward the background), cross-faded when the track changes.
+- **Glass surfaces** — `bg_card`, `bg_sheet`, `bg_popup_card` and the new `bg_glass_pill` are translucent
+  gradients with a 1 dp light stroke; artwork is clipped to rounded corners (`clipToOutline`).
+- **Lyric pill** — a circular glass button floating on the right edge of the artwork, like the reference
+  player; tap for the lyric sheet, long-press to fetch lyrics online. Long-press the cover does the same.
+- **Motion** — `Theme.enter()` fades/rises each screen and each tab swap, `Theme.pressable()` gives icon
+  buttons a springy press, the mini player slides up when a song starts, and artwork cross-fades with a
+  slight zoom on every track change.
 
 ## Word-by-word lyrics
 

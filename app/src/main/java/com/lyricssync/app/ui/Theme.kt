@@ -138,6 +138,69 @@ object Theme {
     fun gradient(top: Int, bottom: Int): GradientDrawable =
         GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom))
 
+    /** Content transitions used by every activity (shared element-ish fade + rise). */
+    fun enter(activity: Activity, root: View, delayMs: Long = 0L, riseDp: Float = 18f) {
+        val density = activity.resources.displayMetrics.density
+        root.alpha = 0f
+        root.translationY = riseDp * density
+        root.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setStartDelay(delayMs)
+            .setDuration(320L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
+            .start()
+    }
+
+    /** Springy press feedback for icon buttons and cards. */
+    fun pressable(view: View, scale: Float = 0.9f) {
+        view.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN ->
+                    v.animate().scaleX(scale).scaleY(scale).setDuration(90L).start()
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL ->
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(160L)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
+            }
+            false
+        }
+    }
+
+    /** Three-stop wash used behind Now Playing and the lyric sheet. */
+    fun wash(top: Int, middle: Int, bottom: Int): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(top, middle, bottom)
+        )
+
+    /** Glass card: translucent surface, hairline border, large radius. */
+    fun glass(
+        fill: Int,
+        alpha: Int = 0x2E,
+        strokeColor: Int? = null,
+        radiusDp: Float = 22f
+    ): GradientDrawable {
+        val colors = fill
+        return GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(withAlpha(colors, alpha), withAlpha(colors, (alpha * 0.55f).toInt()))
+        ).apply {
+            cornerRadius = radiusDp * 2.6f
+            if (strokeColor != null) setStroke(1, strokeColor)
+        }
+    }
+
+    /** Circular glass button (the Musixmatch-style pill on the artwork). */
+    fun circle(fill: Int, radiusPx: Float, strokeColor: Int? = null): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            gradientRadius = radiusPx
+            colors = intArrayOf(fill, withAlpha(fill, 0xC0))
+            if (strokeColor != null) setStroke(1, strokeColor)
+        }
+
     private fun dp(view: View, value: Float): Float =
         value * view.resources.displayMetrics.density
 

@@ -143,7 +143,11 @@ object Artwork {
  */
 object ColorPalette {
 
-    data class Palette(val primary: Int, val secondary: Int, val onPrimary: Int)
+    data class Palette(val primary: Int, val secondary: Int, val onPrimary: Int) {
+        /** Mid stop for a three-stop wash: the cover colour, lifted a little. */
+        val middle: Int
+            get() = mix(primary, secondary, 0.35f)
+    }
 
     val DEFAULT = Palette(0xFF141A22.toInt(), 0xFF0B0F14.toInt(), 0xFFFFFFFF.toInt())
 
@@ -192,7 +196,8 @@ object ColorPalette {
         return Palette(primary, secondary, onColorFor(primary))
     }
 
-    private fun mix(a: Int, b: Int, ratio: Float): Int {
+    /** Linear blend of two ARGB colours, [ratio] = 0 gives [a]. */
+    fun mix(a: Int, b: Int, ratio: Float): Int {
         fun channel(shift: Int): Int {
             val av = (a shr shift) and 0xFF
             val bv = (b shr shift) and 0xFF
