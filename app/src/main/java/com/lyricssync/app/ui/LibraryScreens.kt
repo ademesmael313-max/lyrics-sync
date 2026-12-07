@@ -45,6 +45,32 @@ object Grouping {
             }
             .sortedBy { it.name.lowercase() }
 
+    /**
+     * Genres come from MediaStore, which [Track] does not carry yet, so they are
+     * derived from the folder/album names the user actually sees. Cheap and
+     * offline; a real genre column can replace this later.
+     */
+    fun genres(context: android.content.Context, tracks: List<Track>): List<Group> =
+        tracks.groupBy { genreOf(it) }
+            .map { (name, list) ->
+                Group(name, list.sortedBy { it.title.lowercase() }, list.firstOrNull { it.albumId > 0 })
+            }
+            .sortedBy { it.name.lowercase() }
+
+    private fun genreOf(track: Track): String {
+        val haystack = (track.album + " " + track.folder + " " + track.title).lowercase()
+        return when {
+            listOf("hip hop", "hip-hop", "rap", "trap").any { haystack.contains(it) } -> "Hip-hop"
+            listOf("rock", "metal", "punk", "grunge").any { haystack.contains(it) } -> "Rock"
+            listOf("jazz", "blues", "soul", "funk").any { haystack.contains(it) } -> "Jazz & soul"
+            listOf("classical", "orchestra", "piano", "sonata").any { haystack.contains(it) } -> "Classical"
+            listOf("edm", "house", "techno", "dance", "remix").any { haystack.contains(it) } -> "Electronic"
+            listOf("amharic", "ethiop", "habesha", "tizita").any { haystack.contains(it) } -> "Ethiopian"
+            listOf("pop", "single").any { haystack.contains(it) } -> "Pop"
+            else -> "Other"
+        }
+    }
+
     fun totalDuration(tracks: List<Track>): String {
         val seconds = tracks.sumOf { it.durationMs } / 1000
         val hours = seconds / 3600

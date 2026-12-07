@@ -52,8 +52,23 @@ import java.util.Locale
  */
 class PlayerActivity : Activity(), PlayerController.Listener {
 
-    enum class Tab(val label: String) {
-        SONGS("Songs"), ALBUMS("Albums"), ARTISTS("Artists"), FOLDERS("Folders"), PLAYLISTS("Playlists")
+    /**
+     * The nine slots of the bottom row. [SONGS] is the "Play" button (it holds
+     * every song), [SEARCH] and [MORE] are actions rather than tabs.
+     */
+    enum class Tab(val label: String, val navId: Int, val iconId: Int, val labelId: Int) {
+        QUEUE("Queue", R.id.tabQueue, R.id.tabQueueIcon, R.id.tabQueueLabel),
+        SONGS("Songs", R.id.tabNow, R.id.tabNowIcon, R.id.tabNowLabel),
+        FOLDERS("Folders", R.id.tabFolders, R.id.tabFoldersIcon, R.id.tabFoldersLabel),
+        ALBUMS("Albums", R.id.tabAlbums, R.id.tabAlbumsIcon, R.id.tabAlbumsLabel),
+        ARTISTS("Artists", R.id.tabArtists, R.id.tabArtistsIcon, R.id.tabArtistsLabel),
+        GENRES("Genres", R.id.tabGenres, R.id.tabGenresIcon, R.id.tabGenresLabel),
+        PLAYLISTS("Playlists", R.id.tabPlaylists, R.id.tabPlaylistsIcon, R.id.tabPlaylistsLabel),
+        SEARCH("Search", R.id.tabSearch, R.id.tabSearchIcon, R.id.tabSearchLabel),
+        MORE("More", R.id.tabMore, R.id.tabMoreIcon, R.id.tabMoreLabel);
+
+        /** Search and More never stay selected. */
+        val isTab: Boolean get() = this != SEARCH && this != MORE
     }
 
     private lateinit var prefs: Prefs
@@ -129,43 +144,59 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun wireTabs() {
-        val mapping = mapOf(
-            R.id.tabSongs to Tab.SONGS,
-            R.id.tabAlbums to Tab.ALBUMS,
-            R.id.tabArtists to Tab.ARTISTS,
-            R.id.tabFolders to Tab.FOLDERS,
-            R.id.tabPlaylists to Tab.PLAYLISTS
-        )
-        mapping.forEach { (id, value) ->
-            findViewById<View>(id).setOnClickListener {
+        listOf(Tab.QUEUE, Tab.SONGS, Tab.FOLDERS, Tab.ALBUMS, Tab.ARTISTS,
+            Tab.GENRES, Tab.PLAYLISTS, Tab.SEARCH, Tab.MORE).forEach { value ->
+            findViewById<View>(value.navId).setOnClickListener { onNav(value) }
+            findViewById<View>(value.navId).setOnLongClickListener {
+                when (value) {
+                    Tab.SONGS -> { openNowPlaying(); true }
+                    Tab.QUEUE -> { openQueue(); true }
+                    else -> false
+                }
+            }
+        }
+    }
+
+    /** Search and More are actions; everything else swaps the list underneath. */
+    private fun onNav(value: Tab) {
+        when (value) {
+            Tab.SEARCH -> startActivity(Intent(this, SearchActivity::class.java))
+            Tab.MORE -> showMainMenu(findViewById(R.id.btnOverflow))
+            else -> {
                 filter = null
                 selectTab(value)
             }
         }
     }
 
+    private fun openQueue() {
+        if (player.queue.isEmpty) {
+            toast("Nothing in the queue yet")
+            return
+        }
+        com.lyricssync.app.ui.QueueSheet.show(this, player)
+    }
+
     private fun selectTab(value: Tab) {
         tab = value
-        val ids = mapOf(
-            Tab.SONGS to Triple(R.id.tabSongs, R.id.tabSongsIcon, R.id.tabSongsLabel),
-            Tab.ALBUMS to Triple(R.id.tabAlbums, R.id.tabAlbumsIcon, R.id.tabAlbumsLabel),
-            Tab.ARTISTS to Triple(R.id.tabArtists, R.id.tabArtistsIcon, R.id.tabArtistsLabel),
-            Tab.FOLDERS to Triple(R.id.tabFolders, R.id.tabFoldersIcon, R.id.tabFoldersLabel),
-            Tab.PLAYLISTS to Triple(R.id.tabPlaylists, R.id.tabPlaylistsIcon, R.id.tabPlaylistsLabel)
-        )
-        ids.forEach { (key, triple) ->
-            val selected = key == value
+        Tab.entries.forEach { entry ->
+            val selected = entry == value
             val tint = if (selected) colors.accent else colors.textSecondary
-            findViewById<ImageView>(triple.second).setColorFilter(tint)
-            findViewById<TextView>(triple.third).setTextColor(tint)
+            findViewById<ImageView>(entry.iconId).setColorFilter(tint)
+            findViewById<TextView>(entry.labelId).setTextColor(tint)
         }
+        Tab.SEARCH.let { findViewById<ImageView>(it.iconId).setColorFilter(colors.textSecondary) }
+        Tab.MORE.let { findViewById<ImageView>(it.iconId).setColorFilter(colors.textSecondary) }
         titleView.text = filter?.first ?: value.label
         when (value) {
             Tab.SONGS -> showSongs()
+            Tab.QUEUE -> showQueueTab()
             Tab.ALBUMS -> showGroups(Tab.ALBUMS)
             Tab.ARTISTS -> showGroups(Tab.ARTISTS)
             Tab.FOLDERS -> showGroups(Tab.FOLDERS)
+            Tab.GENRES -> showGroups(Tab.GENRES)
             Tab.PLAYLISTS -> showPlaylists()
+            Tab.SEARCH, Tab.MORE -> Unit
         }
         renderMiniPlayer()
     }
@@ -196,8 +227,10 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 if (filter == null || firstRun) {
                     when (tab) {
                         Tab.SONGS -> showSongs()
-                        Tab.ALBUMS, Tab.ARTISTS, Tab.FOLDERS -> showGroups(tab)
+                        Tab.QUEUE -> showQueueTab()
+                        Tab.ALBUMS, Tab.ARTISTS, Tab.FOLDERS, Tab.GENRES -> showGroups(tab)
                         Tab.PLAYLISTS -> showPlaylists()
+                        Tab.SEARCH, Tab.MORE -> showSongs()
                     }
                 }
                 if (player.queue.isEmpty) restoreQueue()
@@ -308,11 +341,13 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }, { track -> TrackSheet.show(this, track, player, sleep, onLibraryChanged = { renderMiniPlayer() }) })
         adapter.updateNowPlaying(player.current()?.uri)
         screen.listView.adapter = adapter
-        val header = Headers.quickActions(this, listOf(
+        val header = com.lyricssync.app.ui.QuickChips.row(this, listOf(
             "Shuffle all" to { shuffleAll(list) },
             "Recently added" to { showSorted(list, "Recently added", Sort.RECENT) },
             "A → Z" to { showSorted(list, "A → Z", Sort.TITLE) },
-            "Most played" to { showSorted(list, "Longest", Sort.DURATION) }
+            "Most played" to { showMostPlayed(list) },
+            "Recently played" to { showRecentlyPlayed() },
+            "Favorites" to { showBookmarks() }
         ))
         screen.listView.addHeaderView(header, null, false)
         if (list.isEmpty()) {
@@ -330,10 +365,80 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         selectTab(Tab.SONGS)
     }
 
+    /**
+     * Queue tab: the plays-in-waiting list. Uses the shared queue sheet's data
+     * but as a full screen list, with the current track highlighted.
+     */
+    private fun showQueueTab() {
+        val screen = ListScreen(this)
+        val queue = player.queue
+        if (queue.isEmpty) {
+            screen.showEmpty("The queue is empty.\nPlay something, or add songs from a list.")
+            mount(screen)
+            titleView.text = "Queue"
+            subtitleView.text = "Nothing queued"
+            return
+        }
+        val adapter = TrackListAdapter(TrackRow.Subtitle.ARTIST_ALBUM, { _, position ->
+            player.jumpTo(position)
+        }, { track -> TrackSheet.show(this, track, player, sleep, onLibraryChanged = { renderMiniPlayer() }) })
+        adapter.updateNowPlaying(player.current()?.uri)
+        adapter.submit(queue.all())
+        screen.listView.adapter = adapter
+        screen.listView.addHeaderView(
+            com.lyricssync.app.ui.QuickChips.row(this, listOf(
+                "Shuffle queue" to { player.toggleShuffle(); showQueueTab() },
+                "Play all" to { player.jumpTo(0) },
+                "Clear queue" to { confirmClearQueue() },
+                "Save as playlist" to { saveQueueAsPlaylist() }
+            )),
+            null,
+            false
+        )
+        mount(screen)
+        titleView.text = "Queue"
+        subtitleView.text = "${queue.size} queued · ${queue.origin.ifBlank { "Queue" }}"
+    }
+
+    private fun confirmClearQueue() {
+        AlertDialog.Builder(this)
+            .setMessage("Clear the queue? Playback of the current song stops.")
+            .setNegativeButton("Keep", null)
+            .setPositiveButton("Clear") { _, _ ->
+                player.pause()
+                player.queue.set(emptyList(), 0, "")
+                rememberQueue()
+                showQueueTab()
+            }
+            .show()
+    }
+
+    private fun saveQueueAsPlaylist() {
+        val uris = player.queue.all().map { it.uri }
+        if (uris.isEmpty()) return
+        val input = EditText(this).apply { hint = "Playlist name" }
+        val wrapper = FrameLayout(this).apply {
+            setPadding(Headers.dp(this@PlayerActivity, 20), Headers.dp(this@PlayerActivity, 8),
+                Headers.dp(this@PlayerActivity, 20), 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Save queue as playlist")
+            .setView(wrapper)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                val name = input.text.toString().trim().ifEmpty { "Queue " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.US).format(java.util.Date()) }
+                prefs.savePlaylist(name, uris)
+                toast("Saved \"$name\"")
+            }
+            .show()
+    }
+
     private fun showGroups(which: Tab) {
         val groups = when (which) {
             Tab.ALBUMS -> Grouping.albums(tracks)
             Tab.ARTISTS -> Grouping.artists(tracks)
+            Tab.GENRES -> Grouping.genres(this, tracks)
             else -> Grouping.folders(tracks)
         }
         val screen = ListScreen(this)
@@ -368,6 +473,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                     iconRes = when (which) {
                         Tab.ALBUMS -> R.drawable.ic_album
                         Tab.ARTISTS -> R.drawable.ic_artist
+                        Tab.GENRES -> R.drawable.ic_tag
                         else -> R.drawable.ic_folder
                     },
                     count = it.tracks.size
@@ -407,15 +513,41 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             EntryAdapter.Entry(it, "${prefs.playlistTracks(it).size} songs", null, R.drawable.ic_playlist, prefs.playlistTracks(it).size)
         })
         screen.listView.adapter = adapter
-        val header = Headers.quickActions(this, listOf(
+        val header = com.lyricssync.app.ui.QuickChips.row(this, listOf(
             "New playlist" to { promptNewPlaylist() },
-            "Bookmarks" to { showBookmarks() }
+            "Favorites" to { showBookmarks() },
+            "Import playlist" to { toast("Copy an .m3u file into Music/Playlists") },
+            "Sort A → Z" to { showPlaylists() }
         ))
         screen.listView.addHeaderView(header, null, false)
         if (names.isEmpty()) screen.showEmpty("No playlists yet.\nLong-press a song to add it to one.") else screen.hideEmpty()
         mount(screen)
         titleView.text = "Playlists"
     }
+
+    /** Most played needs a play counter; feeds it from the queue history. */
+    private fun showMostPlayed(list: List<Track>) {
+        val counts = playCounts()
+        val ordered = list.sortedByDescending { counts[it.uri] ?: 0 }
+        if (ordered.all { (counts[it.uri] ?: 0) == 0 }) {
+            toast("No plays counted yet — play a few songs first")
+        }
+        filter = "Most played" to ordered
+        selectTab(Tab.SONGS)
+    }
+
+    private fun showRecentlyPlayed() {
+        val recent = prefs.recentlyPlayedUri().mapNotNull { uri -> tracks.firstOrNull { it.uri == uri } }
+        if (recent.isEmpty()) {
+            toast("Nothing played yet")
+            return
+        }
+        filter = "Recently played" to recent
+        selectTab(Tab.SONGS)
+    }
+
+    private fun playCounts(): Map<String, Int> =
+        prefs.playCounts()
 
     private fun showBookmarks() {
         val uris = prefs.bookmarks()
@@ -600,7 +732,11 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     // ------------------------------------------------------------ listeners
 
-    override fun onTrackChanged(track: Track?) = renderMiniPlayer()
+    override fun onTrackChanged(track: Track?) {
+        if (track != null) currentPlayUri = null
+        renderMiniPlayer()
+        if (tab == Tab.QUEUE && filter == null) showQueueTab()
+    }
 
     override fun onStateChanged(playing: Boolean) = renderMiniPlayer()
 
@@ -611,11 +747,19 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }
         miniProgress.progress = ((positionMs * 1000) / durationMs).toInt().coerceIn(0, 1000)
         rememberPositionThrottled(positionMs)
+        // Count a play once the track has actually advanced (3 s in), so skipped
+        // songs do not inflate the "Most played" list.
+        val playing = player.current()
+        if (playing != null && positionMs > 3_000L && currentPlayUri != playing.uri) {
+            currentPlayUri = playing.uri
+            prefs.notePlay(playing.uri)
+        }
     }
 
     override fun onQueueChanged() = renderMiniPlayer()
 
     private var lastRemember = 0L
+    private var currentPlayUri: String? = null
 
     private fun rememberPositionThrottled(position: Long) {
         val now = System.currentTimeMillis()
