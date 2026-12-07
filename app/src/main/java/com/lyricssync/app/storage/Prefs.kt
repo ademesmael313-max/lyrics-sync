@@ -210,6 +210,31 @@ class Prefs(context: Context) {
             .mapNotNull { (key, value) -> (value as? String)?.let { key.removePrefix("art:") to it } }
             .toMap()
 
+    // ----------------------------------------------------------- play stats
+
+    /** uri -> play count. Written when a track actually starts playing. */
+    fun playCounts(): Map<String, Int> =
+        prefs.all.filterKeys { it.startsWith("plays:") }
+            .mapNotNull { (key, value) -> (value as? Int)?.let { key.removePrefix("plays:") to it } }
+            .toMap()
+
+    fun notePlay(uri: String) {
+        val key = "plays:$uri"
+        val next = (prefs.getInt(key, 0) + 1)
+        val recent = recentlyPlayedUri().toMutableList().apply {
+            remove(uri)
+            add(0, uri)
+            while (size > 60) removeAt(size - 1)
+        }
+        prefs.edit()
+            .putInt(key, next)
+            .putString(KEY_RECENT, recent.joinToString("\n"))
+            .apply()
+    }
+
+    fun recentlyPlayedUri(): List<String> =
+        prefs.getString(KEY_RECENT, "").orEmpty().split('\n').filter { it.isNotBlank() }
+
     // ------------------------------------------------------------ bookmarks
 
     /** "uri\nuri" set of bookmarked tracks. */
@@ -282,6 +307,7 @@ class Prefs(context: Context) {
         const val KEY_VOLUME = "volume"
         const val KEY_CARD_Y = "card_y"
         const val KEY_CARD_HEIGHT = "card_height"
+        const val KEY_RECENT = "recent_played"
         const val KEY_WORD_BY_WORD = "word_by_word"
         const val KEY_LYRIC_FONT = "lyric_font"
         const val KEY_LYRIC_BG = "lyric_bg"

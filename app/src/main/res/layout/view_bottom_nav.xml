@@ -1,41 +1,99 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Musicolet-style single-row nav: Queue · Play · Folder · Albums · Artists · Genres · Playlists · Search · More -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/bottomBar"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="horizontal"
     android:background="@color/bg_elevated"
-    android:paddingTop="6dp"
-    android:paddingBottom="6dp">
+    android:paddingTop="8dp"
+    android:paddingBottom="8dp">
 
     <LinearLayout
-        android:id="@+id/tabSongs"
+        android:id="@+id/tabQueue"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:orientation="vertical"
         android:gravity="center"
         android:background="?android:attr/selectableItemBackground"
-        android:paddingTop="6dp"
-        android:paddingBottom="6dp">
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
 
         <ImageView
-            android:id="@+id/tabSongsIcon"
-            android:layout_width="22dp"
-            android:layout_height="22dp"
-            android:src="@drawable/ic_music_note"
-            android:tint="@color/accent"
-            android:contentDescription="Songs" />
+            android:id="@+id/tabQueueIcon"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_queue_list"
+            android:tint="@color/text_secondary"
+            android:contentDescription="Queue" />
 
         <TextView
-            android:id="@+id/tabSongsLabel"
+            android:id="@+id/tabQueueLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:paddingTop="3dp"
-            android:textSize="10sp"
-            android:textColor="@color/accent"
-            android:fontFamily="sans-serif-medium"
-            android:text="Songs" />
+            android:paddingTop="2dp"
+            android:textSize="9.5sp"
+            android:textColor="@color/text_secondary"
+            android:text="Queue" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/tabNow"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="?android:attr/selectableItemBackground"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
+
+        <ImageView
+            android:id="@+id/tabNowIcon"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_play_circle"
+            android:tint="@color/text_secondary"
+            android:contentDescription="Now Playing" />
+
+        <TextView
+            android:id="@+id/tabNowLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingTop="2dp"
+            android:textSize="9.5sp"
+            android:textColor="@color/text_secondary"
+            android:text="Play" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/tabFolders"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="?android:attr/selectableItemBackground"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
+
+        <ImageView
+            android:id="@+id/tabFoldersIcon"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_folder"
+            android:tint="@color/text_secondary"
+            android:contentDescription="Folders" />
+
+        <TextView
+            android:id="@+id/tabFoldersLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingTop="2dp"
+            android:textSize="9.5sp"
+            android:textColor="@color/text_secondary"
+            android:text="Folder" />
     </LinearLayout>
 
     <LinearLayout
@@ -46,13 +104,13 @@
         android:orientation="vertical"
         android:gravity="center"
         android:background="?android:attr/selectableItemBackground"
-        android:paddingTop="6dp"
-        android:paddingBottom="6dp">
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
 
         <ImageView
             android:id="@+id/tabAlbumsIcon"
-            android:layout_width="22dp"
-            android:layout_height="22dp"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
             android:src="@drawable/ic_album"
             android:tint="@color/text_secondary"
             android:contentDescription="Albums" />
@@ -61,10 +119,9 @@
             android:id="@+id/tabAlbumsLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:paddingTop="3dp"
-            android:textSize="10sp"
+            android:paddingTop="2dp"
+            android:textSize="9.5sp"
             android:textColor="@color/text_secondary"
-            android:fontFamily="sans-serif-medium"
             android:text="Albums" />
     </LinearLayout>
 
@@ -76,13 +133,13 @@
         android:orientation="vertical"
         android:gravity="center"
         android:background="?android:attr/selectableItemBackground"
-        android:paddingTop="6dp"
-        android:paddingBottom="6dp">
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
 
         <ImageView
             android:id="@+id/tabArtistsIcon"
-            android:layout_width="22dp"
-            android:layout_height="22dp"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
             android:src="@drawable/ic_artist"
             android:tint="@color/text_secondary"
             android:contentDescription="Artists" />
@@ -91,41 +148,39 @@
             android:id="@+id/tabArtistsLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:paddingTop="3dp"
-            android:textSize="10sp"
+            android:paddingTop="2dp"
+            android:textSize="9.5sp"
             android:textColor="@color/text_secondary"
-            android:fontFamily="sans-serif-medium"
             android:text="Artists" />
     </LinearLayout>
 
     <LinearLayout
-        android:id="@+id/tabFolders"
+        android:id="@+id/tabGenres"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:orientation="vertical"
         android:gravity="center"
         android:background="?android:attr/selectableItemBackground"
-        android:paddingTop="6dp"
-        android:paddingBottom="6dp">
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
 
         <ImageView
-            android:id="@+id/tabFoldersIcon"
-            android:layout_width="22dp"
-            android:layout_height="22dp"
-            android:src="@drawable/ic_folder"
+            android:id="@+id/tabGenresIcon"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_tag"
             android:tint="@color/text_secondary"
-            android:contentDescription="Folders" />
+            android:contentDescription="Genres" />
 
         <TextView
-            android:id="@+id/tabFoldersLabel"
+            android:id="@+id/tabGenresLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:paddingTop="3dp"
-            android:textSize="10sp"
+            android:paddingTop="2dp"
+            android:textSize="9.5sp"
             android:textColor="@color/text_secondary"
-            android:fontFamily="sans-serif-medium"
-            android:text="Folders" />
+            android:text="Genres" />
     </LinearLayout>
 
     <LinearLayout
@@ -136,13 +191,13 @@
         android:orientation="vertical"
         android:gravity="center"
         android:background="?android:attr/selectableItemBackground"
-        android:paddingTop="6dp"
-        android:paddingBottom="6dp">
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
 
         <ImageView
             android:id="@+id/tabPlaylistsIcon"
-            android:layout_width="22dp"
-            android:layout_height="22dp"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
             android:src="@drawable/ic_playlist"
             android:tint="@color/text_secondary"
             android:contentDescription="Playlists" />
@@ -151,10 +206,67 @@
             android:id="@+id/tabPlaylistsLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:paddingTop="3dp"
-            android:textSize="10sp"
+            android:paddingTop="2dp"
+            android:textSize="9.5sp"
             android:textColor="@color/text_secondary"
-            android:fontFamily="sans-serif-medium"
             android:text="Playlists" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/tabSearch"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="?android:attr/selectableItemBackground"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
+
+        <ImageView
+            android:id="@+id/tabSearchIcon"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_search"
+            android:tint="@color/text_secondary"
+            android:contentDescription="Search" />
+
+        <TextView
+            android:id="@+id/tabSearchLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingTop="2dp"
+            android:textSize="9.5sp"
+            android:textColor="@color/text_secondary"
+            android:text="Search" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/tabMore"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="?android:attr/selectableItemBackground"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
+
+        <ImageView
+            android:id="@+id/tabMoreIcon"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_more"
+            android:tint="@color/text_secondary"
+            android:contentDescription="More" />
+
+        <TextView
+            android:id="@+id/tabMoreLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingTop="2dp"
+            android:textSize="9.5sp"
+            android:textColor="@color/text_secondary"
+            android:text="More" />
     </LinearLayout>
 </LinearLayout>

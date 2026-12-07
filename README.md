@@ -12,10 +12,10 @@ Open the folder in **Android Studio** and press Run — the app itself has zero 
 
 | Area | What it does |
 |---|---|
-| **Library tabs** | Songs · Albums · Artists · Folders · Playlists across one bottom row, exactly one tap away |
+| **Library tabs** | Musicolet-style nine-slot bottom row: Queue · Play · Folder · Albums · Artists · Genres · Playlists · Search · More |
 | **Mini player** | Always-on bar above the tabs with art, title, play/pause, next and a progress line |
 | **Now Playing** | Big rounded artwork with a glass lyric pill, three-stop gradient wash from the cover, icon action row, transport row with volume/EQ, seek |
-| **Queue** | Live queue with jump-to-track, remove, shuffle, save-as-playlist |
+| **Queue** | Its own tab: jump-to-track, remove, shuffle, clear, save the queue as a playlist |
 | **Search** | Instant filtering across title, artist, album and folder |
 | **Playlists & bookmarks** | Created from the queue or any song's menu; stored locally |
 | **Audio import** | System file picker copies audio into the app so it survives the original file moving |
@@ -152,12 +152,35 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-2.6.0-debug.apk
+adb install -r apk/lyrics-sync-2.7.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
 verified with `apksigner verify` and `aapt2 dump badging`. For distribution, build a release with
 your own keystore.
+
+## Bottom row
+
+Nine slots, matching the reference player:
+
+| Slot | Tap | Long-press |
+|---|---|---|
+| Queue | Queue tab (jump, remove, clear, save as playlist) | open the queue sheet over the current screen |
+| Play | All songs | open Now Playing |
+| Folder · Albums · Artists | grouped library lists | — |
+| Genres | genre groups derived from tags/folder names | — |
+| Playlists | playlists, Favorites, new playlist | — |
+| Search | full search screen | — |
+| More | the app menu (import, artwork, sleep, EQ, settings, rescan, stop) | — |
+
+Search and More are actions, so they never stay highlighted. The muted, single-row icons follow the
+reference: 24 dp glyphs, 9.5 sp labels, accent tint only on the active slot.
+
+## Play statistics
+
+`Prefs.notePlay()` counts a play once the position passes three seconds, and keeps the last sixty
+URIs. That feeds **Most played** (real play counts, no longer "longest song") and **Recently played**,
+and skips inflating the list when you flick past songs.
 
 ## Glass look and motion
 
