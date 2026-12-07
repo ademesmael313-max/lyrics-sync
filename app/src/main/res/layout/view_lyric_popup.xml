@@ -1,27 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    Floating lyric card, laid out like the reference:
+    a flat slate panel with the song line, a hairline separator, the big lyric,
+    a header "state" bubble + ⋮, and a bottom strip of "A" · up/down grip · "+".
+    The grey × bubble floats below the card, aligned to its left edge.
+-->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content">
+    android:layout_height="match_parent">
 
-    <!-- The draggable card -->
     <LinearLayout
         android:id="@+id/popupCard"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="match_parent"
+        android:layout_marginBottom="38dp"
         android:orientation="vertical"
         android:background="@drawable/bg_popup_card"
         android:tag="card"
-        android:paddingTop="14dp"
-        android:paddingBottom="10dp">
+        android:paddingTop="12dp"
+        android:paddingBottom="6dp">
 
+        <!-- Header: title + artist on the left, state bubble and overflow right -->
         <LinearLayout
             android:id="@+id/popupHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:paddingStart="20dp"
-            android:paddingEnd="4dp">
+            android:paddingStart="16dp"
+            android:paddingEnd="6dp">
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -44,7 +51,7 @@
                     android:id="@+id/popupArtist"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:paddingTop="2dp"
+                    android:paddingTop="1dp"
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp"
                     android:maxLines="1"
@@ -54,11 +61,19 @@
             <ProgressBar
                 android:id="@+id/popupProgress"
                 style="?android:attr/progressBarStyleSmall"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
-                android:layout_marginEnd="4dp"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:layout_marginEnd="2dp"
                 android:indeterminateTint="@color/text_secondary"
                 android:visibility="gone" />
+
+            <!-- Empty ring in the reference: the card's "sync state" bubble -->
+            <View
+                android:id="@+id/popupState"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/bg_popup_state" />
 
             <ImageButton
                 android:id="@+id/popupMore"
@@ -66,35 +81,42 @@
                 android:layout_height="40dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_more"
-                android:tint="@color/text_secondary"
+                android:tint="@color/text_primary"
                 android:contentDescription="More" />
         </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="10dp"
+            android:background="#1FFFFFFF" />
 
         <com.lyricssync.app.LyricPopupView
             android:id="@+id/popupLines"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:minHeight="96dp" />
+            android:minHeight="72dp" />
 
-        <!-- Bottom strip: text options, move, add -->
+        <!-- Bottom strip: type size, height grip, find lyrics -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
-            android:paddingTop="6dp">
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="4dp">
 
             <ImageButton
                 android:id="@+id/popupTextOptions"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@drawable/ic_translate"
-                android:tint="@color/text_secondary"
-                android:contentDescription="Text options" />
+                android:src="@drawable/ic_text_size"
+                android:tint="@color/text_primary"
+                android:contentDescription="Text size" />
 
             <View
                 android:layout_width="0dp"
@@ -102,13 +124,13 @@
                 android:layout_weight="1" />
 
             <ImageButton
-                android:id="@+id/popupDrag"
-                android:layout_width="44dp"
+                android:id="@+id/popupResize"
+                android:layout_width="52dp"
                 android:layout_height="44dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@drawable/ic_drag"
+                android:src="@drawable/ic_resize"
                 android:tint="@color/text_secondary"
-                android:contentDescription="Move card" />
+                android:contentDescription="Drag to resize" />
 
             <View
                 android:layout_width="0dp"
@@ -121,29 +143,25 @@
                 android:layout_height="44dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_plus"
-                android:tint="@color/text_secondary"
+                android:tint="@color/text_primary"
                 android:contentDescription="Find lyrics" />
-
-            <!-- Corner grip: drag down to grow the card, up to shrink it -->
-            <ImageButton
-                android:id="@+id/popupResize"
-                android:layout_width="40dp"
-                android:layout_height="44dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@drawable/ic_resize"
-                android:tint="@color/text_secondary"
-                android:contentDescription="Resize card" />
         </LinearLayout>
+
+        <!-- The header area doubles as the drag handle for moving the card. -->
+        <View
+            android:id="@+id/popupDrag"
+            android:layout_width="1dp"
+            android:layout_height="1dp" />
     </LinearLayout>
 
-    <!-- Floating close button, outside the card like the reference -->
+    <!-- Grey × bubble, below the card, its centre on the card's left edge -->
     <ImageButton
         android:id="@+id/popupClose"
         android:layout_width="56dp"
         android:layout_height="56dp"
-        android:layout_gravity="top|end"
-        android:layout_marginTop="-14dp"
-        android:layout_marginEnd="-8dp"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="4dp"
+        android:layout_marginBottom="4dp"
         android:background="@drawable/bg_popup_close"
         android:src="@drawable/ic_close"
         android:tint="@color/text_primary"

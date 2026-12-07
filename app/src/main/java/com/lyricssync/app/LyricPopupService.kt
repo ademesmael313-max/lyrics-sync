@@ -65,6 +65,10 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private var activeIndex = -2
     private var fetching = false
     private var closing = false
+    private var minContentHeight = 0
+    private var maxContentHeight = 0
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -116,15 +120,19 @@ class LyricPopupService : Service(), PlayerController.Listener {
         cardRoot.findViewById<ImageButton>(R.id.popupClose).setOnClickListener { closeWithAnimation() }
         cardRoot.findViewById<ImageButton>(R.id.popupAdd).setOnClickListener { refreshLyrics(manual = true) }
         cardRoot.findViewById<ImageButton>(R.id.popupMore).setOnClickListener { showMore() }
-        cardRoot.findViewById<ImageButton>(R.id.popupTextOptions).setOnClickListener { showTextOptions() }
+        cardRoot.findViewById<ImageButton>(R.id.popupTextOptions).setOnClickListener { cycleTextSize() }
         linesView.setOnClickListener { openLyrics() }
-        card.findViewById<View>(R.id.popupHeader).setOnClickListener { openLyrics() }
 
+        // The bubble under the card is 56 dp plus an 8 dp gap plus 4 dp of margin.
+        val bubbleArea = BUBBLE_AREA_DP
+        minContentHeight = dp(150)
+        maxContentHeight = (resources.displayMetrics.heightPixels * 0.80f).toInt() - dp(bubbleArea)
+        val contentHeight = (if (prefs.cardHeight > 0) prefs.cardHeight else dp(216))
+            .coerceIn(minContentHeight, maxContentHeight)
+        prefs.cardHeight = contentHeight
+        val cardHeight = contentHeight + dp(bubbleArea)
         val width = (resources.displayMetrics.widthPixels * 0.94f).toInt()
         val margin = (resources.displayMetrics.widthPixels * 0.03f).toInt()
-        val minHeight = (resources.displayMetrics.heightPixels * 0.16f).toInt()
-        val maxHeight = (resources.displayMetrics.heightPixels * 0.78f).toInt()
-        val cardHeight = prefs.cardHeight.coerceIn(minHeight, maxHeight)
         params = WindowManager.LayoutParams(
             width,
             cardHeight,
@@ -135,7 +143,11 @@ class LyricPopupService : Service(), PlayerController.Listener {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = margin
-            y = if (prefs.cardY > 0) prefs.cardY else (resources.displayMetrics.heightPixels * 0.12f).toInt()
+            y = if (prefs.cardY > 0) prefs.cardY else (resources.displayMetrics.heightPixels * 0.06f).toInt()
+            // Never park the card (plus its × bubble) off the bottom of the screen.
+            if (y + cardHeight > resources.displayMetrics.heightPixels) {
+                y = (resources.displayMetrics.heightPixels - cardHeight).coerceAtLeast(0)
+            }
         }
 
         val drag = object : View.OnTouchListener {
@@ -161,7 +173,9 @@ class LyricPopupService : Service(), PlayerController.Listener {
                         return true
                     }
                     MotionEvent.ACTION_UP -> {
-                        if (!dragging) view.performClick()
+                        // A tap on the header (not a drag) opens the full lyric sheet.
+                        if (!dragging) openLyrics()
+                        dragging = false
                         prefs.cardY = params.y
                         return true
                     }
@@ -169,27 +183,38 @@ class LyricPopupService : Service(), PlayerController.Listener {
                 return false
             }
         }
-        cardRoot.findViewById<View>(R.id.popupDrag).setOnTouchListener(drag)
+        card.findViewById<View>(R.id.popupHeader).setOnTouchListener(drag)
 
-        // Corner grip: vertical drag changes the card height (Musixmatch-style).
+        // The middle grip of the bottom strip: drag up/down to resize, or tap to
+        // jump between the short (three-line) and tall (five-line) shapes.
         var resizeStartY = 0f
         var resizeStartHeight = 0
+        var resizing = false
         cardRoot.findViewById<View>(R.id.popupResize).setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     resizeStartY = event.rawY
                     resizeStartHeight = params.height
+                    resizing = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val delta = (event.rawY - resizeStartY).toInt()
-                    params.height = (resizeStartHeight + delta).coerceIn(minHeight, maxHeight)
-                    runCatching { windowManager.updateViewLayout(cardRoot, params) }
+                    if (abs(delta) > 8) resizing = true
+                    if (resizing) {
+                        params.height = (resizeStartHeight + delta)
+                            .coerceIn(minContentHeight + dp(bubbleArea), maxContentHeight + dp(bubbleArea))
+                        runCatching { windowManager.updateViewLayout(cardRoot, params) }
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    prefs.cardHeight = params.height
-                    view.performClick()
+                    if (resizing) {
+                        prefs.cardHeight = params.height - dp(bubbleArea)
+                    } else {
+                        toggleCardHeight()
+                    }
+                    resizing = false
                     true
                 }
                 else -> false
@@ -370,6 +395,18 @@ class LyricPopupService : Service(), PlayerController.Listener {
         Toast.makeText(this, if (added) "Added to favourites" else "Removed from favourites", Toast.LENGTH_SHORT).show()
     }
 
+    /**
+     * The reference card has a single "A" in its bottom-left: tapping it steps
+     * the lyric type Small → Normal → Large and says which one you landed on.
+     * Nothing is opened on screen, so it also works over the lock screen.
+     */
+    private fun cycleTextSize() {
+        prefs.lyricFontStep = (prefs.lyricFontStep + 1) % 3
+        linesView.scale = prefs.lyricScale
+        val label = listOf("Small", "Normal", "Large").getOrElse(prefs.lyricFontStep) { "Normal" }
+        Toast.makeText(this, "Lyric text: $label", Toast.LENGTH_SHORT).show()
+    }
+
     /** Quick text options: word-by-word, font size and close. */
     private fun showTextOptions() {
         val options = arrayOf(
@@ -402,6 +439,42 @@ class LyricPopupService : Service(), PlayerController.Listener {
                 }
                 .show()
         }
+    }
+
+    /**
+     * Animated jump between the two shapes in the screenshots: a short card that
+     * shows about three lines, and a tall one that shows five or more.
+     */
+    private fun toggleCardHeight() {
+        if (!shown) return
+        val short = dp(216)
+        val tall = (maxContentHeight * 0.72f).toInt()
+        val isShort = (params.height - dp(BUBBLE_AREA_DP)) <= (short + tall) / 2
+        animateHeight(if (isShort) tall else short)
+    }
+
+    /** Slides the window's height to [contentHeight] with a short eased tween. */
+    private fun animateHeight(contentHeight: Int) {
+        val from = params.height
+        val to = (contentHeight + dp(BUBBLE_AREA_DP)).coerceIn(minContentHeight + dp(BUBBLE_AREA_DP), maxContentHeight + dp(BUBBLE_AREA_DP))
+        if (from == to) return
+        prefs.cardHeight = to - dp(BUBBLE_AREA_DP)
+        val animator = android.animation.ValueAnimator.ofInt(from, to).apply {
+            duration = 220L
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { value ->
+                params.height = value.animatedValue as Int
+                // Keep the card inside the screen: growing downwards could push
+                // the × bubble past the bottom edge.
+                val screen = resources.displayMetrics.heightPixels
+                if (params.y + params.height > screen) {
+                    params.y = (screen - params.height).coerceAtLeast(0)
+                }
+                runCatching { windowManager.updateViewLayout(cardRoot, params) }
+            }
+            start()
+        }
+        runCatching { animator.start() }
     }
 
     /**
@@ -491,6 +564,9 @@ class LyricPopupService : Service(), PlayerController.Listener {
         const val CHANNEL_ID = "lyric_popup"
         const val NOTIFICATION_ID = 4202
         const val ACTION_STOP = "com.lyricssync.app.action.STOP_POPUP"
+
+        /** Height reserved under the card for the round × bubble, in dp. */
+        private const val BUBBLE_AREA_DP = 68
 
         fun start(context: Context) {
             val intent = Intent(context, LyricPopupService::class.java)

@@ -152,12 +152,30 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-2.7.0-debug.apk
+adb install -r apk/lyrics-sync-2.7.1-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
 verified with `apksigner verify` and `aapt2 dump badging`. For distribution, build a release with
 your own keystore.
+
+## Floating card
+
+The card is a flat slate panel (`#F2333740`, 14 dp radius) rather than the earlier glass gradient: the
+reference has no stroke and no gradient, so the lyric reads as the only bright thing on screen.
+
+| Part | Behaviour |
+|---|---|
+| Header (title · artist) | drag to move · tap to open the full lyric sheet |
+| ○ ring, ⋮ | sync-state marker and the overflow menu |
+| Lyric | bold, left-aligned, near-white; type steps 25 → 37 sp as the card grows, block vertically centred |
+| `A` (bottom-left) | step Small / Normal / Large with a confirmation toast |
+| ⬍ (bottom-centre) | drag up/down to resize freely, tap to tween between the short and tall shapes |
+| `+` (bottom-right) | look the lyrics up again |
+| grey `×` bubble | floats below the card's left corner, closes with shrink-and-fade |
+
+The window reserves 68 dp below the card for the bubble, so the card can never be dragged to a height
+that pushes the `×` off screen — height changes also clamp `y` so the bubble stays reachable.
 
 ## Bottom row
 
