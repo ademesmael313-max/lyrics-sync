@@ -67,6 +67,18 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         Theme.enter(this, findViewById(R.id.syncRootLayout), delayMs = 0L, riseDp = 0f)
         Theme.pressable(findViewById(R.id.btnPlay), 0.9f)
         Theme.pressable(findViewById(R.id.btnLyricOptions), 0.86f)
+        listOf(R.id.btnBack, R.id.btnFloating, R.id.btnShuffle, R.id.btnRepeat)
+            .forEach { Theme.pressable(findViewById(it), 0.86f) }
+        // The transport panel rises in after the lyric, so the sheet settles.
+        val panel = findViewById<View>(R.id.syncView).parent as? android.view.ViewGroup
+        findViewById<View>(R.id.seekBar).let { bar ->
+            val card = bar.parent as? View
+            card?.alpha = 0f
+            card?.translationY = 36f * resources.displayMetrics.density
+            card?.animate()?.alpha(1f)?.translationY(0f)
+                ?.setStartDelay(90L)?.setDuration(320L)
+                ?.setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))?.start()
+        }
         syncView.autoFollow = prefs.followLyrics
         syncView.wordByWord = prefs.lyricWordByWord
         syncView.scale = prefs.lyricScale
@@ -602,8 +614,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     private fun onTick(positionMs: Long, durationMs: Long, playing: Boolean) {
         if (scrubbing) return
-        clockView.text = Lrc.clockFine(positionMs)
-        durationView.text = if (durationMs > 0) Lrc.clockFine(durationMs) else "--:--.---"
+        // Seconds only: the millisecond clock read like a debug readout.
+        clockView.text = Lrc.clockReadable(positionMs)
+        durationView.text = if (durationMs > 0) Lrc.clockReadable(durationMs) else "--:--"
         syncView.setPlayhead(positionMs)
         seekBar.max = durationMs.toInt().coerceAtLeast(1)
         seekBar.progress = positionMs.toInt()
