@@ -45,6 +45,12 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private lateinit var like: ImageButton
     private lateinit var origin: TextView
     private lateinit var artFrame: View
+    private lateinit var barArt: ImageView
+    private lateinit var barTitle: TextView
+    private lateinit var barArtist: TextView
+    private lateinit var barSeek: SeekBar
+    private lateinit var barPlay: ImageButton
+    private lateinit var repeatButton: ImageButton
 
     private var scrubbing = false
     private var lastTrackKey: String? = null
@@ -75,6 +81,12 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         like = findViewById(R.id.npLike)
         origin = findViewById(R.id.npOrigin)
         artFrame = findViewById(R.id.npArtFrame)
+        barArt = findViewById(R.id.npBarArt)
+        barTitle = findViewById(R.id.npBarTitle)
+        barArtist = findViewById(R.id.npBarArtist)
+        barSeek = findViewById(R.id.npBarSeek)
+        barPlay = findViewById(R.id.npBarPlay)
+        repeatButton = findViewById(R.id.npRepeat)
 
         // Glass lyric pill on the artwork plus a large tap target on the cover.
         findViewById<View>(R.id.npLyricPill).setOnClickListener { openLyrics() }
@@ -85,7 +97,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         Theme.pressable(findViewById(R.id.npLyricPill), 0.86f)
         Theme.pressable(findViewById(R.id.npPlay), 0.92f)
         Theme.pressable(findViewById(R.id.npLike), 0.8f)
-        Theme.pressable(findViewById(R.id.npSkip), 0.8f)
+        Theme.pressable(findViewById(R.id.npRepeat), 0.8f)
         Theme.pressable(findViewById(R.id.npShuffleSmall), 0.8f)
         listOf(R.id.npInfo, R.id.npAddQueue, R.id.npMore, R.id.npVolume, R.id.npEqualizerBtn)
             .forEach { Theme.pressable(findViewById(it), 0.8f) }
@@ -105,25 +117,43 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             true
         }
         playButton.setOnClickListener { PlaybackService.start(this); player.toggle() }
+        barPlay.setOnClickListener { PlaybackService.start(this); player.toggle() }
+        findViewById<View>(R.id.npRepeat).setOnClickListener {
+            toast(
+                when (player.cycleRepeat()) {
+                    RepeatMode.OFF -> "Repeat off"
+                    RepeatMode.ALL -> "Repeat queue"
+                    RepeatMode.ONE -> "Repeat song"
+                }
+            )
+            renderRepeat()
+        }
+        barSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                if (fromUser) seek.progress = value
+            }
+
+            override fun onStartTrackingTouch(bar: SeekBar) { scrubbing = true }
+
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                scrubbing = false
+                player.seekTo(bar.progress.toLong())
+            }
+        })
+        Theme.pressable(barPlay, 0.88f)
+        Theme.pressable(findViewById(R.id.npRepeat), 0.8f)
         findViewById<View>(R.id.npNext).setOnClickListener { player.next() }
         findViewById<View>(R.id.npPrevious).setOnClickListener { player.previous() }
         shuffle.setOnClickListener {
             val on = player.toggleShuffle()
             toast(if (on) "Shuffle on" else "Shuffle off")
         }
-        // Skip and repeat live in the action row; the bottom row keeps transport + EQ.
-        findViewById<View>(R.id.npSkip).setOnLongClickListener {
-            val mode = player.cycleRepeat()
-            toast(
-                when (mode) {
-                    RepeatMode.OFF -> "Repeat off"
-                    RepeatMode.ALL -> "Repeat queue"
-                    RepeatMode.ONE -> "Repeat song"
-                }
-            )
+        // Repeat lives in the action row next to shuffle, like the reference.
+        findViewById<View>(R.id.npRepeat).setOnLongClickListener {
+            player.cycleRepeat()
+            renderRepeat()
             true
         }
-        findViewById<View>(R.id.npSkip).setOnClickListener { player.next() }
         findViewById<View>(R.id.npInfo).setOnClickListener {
             current()?.let { showSongInfo(it) }
         }
@@ -165,11 +195,15 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             }
         })
 
-        // Artwork takes a square share of the short side so it looks right on tablets too.
-        art.post {
-            val size = minOf(resources.displayMetrics.widthPixels - dp(40), resources.displayMetrics.heightPixels / 2)
-            art.layoutParams.height = size.coerceAtLeast(dp(180))
-            art.requestLayout()
+        // Artwork is a plain square the width of the content column. It used to be
+        // clamped to half the screen height, which letterboxed the cover and left
+        // the striped, mis-scaled look on tall phones.
+        artFrame.post {
+            val width = artFrame.width
+            if (width <= 0) return@post
+            artFrame.layoutParams.height = width
+            artFrame.requestLayout()
+            art.setImageDrawable(art.drawable)
         }
     }
 
@@ -267,10 +301,12 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         album.text = track.album
         album.visibility = if (prefs.showAlbumLine) View.VISIBLE else View.GONE
         origin.text = player.queue.origin.ifBlank { "Playing now" }.uppercase()
-        origin.background = Theme.rounded(Theme.withAlpha(colors.surface, 0x40), 999f, Theme.withAlpha(colors.textPrimary, 0x24))
-        origin.setPadding(dp(12), dp(5), dp(12), dp(5))
         playButton.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        barPlay.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        barTitle.text = title.text
+        barArtist.text = artist.text
         shuffle.setColorFilter(if (player.queue.shuffleEnabled) colors.accent else colors.textSecondary)
+        renderRepeat()
         renderLike()
 
         val key = Artwork.key(track, 1024)
@@ -284,6 +320,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
                     art.animate().alpha(if (bitmap == null) 0f else 1f)
                         .scaleX(1f).scaleY(1f).setDuration(240L).start()
                 }, 90L)
+                barArt.setImageBitmap(bitmap)
                 if (prefs.dynamicColors) applyPalette(bitmap) else applyStaticWash()
             }
         } else if (!prefs.dynamicColors) {
@@ -294,6 +331,15 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
     private fun openLyrics() {
         startActivity(Intent(this, LyricsActivity::class.java))
+    }
+
+    /** Repeat has three states; the reference shows the "1" variant when looping one. */
+    private fun renderRepeat() {
+        val mode = player.queue.repeatMode
+        repeatButton.setImageResource(
+            if (mode == RepeatMode.ONE) R.drawable.ic_repeat_one else R.drawable.ic_repeat
+        )
+        repeatButton.setColorFilter(if (mode == RepeatMode.OFF) colors.textSecondary else colors.accent)
     }
 
     private fun renderLike() {
@@ -338,12 +384,15 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             position.text = Lrc.clock(player.positionMs)
         }
         duration.text = if (total > 0) Lrc.clock(total) else "--:--"
+        barSeek.max = total.toInt().coerceAtLeast(1)
+        if (!scrubbing) barSeek.progress = player.positionMs.toInt()
     }
 
     override fun onTrackChanged(track: Track?) = render(forceArt = true)
 
     override fun onStateChanged(playing: Boolean) {
         playButton.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        barPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
     }
 
     override fun onProgress(positionMs: Long, durationMs: Long) = updateProgress()

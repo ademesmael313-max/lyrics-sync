@@ -152,12 +152,25 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-2.7.1-debug.apk
+adb install -r apk/lyrics-sync-2.8.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
 verified with `apksigner verify` and `aapt2 dump badging`. For distribution, build a release with
 your own keystore.
+
+## Now Playing
+
+Built to the reference player:
+
+- header collapse chevron · **queue capsule** (`Songs`) · overflow
+- **plain square cover** — no rounding, no clipping; it is sized to the content width instead of being
+  clamped to half the screen height (that clamp is what made covers letterbox and stretch)
+- centred title / artist / album
+- one action row of dark rounded squares: favourite · info · ＋ · ⋮ —— then **repeat** (off/queue/song) and shuffle
+- seek with `0:39 · 3:37` underneath, transport with a 76 dp cream circle play button, volume left, EQ right
+- shortcut row: `Queue` · `Lyrics` · `EQ`
+- a **pinned bottom bar** (small cover, title, seek, play) so transport stays reachable while the list scrolls
 
 ## Floating card
 
