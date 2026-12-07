@@ -1,0 +1,123 @@
+package com.lyricssync.app.storage
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.lyricssync.app.media.Track
+
+/** Small settings store: appearance, last queue, sleep timer, bookmarks. */
+class Prefs(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences("lyrics_sync", Context.MODE_PRIVATE)
+
+    // ---------------------------------------------------------------- look
+
+    /** 0 = dark, 1 = pure black (amoled), 2 = light. */
+    var themeMode: Int
+        get() = prefs.getInt(KEY_THEME, 0)
+        set(value) = prefs.edit().putInt(KEY_THEME, value).apply()
+
+    /** 0 = rose, 1 = teal, 2 = amber, 3 = violet. */
+    var accent: Int
+        get() = prefs.getInt(KEY_ACCENT, 0)
+        set(value) = prefs.edit().putInt(KEY_ACCENT, value).apply()
+
+    var dynamicColors: Boolean
+        get() = prefs.getBoolean(KEY_DYNAMIC, true)
+        set(value) = prefs.edit().putBoolean(KEY_DYNAMIC, value).apply()
+
+    // ------------------------------------------------------------- playback
+
+    var lastQueueIds: String
+        get() = prefs.getString(KEY_QUEUE, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_QUEUE, value).apply()
+
+    var lastQueueIndex: Int
+        get() = prefs.getInt(KEY_QUEUE_INDEX, 0)
+        set(value) = prefs.edit().putInt(KEY_QUEUE_INDEX, value).apply()
+
+    var lastQueuePosition: Long
+        get() = prefs.getLong(KEY_QUEUE_POS, 0L)
+        set(value) = prefs.edit().putLong(KEY_QUEUE_POS, value).apply()
+
+    var lastQueueOrigin: String
+        get() = prefs.getString(KEY_QUEUE_ORIGIN, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_QUEUE_ORIGIN, value).apply()
+
+    var shuffle: Boolean
+        get() = prefs.getBoolean(KEY_SHUFFLE, false)
+        set(value) = prefs.edit().putBoolean(KEY_SHUFFLE, value).apply()
+
+    var repeatMode: Int
+        get() = prefs.getInt(KEY_REPEAT, 0)
+        set(value) = prefs.edit().putInt(KEY_REPEAT, value).apply()
+
+    // ---------------------------------------------------------- sleep timer
+
+    var sleepMinutes: Int
+        get() = prefs.getInt(KEY_SLEEP_MIN, 0)
+        set(value) = prefs.edit().putInt(KEY_SLEEP_MIN, value).apply()
+
+    var sleepSongs: Int
+        get() = prefs.getInt(KEY_SLEEP_SONGS, 0)
+        set(value) = prefs.edit().putInt(KEY_SLEEP_SONGS, value).apply()
+
+    // ------------------------------------------------------------ bookmarks
+
+    /** "uri\nuri" set of bookmarked tracks. */
+    fun isBookmarked(track: Track): Boolean =
+        prefs.getStringSet(KEY_BOOKMARKS, emptySet())?.contains(track.uri) == true
+
+    fun toggleBookmark(track: Track): Boolean {
+        val current = prefs.getStringSet(KEY_BOOKMARKS, emptySet())?.toMutableSet() ?: mutableSetOf()
+        val added = if (current.contains(track.uri)) {
+            current.remove(track.uri)
+            false
+        } else {
+            current.add(track.uri)
+            true
+        }
+        prefs.edit().putStringSet(KEY_BOOKMARKS, current).apply()
+        return added
+    }
+
+    fun bookmarks(): Set<String> = prefs.getStringSet(KEY_BOOKMARKS, emptySet())?.toSet() ?: emptySet()
+
+    // -------------------------------------------------------------- playlists
+
+    fun playlistNames(): List<String> = prefs.getStringSet(KEY_PLAYLISTS, emptySet())?.sorted() ?: emptyList()
+
+    fun playlistTracks(name: String): List<String> =
+        prefs.getString(playlistKey(name), "")?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
+
+    fun savePlaylist(name: String, uris: List<String>) {
+        val names = (prefs.getStringSet(KEY_PLAYLISTS, emptySet()) ?: emptySet()).toMutableSet().apply { add(name) }
+        prefs.edit()
+            .putStringSet(KEY_PLAYLISTS, names)
+            .putString(playlistKey(name), uris.distinct().joinToString("\n"))
+            .apply()
+    }
+
+    fun deletePlaylist(name: String) {
+        val names = (prefs.getStringSet(KEY_PLAYLISTS, emptySet()) ?: emptySet()).toMutableSet().apply { remove(name) }
+        prefs.edit().putStringSet(KEY_PLAYLISTS, names).remove(playlistKey(name)).apply()
+    }
+
+    private fun playlistKey(name: String) = "playlist:" + name.lowercase()
+
+    private companion object {
+        const val KEY_THEME = "theme"
+        const val KEY_ACCENT = "accent"
+        const val KEY_DYNAMIC = "dynamic"
+        const val KEY_QUEUE = "queue"
+        const val KEY_QUEUE_INDEX = "queue_index"
+        const val KEY_QUEUE_POS = "queue_pos"
+        const val KEY_QUEUE_ORIGIN = "queue_origin"
+        const val KEY_SHUFFLE = "shuffle"
+        const val KEY_REPEAT = "repeat"
+        const val KEY_SLEEP_MIN = "sleep_min"
+        const val KEY_SLEEP_SONGS = "sleep_songs"
+        const val KEY_BOOKMARKS = "bookmarks"
+        const val KEY_PLAYLISTS = "playlists"
+    }
+}

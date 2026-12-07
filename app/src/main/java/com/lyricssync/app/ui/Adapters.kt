@@ -1,0 +1,223 @@
+package com.lyricssync.app.ui
+
+import android.graphics.Bitmap
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.TextView
+import com.lyricssync.app.R
+import com.lyricssync.app.lrc.Lrc
+import com.lyricssync.app.media.MediaRepository
+import com.lyricssync.app.media.Track
+
+/** Shared formatting helpers. */
+object Formats {
+    fun duration(ms: Long): String = if (ms <= 0) "--:--" else Lrc.clock(ms)
+}
+
+/**
+ * Renders one row of the song list. View creation and binding live here so the
+ * screens only provide behaviour, which keeps the Activities small.
+ */
+object TrackRow {
+
+    fun view(parent: ViewGroup?): View =
+        LayoutInflater.from(parent?.context).inflate(R.layout.item_track, parent, false)
+
+    fun bind(
+        view: View,
+        track: Track,
+        subtitleMode: Subtitle,
+        cache: MutableMap<String, Bitmap?>,
+        playing: Boolean
+    ) {
+        view.findViewById<TextView>(R.id.trackTitle).text = track.title
+        view.findViewById<TextView>(R.id.trackTitle).setTextColor(
+            if (playing) view.resources.getColor(R.color.accent, null)
+            else RowColors.textPrimary(view)
+        )
+        view.findViewById<TextView>(R.id.trackSubtitle).text = when (subtitleMode) {
+            Subtitle.ARTIST_ALBUM -> "${track.subtitle} · ${track.album}"
+            Subtitle.ALBUM -> track.album
+            Subtitle.FOLDER -> MediaRepository.let { com.lyricssync.app.media.MediaRowMapper.folderName(track.folder) }
+            Subtitle.ARTIST -> track.subtitle
+        }
+        view.findViewById<TextView>(R.id.trackDuration).text = Formats.duration(track.durationMs)
+
+        val badge = view.findViewById<TextView>(R.id.trackBadge)
+        val lrc = hasLyrics(track, cache)
+        badge.visibility = if (lrc) View.VISIBLE else View.GONE
+
+        val art = view.findViewById<ImageView>(R.id.trackArt)
+        val cached = cache[Artwork.key(track, 160)]
+        if (cached != null || cache.containsKey(Artwork.key(track, 160))) {
+            art.setImageBitmap(cached)
+        } else {
+            art.setImageDrawable(null)
+            Artwork.load(view.context, track, 160) { bitmap ->
+                cache[Artwork.key(track, 160)] = bitmap
+                if (view.tag == track.id) art.setImageBitmap(bitmap)
+            }
+            view.tag = track.id
+        }
+    }
+
+    private fun hasLyrics(track: Track, cache: MutableMap<String, Bitmap?>): Boolean {
+        if (track.hasLyricsTag) return true
+        return MediaRepository.siblingLrc(track.folder) != null
+    }
+
+    enum class Subtitle { ARTIST_ALBUM, ALBUM, FOLDER, ARTIST }
+}
+
+object RowColors {
+    fun textPrimary(view: View): Int =
+        Theme.colors(view.context).textPrimary
+
+    fun textSecondary(view: View): Int =
+        Theme.colors(view.context).textSecondary
+}
+
+/** Adapter used by every track list screen. */
+class TrackListAdapter(
+    private val subtitleMode: TrackRow.Subtitle = TrackRow.Subtitle.ARTIST_ALBUM,
+    private val onTrack: (Track, Int) -> Unit,
+    private val onMore: (Track) -> Unit
+) : BaseAdapter() {
+
+    private val items = ArrayList<Track>()
+    private val artCache = HashMap<String, Bitmap?>()
+    var playingUri: String? = null
+
+    fun submit(list: List<Track>) {
+        items.clear()
+        items.addAll(list)
+        notifyDataSetChanged()
+    }
+
+    fun updateNowPlaying(uri: String?) {
+        playingUri = uri
+        notifyDataSetChanged()
+    }
+
+    fun tracks(): List<Track> = items.toList()
+
+    override fun getCount(): Int = items.size
+    override fun getItem(position: Int): Track = items[position]
+    override fun getItemId(position: Int): Long = items[position].uri.hashCode().toLong()
+
+    override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+        val view = convertView ?: TrackRow.view(parent)
+        val track = items[position]
+        TrackRow.bind(view, track, subtitleMode, artCache, track.uri == playingUri)
+        view.setOnClickListener { onTrack(track, position) }
+        view.findViewById<ImageButton>(R.id.trackMore).setOnClickListener { onMore(track) }
+        return view
+    }
+}
+
+/** Simple two-line row used by albums / artists / folders / playlists. */
+class EntryAdapter(
+    private val onEntry: (Entry) -> Unit,
+    private val onMore: ((Entry) -> Unit)? = null
+) : BaseAdapter() {
+
+    data class Entry(
+        val title: String,
+        val subtitle: String,
+        val artTrack: Track?,
+        val iconRes: Int,
+        val count: Int
+    )
+
+    private val items = ArrayList<Entry>()
+    private val artCache = HashMap<String, Bitmap?>()
+
+    fun submit(list: List<Entry>) {
+        items.clear()
+        items.addAll(list)
+        notifyDataSetChanged()
+    }
+
+    override fun getCount(): Int = items.size
+    override fun getItem(position: Int): Entry = items[position]
+    override fun getItemId(position: Int): Long = items[position].title.hashCode().toLong()
+
+    override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+        val view = convertView ?: LayoutInflater.from(parent?.context)
+            .inflate(R.layout.item_track, parent, false)
+        val entry = items[position]
+        view.findViewById<TextView>(R.id.trackTitle).text = entry.title
+        view.findViewById<TextView>(R.id.trackTitle).setTextColor(RowColors.textPrimary(view))
+        view.findViewById<TextView>(R.id.trackSubtitle).text = entry.subtitle
+        view.findViewById<TextView>(R.id.trackDuration).text = entry.count.toString()
+        view.findViewById<TextView>(R.id.trackBadge).visibility = View.GONE
+        val art = view.findViewById<ImageView>(R.id.trackArt)
+        val track = entry.artTrack
+        if (track != null) {
+            val cached = artCache[Artwork.key(track, 160)]
+            art.setImageBitmap(cached)
+            if (cached == null && !artCache.containsKey(Artwork.key(track, 160))) {
+                Artwork.load(view.context, track, 160) { bitmap ->
+                    artCache[Artwork.key(track, 160)] = bitmap
+                    if (view.tag == track.id) art.setImageBitmap(bitmap)
+                }
+                view.tag = track.id
+            }
+        } else {
+            art.setImageResource(entry.iconRes)
+            art.setBackgroundColor(Theme.colors(view.context).surfaceAlt)
+        }
+        view.setOnClickListener { onEntry(entry) }
+        val more = view.findViewById<ImageButton>(R.id.trackMore)
+        if (onMore != null) {
+            more.visibility = View.VISIBLE
+            more.setOnClickListener { onMore(entry) }
+        } else {
+            more.visibility = View.GONE
+        }
+        return view
+    }
+}
+
+/** Queue rows keep their own layout because they show an index and a remove button. */
+class QueueAdapter(
+    private val onPlay: (Int) -> Unit,
+    private val onRemove: (Int) -> Unit
+) : BaseAdapter() {
+
+    private val items = ArrayList<Track>()
+    var currentIndex: Int = -1
+
+    fun submit(list: List<Track>, current: Int) {
+        items.clear()
+        items.addAll(list)
+        currentIndex = current
+        notifyDataSetChanged()
+    }
+
+    override fun getCount(): Int = items.size
+    override fun getItem(position: Int): Track = items[position]
+    override fun getItemId(position: Int): Long = items[position].uri.hashCode().toLong()
+
+    override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+        val view = convertView ?: LayoutInflater.from(parent?.context)
+            .inflate(R.layout.item_queue, parent, false)
+        val track = items[position]
+        val isCurrent = position == currentIndex
+        val colors = Theme.colors(view.context)
+        val index = view.findViewById<TextView>(R.id.queueIndex)
+        index.text = if (isCurrent) "▶" else (position + 1).toString()
+        index.setTextColor(if (isCurrent) colors.accent else colors.textSecondary)
+        val title = view.findViewById<TextView>(R.id.queueTitle)
+        title.text = track.title
+        title.setTextColor(if (isCurrent) colors.accent else colors.textPrimary)
+        view.findViewById<TextView>(R.id.queueSubtitle).text = track.subtitle
+        view.findViewById<ImageButton>(R.id.queueRemove).setOnClickListener { onRemove(position) }
+        view.setOnClickListener { onPlay(position) }
+        return view
+    }
+}

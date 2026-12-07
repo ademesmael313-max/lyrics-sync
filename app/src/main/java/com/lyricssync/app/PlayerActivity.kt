@@ -1,0 +1,632 @@
+package com.lyricssync.app
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.TextView
+import android.widget.Toast
+import com.lyricssync.app.demo.DemoContent
+import com.lyricssync.app.lrc.Lrc
+import com.lyricssync.app.media.MediaRepository
+import com.lyricssync.app.media.Track
+import com.lyricssync.app.player.PlaybackService
+import com.lyricssync.app.player.PlayerController
+import com.lyricssync.app.player.RepeatMode
+import com.lyricssync.app.player.SleepTimer
+import com.lyricssync.app.storage.Prefs
+import com.lyricssync.app.ui.EntryAdapter
+import com.lyricssync.app.ui.Grouping
+import com.lyricssync.app.ui.Headers
+import com.lyricssync.app.ui.ListScreen
+import com.lyricssync.app.ui.Equalizer
+import com.lyricssync.app.ui.QueueAdapter
+import com.lyricssync.app.ui.SettingsSheet
+import com.lyricssync.app.ui.SleepSheet
+import com.lyricssync.app.ui.Theme
+import com.lyricssync.app.ui.TrackListAdapter
+import com.lyricssync.app.ui.TrackRow
+import com.lyricssync.app.ui.TrackSheet
+import java.io.File
+import java.util.Locale
+
+/**
+ * The music player: library tabs, mini player and the entry points to the Now
+ * Playing screen, queue, lyrics sync, equalizer, sleep timer and settings.
+ */
+class PlayerActivity : Activity(), PlayerController.Listener {
+
+    enum class Tab(val label: String) {
+        SONGS("Songs"), ALBUMS("Albums"), ARTISTS("Artists"), FOLDERS("Folders"), PLAYLISTS("Playlists")
+    }
+
+    private lateinit var prefs: Prefs
+    private lateinit var media: MediaRepository
+    private lateinit var player: PlayerController
+    private lateinit var sleep: SleepTimer
+    private lateinit var colors: Theme.Colors
+
+    private lateinit var titleView: TextView
+    private lateinit var subtitleView: TextView
+    private lateinit var host: FrameLayout
+    private lateinit var miniPlayer: View
+    private lateinit var miniTitle: TextView
+    private lateinit var miniSubtitle: TextView
+    private lateinit var miniPlay: ImageButton
+    private lateinit var miniProgress: android.widget.ProgressBar
+    private lateinit var miniArt: ImageView
+
+    private var tracks: List<Track> = emptyList()
+    private var tab = Tab.SONGS
+    private var currentScreen: ListScreen? = null
+    private var filter: Pair<String, List<Track>>? = null
+    private var lastRows = ArrayList<Array<Pair<String, () -> Unit>>>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_player)
+        prefs = Prefs(this)
+        media = MediaRepository(this)
+        player = PlayerController.get(this)
+        sleep = SleepTimer { player.pause(); toast("Sleep timer finished") }
+        player.onTrackFinished = { sleep.onSongFinished() }
+        player.addListener(this)
+
+        colors = Theme.colors(this)
+        bindViews()
+        wireTabs()
+        Theme.apply(this)
+        restoreQueue()
+        refreshLibrary(rescan = tracks.isEmpty(), firstRun = true)
+        selectTab(Tab.SONGS)
+        renderMiniPlayer()
+        maybeAskPermission()
+    }
+
+    // ------------------------------------------------------------------ views
+
+    private fun bindViews() {
+        titleView = findViewById(R.id.screenTitle)
+        subtitleView = findViewById(R.id.screenSubtitle)
+        host = findViewById(R.id.screenHost)
+        miniPlayer = findViewById(R.id.miniPlayer)
+        miniTitle = findViewById(R.id.miniTitle)
+        miniSubtitle = findViewById(R.id.miniSubtitle)
+        miniPlay = findViewById(R.id.miniPlay)
+        miniProgress = findViewById(R.id.miniProgress)
+        miniArt = findViewById(R.id.miniArt)
+
+        findViewById<ImageButton>(R.id.btnSearch).setOnClickListener {
+            startActivity(Intent(this, SearchActivity::class.java))
+        }
+        findViewById<ImageButton>(R.id.btnOverflow).setOnClickListener {
+            showMainMenu(findViewById(R.id.btnOverflow))
+        }
+        findViewById<View>(R.id.miniInfo).setOnClickListener { openNowPlaying() }
+        findViewById<View>(R.id.miniArt).setOnClickListener { openNowPlaying() }
+        miniPlay.setOnClickListener {
+            ensureService()
+            player.toggle()
+        }
+        findViewById<ImageButton>(R.id.miniNext).setOnClickListener { ensureService(); player.next() }
+    }
+
+    private fun wireTabs() {
+        val mapping = mapOf(
+            R.id.tabSongs to Tab.SONGS,
+            R.id.tabAlbums to Tab.ALBUMS,
+            R.id.tabArtists to Tab.ARTISTS,
+            R.id.tabFolders to Tab.FOLDERS,
+            R.id.tabPlaylists to Tab.PLAYLISTS
+        )
+        mapping.forEach { (id, value) ->
+            findViewById<View>(id).setOnClickListener {
+                filter = null
+                selectTab(value)
+            }
+        }
+    }
+
+    private fun selectTab(value: Tab) {
+        tab = value
+        val ids = mapOf(
+            Tab.SONGS to Triple(R.id.tabSongs, R.id.tabSongsIcon, R.id.tabSongsLabel),
+            Tab.ALBUMS to Triple(R.id.tabAlbums, R.id.tabAlbumsIcon, R.id.tabAlbumsLabel),
+            Tab.ARTISTS to Triple(R.id.tabArtists, R.id.tabArtistsIcon, R.id.tabArtistsLabel),
+            Tab.FOLDERS to Triple(R.id.tabFolders, R.id.tabFoldersIcon, R.id.tabFoldersLabel),
+            Tab.PLAYLISTS to Triple(R.id.tabPlaylists, R.id.tabPlaylistsIcon, R.id.tabPlaylistsLabel)
+        )
+        ids.forEach { (key, triple) ->
+            val selected = key == value
+            val tint = if (selected) colors.accent else colors.textSecondary
+            findViewById<ImageView>(triple.second).setColorFilter(tint)
+            findViewById<TextView>(triple.third).setTextColor(tint)
+        }
+        titleView.text = filter?.first ?: value.label
+        when (value) {
+            Tab.SONGS -> showSongs()
+            Tab.ALBUMS -> showGroups(Tab.ALBUMS)
+            Tab.ARTISTS -> showGroups(Tab.ARTISTS)
+            Tab.FOLDERS -> showGroups(Tab.FOLDERS)
+            Tab.PLAYLISTS -> showPlaylists()
+        }
+        renderMiniPlayer()
+    }
+
+    // ------------------------------------------------------------- data load
+
+    /**
+     * Loads MediaStore and (first run) renders the demo tracks on a worker
+     * thread: a large library plus WAV synthesis would otherwise block the UI.
+     */
+    private fun refreshLibrary(rescan: Boolean, firstRun: Boolean = false) {
+        if (loadingLibrary) return
+        loadingLibrary = true
+        if (tracks.isEmpty()) subtitleView.text = "Loading library…"
+        worker.execute {
+            val loaded = runCatching { if (media.hasPermission()) media.loadLibrary() else emptyList() }
+                .getOrDefault(emptyList())
+            val demos = runCatching { DemoContent.ensureRendered(File(filesDir, "demo")) }
+                .getOrDefault(emptyList())
+            val merged = loaded.ifEmpty { importedTracks() } + if (loaded.isEmpty()) demos else emptyList()
+            runOnUiThread {
+                loadingLibrary = false
+                tracks = merged.ifEmpty { importedTracks() + demos }
+                subtitleView.text = when {
+                    !media.hasPermission() -> "Demo mode · allow music access to see your library"
+                    else -> "${tracks.size} songs · ${Grouping.totalDuration(tracks)}"
+                }
+                if (filter == null || firstRun) {
+                    when (tab) {
+                        Tab.SONGS -> showSongs()
+                        Tab.ALBUMS, Tab.ARTISTS, Tab.FOLDERS -> showGroups(tab)
+                        Tab.PLAYLISTS -> showPlaylists()
+                    }
+                }
+                if (player.queue.isEmpty) restoreQueue()
+                renderMiniPlayer()
+            }
+        }
+    }
+
+    private fun importedTracks(): List<Track> {
+        val folder = File(filesDir, "imports")
+        if (!folder.exists()) return emptyList()
+        return (folder.listFiles() ?: emptyArray())
+            .filter { it.isFile && it.length() > 0 }
+            .mapIndexed { index, file ->
+                Track(
+                    id = -(1000 + index).toLong(),
+                    title = file.name.substringBeforeLast('.'),
+                    artist = "Imported file",
+                    album = "Imports",
+                    albumId = 0L,
+                    durationMs = 0L,
+                    folder = file.absolutePath,
+                    uri = "file://${file.absolutePath}"
+                )
+            }
+    }
+
+    private fun maybeAskPermission() {
+        if (media.hasPermission()) return
+        AlertDialog.Builder(this)
+            .setTitle("Your music library")
+            .setMessage("Allow access to the audio files on this device to browse your songs, albums and artists.\n\nYou can keep using the demo tracks and import files without it.")
+            .setNegativeButton("Not now", null)
+            .setPositiveButton("Allow") { _, _ -> requestMediaPermission() }
+            .show()
+    }
+
+    private fun requestMediaPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            requestPermissions(arrayOf(media.requiredPermission()), REQ_MEDIA)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_MEDIA) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                refreshLibrary(rescan = true)
+                restoreQueue()
+            } else {
+                toast("Showing demo songs and imports only")
+            }
+        }
+    }
+
+    // ----------------------------------------------------------- screens
+
+    private fun showSongs() {
+        val list = filter?.second ?: tracks
+        val screen = ListScreen(this)
+        val adapter = TrackListAdapter(TrackRow.Subtitle.ARTIST_ALBUM, { track, position ->
+            playFrom(list, position, filter?.first ?: "Songs")
+        }, { track -> TrackSheet.show(this, track, player, sleep, onLibraryChanged = { renderMiniPlayer() }) })
+        adapter.updateNowPlaying(player.current()?.uri)
+        screen.listView.adapter = adapter
+        val header = Headers.quickActions(this, listOf(
+            "Shuffle all" to { shuffleAll(list) },
+            "Recently added" to { showSorted(list, "Recently added", Sort.RECENT) },
+            "A → Z" to { showSorted(list, "A → Z", Sort.TITLE) },
+            "Most played" to { showSorted(list, "Longest", Sort.DURATION) }
+        ))
+        screen.listView.addHeaderView(header, null, false)
+        if (list.isEmpty()) {
+            screen.showEmpty("No songs yet.\nAllow music access, or import a file from the menu.")
+        } else {
+            screen.hideEmpty()
+            adapter.submit(list)
+        }
+        mount(screen)
+        titleView.text = filter?.first ?: "Songs"
+    }
+
+    private fun showSorted(list: List<Track>, label: String, sort: Sort) {
+        filter = label to sort.apply(list)
+        selectTab(Tab.SONGS)
+    }
+
+    private fun showGroups(which: Tab) {
+        val groups = when (which) {
+            Tab.ALBUMS -> Grouping.albums(tracks)
+            Tab.ARTISTS -> Grouping.artists(tracks)
+            else -> Grouping.folders(tracks)
+        }
+        val screen = ListScreen(this)
+        val adapter = EntryAdapter({ entry ->
+            val group = groups.firstOrNull { it.name == entry.title } ?: return@EntryAdapter
+            filter = group.name to group.tracks
+            selectTab(Tab.SONGS)
+        }, { entry ->
+            val group = groups.firstOrNull { it.name == entry.title }
+            if (group != null) {
+                AlertDialog.Builder(this)
+                    .setTitle(group.name)
+                    .setItems(arrayOf("Play all", "Shuffle", "Add to queue", "Open songs")) { _, index ->
+                        when (index) {
+                            0 -> playFrom(group.tracks, 0, group.name)
+                            1 -> shuffleAll(group.tracks, group.name)
+                            2 -> { ensureService(); player.append(group.tracks); toast("Added ${group.tracks.size} songs") }
+                            3 -> { filter = group.name to group.tracks; selectTab(Tab.SONGS) }
+                        }
+                    }.show()
+            }
+        })
+        if (groups.isEmpty()) {
+            screen.showEmpty("Nothing here yet. Allow music access to fill your library.")
+        } else {
+            screen.hideEmpty()
+            adapter.submit(groups.map {
+                EntryAdapter.Entry(
+                    title = it.name,
+                    subtitle = "${it.tracks.size} songs · ${Grouping.totalDuration(it.tracks)}",
+                    artTrack = it.art,
+                    iconRes = when (which) {
+                        Tab.ALBUMS -> R.drawable.ic_album
+                        Tab.ARTISTS -> R.drawable.ic_artist
+                        else -> R.drawable.ic_folder
+                    },
+                    count = it.tracks.size
+                )
+            })
+        }
+        screen.listView.adapter = adapter
+        mount(screen)
+        titleView.text = which.label
+    }
+
+    private fun showPlaylists() {
+        val screen = ListScreen(this)
+        val names = prefs.playlistNames()
+        val adapter = EntryAdapter({ entry ->
+            val uris = prefs.playlistTracks(entry.title)
+            val playlistTracks = uris.mapNotNull { uri -> tracks.firstOrNull { it.uri == uri } }
+            if (playlistTracks.isEmpty()) {
+                toast("This playlist is empty")
+            } else {
+                playFrom(playlistTracks, 0, entry.title)
+            }
+        }, { entry ->
+            AlertDialog.Builder(this)
+                .setTitle(entry.title)
+                .setItems(arrayOf("Play", "Shuffle", "Delete playlist")) { _, index ->
+                    val playlistTracks = prefs.playlistTracks(entry.title)
+                        .mapNotNull { uri -> tracks.firstOrNull { it.uri == uri } }
+                    when (index) {
+                        0 -> if (playlistTracks.isNotEmpty()) playFrom(playlistTracks, 0, entry.title)
+                        1 -> shuffleAll(playlistTracks, entry.title)
+                        2 -> { prefs.deletePlaylist(entry.title); showPlaylists() }
+                    }
+                }.show()
+        })
+        adapter.submit(names.map {
+            EntryAdapter.Entry(it, "${prefs.playlistTracks(it).size} songs", null, R.drawable.ic_playlist, prefs.playlistTracks(it).size)
+        })
+        screen.listView.adapter = adapter
+        val header = Headers.quickActions(this, listOf(
+            "New playlist" to { promptNewPlaylist() },
+            "Bookmarks" to { showBookmarks() }
+        ))
+        screen.listView.addHeaderView(header, null, false)
+        if (names.isEmpty()) screen.showEmpty("No playlists yet.\nLong-press a song to add it to one.") else screen.hideEmpty()
+        mount(screen)
+        titleView.text = "Playlists"
+    }
+
+    private fun showBookmarks() {
+        val uris = prefs.bookmarks()
+        val marked = tracks.filter { uris.contains(it.uri) }
+        filter = "Bookmarks" to marked
+        selectTab(Tab.SONGS)
+        if (marked.isEmpty()) toast("No bookmarks yet — tap the heart on Now Playing")
+    }
+
+    private fun mount(screen: ListScreen) {
+        currentScreen = screen
+        host.removeAllViews()
+        host.addView(screen)
+    }
+
+    // ------------------------------------------------------------- playback
+
+    private fun playFrom(list: List<Track>, index: Int, origin: String) {
+        ensureService()
+        if (player.queue.shuffleEnabled != prefs.shuffle) player.toggleShuffle()
+        player.play(list, index, origin)
+        rememberQueue()
+        openNowPlaying()
+    }
+
+    private fun shuffleAll(list: List<Track>, origin: String = "Shuffle all") {
+        ensureService()
+        if (!player.queue.shuffleEnabled) player.toggleShuffle()
+        player.play(list, 0, origin)
+        rememberQueue()
+        openNowPlaying()
+    }
+
+    private fun openNowPlaying() {
+        if (player.current() == null && tracks.isNotEmpty()) {
+            player.play(tracks, 0, "Songs")
+        }
+        startActivity(Intent(this, NowPlayingActivity::class.java))
+    }
+
+    private fun ensureService() {
+        PlaybackService.start(this)
+    }
+
+    private fun rememberQueue() {
+        val queue = player.queue
+        prefs.lastQueueIds = queue.all().joinToString("\n") { it.uri }
+        prefs.lastQueueIndex = queue.currentIndex()
+        prefs.lastQueueOrigin = queue.origin
+        prefs.shuffle = queue.shuffleEnabled
+        prefs.repeatMode = queue.repeatMode.ordinal
+    }
+
+    private fun restoreQueue() {
+        if (player.queue.size > 0) return
+        val uris = prefs.lastQueueIds.split('\n').filter { it.isNotBlank() }
+        if (uris.isEmpty()) return
+        val restored = uris.mapNotNull { uri -> tracks.firstOrNull { it.uri == uri } }
+        if (restored.isEmpty()) return
+        player.queue.set(restored, prefs.lastQueueIndex.coerceIn(0, restored.lastIndex), prefs.lastQueueOrigin)
+        if (player.queue.shuffleEnabled != prefs.shuffle) player.toggleShuffle()
+        while (player.queue.repeatMode.ordinal != prefs.repeatMode) player.cycleRepeat()
+    }
+
+    // ---------------------------------------------------------------- menus
+
+    private fun showMainMenu(anchor: View) {
+        val options = arrayListOf(
+            "Import audio file…",
+            "Sleep timer",
+            "Equalizer",
+            "Settings",
+            "Rescan library",
+            "Stop playback"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Menu")
+            .setItems(options.toTypedArray()) { _, index ->
+                when (index) {
+                    0 -> launchImport()
+                    1 -> SleepSheet.show(this, sleep, prefs)
+                    2 -> Equalizer.show(this)
+                    3 -> SettingsSheet.show(this) { recreate() }
+                    4 -> { refreshLibrary(rescan = true); toast("Library refreshed") }
+                    5 -> { player.pause(); toast("Playback stopped") }
+                }
+            }
+            .show()
+    }
+
+    private var pendingImport: (() -> Unit)? = null
+    private var loadingLibrary = false
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    private fun launchImport() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+        }
+        runCatching { startActivityForResult(intent, REQ_IMPORT) }
+            .onFailure { toast("No file manager available") }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_IMPORT || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val copied = runCatching {
+            val target = File(File(filesDir, "imports").apply { mkdirs() },
+                (uri.lastPathSegment ?: "track.mp3").substringAfterLast('/'))
+            contentResolver.openInputStream(uri)?.use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            } ?: return@runCatching null
+            target
+        }.getOrNull()
+        if (copied == null) {
+            toast("Could not import that file")
+            return
+        }
+        pendingImport?.invoke()
+        pendingImport = null
+        refreshLibrary(rescan = true)
+        val track = importedTracks().firstOrNull { it.folder.endsWith(copied.name) }
+        if (track != null) {
+            AlertDialog.Builder(this)
+                .setTitle("Imported ${copied.name}")
+                .setMessage("Play it now, or open the lyric editor to add timed lyrics?")
+                .setNegativeButton("Later", null)
+                .setPositiveButton("Play") { _, _ ->
+                    val list = tracks.toMutableList()
+                    val index = list.indexOfFirst { it.uri == track.uri }
+                    playFrom(list, if (index >= 0) index else 0, "Imports")
+                }
+                .setNeutralButton("Lyrics") { _, _ -> startActivity(Intent(this, LyricsActivity::class.java)) }
+                .show()
+        } else {
+            toast("Imported ${copied.name}")
+        }
+    }
+
+    private fun promptNewPlaylist() {
+        val input = EditText(this).apply {
+            hint = "Playlist name"
+            background = Theme.rounded(colors.surfaceAlt, Headers.dp(this@PlayerActivity, 14).toFloat(), colors.divider)
+            setPadding(Headers.dp(this@PlayerActivity, 14), Headers.dp(this@PlayerActivity, 12),
+                Headers.dp(this@PlayerActivity, 14), Headers.dp(this@PlayerActivity, 12))
+        }
+        val wrapper = FrameLayout(this).apply {
+            setPadding(Headers.dp(this@PlayerActivity, 20), Headers.dp(this@PlayerActivity, 8),
+                Headers.dp(this@PlayerActivity, 20), 0)
+            addView(input, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("New playlist")
+            .setView(wrapper)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Create") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isEmpty()) {
+                    toast("Please enter a name")
+                } else {
+                    prefs.savePlaylist(name, emptyList())
+                    showPlaylists()
+                }
+            }
+            .show()
+    }
+
+    // ------------------------------------------------------------ listeners
+
+    override fun onTrackChanged(track: Track?) = renderMiniPlayer()
+
+    override fun onStateChanged(playing: Boolean) = renderMiniPlayer()
+
+    override fun onProgress(positionMs: Long, durationMs: Long) {
+        if (durationMs <= 0) {
+            miniProgress.progress = 0
+            return
+        }
+        miniProgress.progress = ((positionMs * 1000) / durationMs).toInt().coerceIn(0, 1000)
+        rememberPositionThrottled(positionMs)
+    }
+
+    override fun onQueueChanged() = renderMiniPlayer()
+
+    private var lastRemember = 0L
+
+    private fun rememberPositionThrottled(position: Long) {
+        val now = System.currentTimeMillis()
+        if (now - lastRemember < 5000) return
+        lastRemember = now
+        prefs.lastQueuePosition = position
+        prefs.lastQueueIndex = player.queue.currentIndex()
+    }
+
+    private fun renderMiniPlayer() {
+        val track = player.current()
+        if (track == null) {
+            miniPlayer.visibility = View.GONE
+            return
+        }
+        miniPlayer.visibility = View.VISIBLE
+        miniTitle.text = track.title
+        miniSubtitle.text = "${track.subtitle} · ${track.album}"
+        miniPlay.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        miniPlay.setColorFilter(colors.textPrimary)
+        com.lyricssync.app.ui.Artwork.load(this, track, 160) { bitmap ->
+            miniArt.setImageBitmap(bitmap)
+            miniArt.alpha = if (bitmap == null) 0f else 1f
+        }
+        val current = player.current()?.uri
+        (currentScreen?.listView?.adapter as? TrackListAdapter)?.updateNowPlaying(current)
+    }
+
+    // --------------------------------------------------------------- system
+
+    override fun onResume() {
+        super.onResume()
+        colors = Theme.colors(this)
+        Theme.apply(this)
+        renderMiniPlayer()
+        refreshLibrary(rescan = false)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        player.removeListener(this)
+        worker.shutdown()
+    }
+
+    @Deprecated("Framework back handling")
+    override fun onBackPressed() {
+        if (filter != null) {
+            filter = null
+            selectTab(tab)
+        } else if (tab != Tab.SONGS) {
+            selectTab(Tab.SONGS)
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+
+    private enum class Sort(val label: String) {
+        TITLE("A → Z"), RECENT("Recently added"), DURATION("Longest");
+
+        fun apply(list: List<Track>): List<Track> = when (this) {
+            TITLE -> list.sortedBy { it.title.lowercase(Locale.US) }
+            RECENT -> list.reversed()
+            DURATION -> list.sortedByDescending { it.durationMs }
+        }
+    }
+
+    companion object {
+        private const val REQ_MEDIA = 2001
+        private const val REQ_IMPORT = 2002
+
+        fun intent(activity: Activity): Intent = Intent(activity, PlayerActivity::class.java)
+    }
+}
