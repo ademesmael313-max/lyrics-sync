@@ -211,6 +211,12 @@ lyric scrolling. Theme and accent apply on recreate.
 unstamped drafts so lyrics pasted from a lyrics site work directly. Writes `.lrc` next to the audio
 file when the file is writable, plus an internal copy.
 
+## Audits
+
+`docs/interface-audit-2.4.0.md` — screen-by-screen review of 2.4.0: what works, what is shallow,
+and the concrete list of broken behaviour found in code (notification permission, floating-card menus,
+widget buttons, dead settings switches, hidden export).
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
