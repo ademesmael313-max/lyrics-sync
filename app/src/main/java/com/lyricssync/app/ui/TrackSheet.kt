@@ -38,7 +38,7 @@ object TrackSheet {
             "Equalizer",
             if (prefs.isBookmarked(track)) "Remove from favorites" else "Add to favorites"
         )
-        if (track.id > 0) actions += "Show file info"
+        actions += "Song info"
 
         AlertDialog.Builder(activity)
             .setTitle(track.title)
@@ -59,7 +59,7 @@ object TrackSheet {
                         toast(activity, if (added) "Added to favorites" else "Removed from favorites")
                         onLibraryChanged()
                     }
-                    "Show file info" -> showInfo(activity, track)
+                    "Song info" -> showInfo(activity, track)
                 }
             }
             .show()
@@ -149,19 +149,11 @@ object TrackSheet {
             .show()
     }
 
+    /** The same full metadata sheet the Now Playing info button opens. */
     private fun showInfo(activity: Activity, track: Track) {
-        val lrc = MediaRepository.siblingLrc(track.folder)
-        val message = buildString {
-            append("Artist: ").append(track.subtitle).append('\n')
-            append("Album: ").append(track.album).append('\n')
-            append("File: ").append(track.folder).append('\n')
-            append("Lyrics file: ").append(lrc?.name ?: "none next to the audio file")
+        SongInfoSheet.show(activity, track) {
+            editInfo(activity, track, Prefs(activity)) {}
         }
-        AlertDialog.Builder(activity)
-            .setTitle(track.title)
-            .setMessage(message)
-            .setPositiveButton("OK", null)
-            .show()
     }
 
     private fun toast(activity: Activity, message: String) =

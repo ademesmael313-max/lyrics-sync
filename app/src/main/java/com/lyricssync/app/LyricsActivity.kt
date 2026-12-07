@@ -86,6 +86,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         renderControls()
         loadForCurrent()
         if (intent?.getBooleanExtra(EXTRA_FIND, false) == true) fetchOnline(manual = true)
+        if (intent?.getBooleanExtra(EXTRA_EDIT, false) == true) editFullSheet()
     }
 
     private fun bind() {
@@ -640,6 +641,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     companion object {
         const val EXTRA_FIND = "find_lyrics"
+
+        /** Opened straight into the lyric editor (used by Song info → Edit tags). */
+        const val EXTRA_EDIT = "edit_lyrics"
         private const val REQ_IMPORT = 3001
         private const val REQ_EXPORT = 3002
     }
