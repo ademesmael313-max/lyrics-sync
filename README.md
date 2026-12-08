@@ -20,7 +20,7 @@ Open the folder in **Android Studio** and press Run — the app itself has zero 
 | **Playlists & bookmarks** | Created from the queue or any song's menu; stored locally |
 | **Audio import** | System file picker copies audio into the app so it survives the original file moving |
 | **Sleep timer** | Stop after N minutes (with countdown) or after N songs |
-| **Equalizer** | Device equalizer exposed as vertical band sliders with presets |
+| **Equalizer** | Full-screen ten-band equalizer with presets, custom curves, A/B bypass, auto headroom, bass, surround, preamp, volume and channel balance |
 | **Settings** | Full-screen list like Musicolet: Interface, Audio, Song library and tags, Lyrics and artwork, Playback, Advanced |
 | **Background playback** | Foreground service + `MediaSession`: notification, lockscreen, Bluetooth and Android Auto controls, audio-focus ducking, pause on headphone unplug |
 | **Lyrics** | A `.lrc` next to the audio file is detected automatically; the lyric sheet follows the playing song, can stamp/nudge/import/export, and can fetch timed lyrics online |
@@ -198,11 +198,13 @@ app/src/main/java/com/lyricssync/app/
   quote/QuoteStudioSheet.kt  selection sheet: preview, styles, size, alignment, share
   quote/QuoteFileProvider.kt read-only cache/quotes provider for ACTION_SEND
   ui/HeatmapSeekBar.kt       canvas heatmap scrubber with a tappable climax marker
-  storage/Prefs.kt           theme, queue restore, playlists, bookmarks, sleep settings
+  storage/Prefs.kt           theme, queue restore, playlists, bookmarks, sleep settings, EQ curve
   ui/Adapters.kt             track / entry / queue list adapters
   ui/Artwork.kt              album art decoding + palette extraction
   ui/LibraryScreens.kt       list scaffolding and grouping (albums/artists/folders)
-  ui/Sheets.kt               queue, equalizer and sleep bottom sheets
+  ui/Sheets.kt               queue and sleep bottom sheets
+  EqualizerActivity.kt       full-screen equalizer: bands, presets and tone controls
+  player/EqEngine.kt         ten ISO bands mapped to device bands, persisted effects
   ui/Theme.kt                runtime dark/black/light theming
   ui/TrackSheet.kt           per-song menu (play next, queue, playlist, bookmark, info)
   ui/ArtworkSheet.kt         album-artwork manager (scan, pick, clear, online toggle)

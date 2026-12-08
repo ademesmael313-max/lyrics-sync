@@ -3,7 +3,6 @@ package com.lyricssync.app.ui
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.media.audiofx.Equalizer as AudioEqualizer
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -13,7 +12,6 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ListView
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import com.lyricssync.app.PlayerActivity
@@ -202,147 +200,11 @@ object QueueSheet {
     }
 }
 
-/**
- * System equalizer for the *playing* audio session, laid out as one row per band
- * with the device's own presets and a flat reset.
- *
- * Fixes over the first version: the equalizer was created on session 0 (not
- * connected to playback, so nothing happened), bands were rotated sliders in
- * fixed boxes, the frequency label printed kHz in the wrong unit, and "Reset"
- * applied preset 0 instead of flattening every band.
- */
+/** Opens the full-screen equalizer (see [com.lyricssync.app.EqualizerActivity]). */
 object Equalizer {
 
     fun show(activity: Activity) {
-        val content = activity.layoutInflater.inflate(R.layout.sheet_equalizer, null)
-        val bands = content.findViewById<LinearLayout>(R.id.eqBands)
-        val presets = content.findViewById<LinearLayout>(R.id.eqPresets)
-        val notice = content.findViewById<TextView>(R.id.eqNotice)
-        val reset = content.findViewById<View>(R.id.eqReset)
-        val colors = Theme.colors(activity)
-
-        // The player owns the only output, so the equalizer hangs off its session.
-        val session = PlayerController.get(activity).audioSessionId
-        val equalizer = if (session != 0) {
-            runCatching { AudioEqualizer(0, session).apply { enabled = true } }.getOrNull()
-        } else {
-            null
-        }
-        if (equalizer == null) {
-            notice.text = if (session == 0) {
-                "Start a song first — the equalizer attaches to the audio session that is playing."
-            } else {
-                "This device does not expose an equalizer for the audio effect chain."
-            }
-            bands.visibility = View.GONE
-            reset.visibility = View.GONE
-            content.findViewById<View>(R.id.eqPresetsLabel).visibility = View.GONE
-            presets.visibility = View.GONE
-            Sheets.show(activity, content, 0.34f)
-            return
-        }
-
-        val range = runCatching { equalizer.bandLevelRange }.getOrDefault(shortArrayOf(-1500, 1500))
-        notice.text = "Live on this song · ${equalizer.numberOfBands} bands · " +
-            "${(range[1] / 100f).toInt()} dB range"
-
-        val sliders = ArrayList<Triple<Short, SeekBar, TextView>>()
-        for (bandIndex in 0 until equalizer.numberOfBands) {
-            val band = bandIndex.toShort()
-            val row = activity.layoutInflater.inflate(R.layout.view_eq_band, bands, false)
-            val slider = row.findViewById<SeekBar>(R.id.bandSlider)
-            val gainLabel = row.findViewById<TextView>(R.id.bandGain)
-            val label = row.findViewById<TextView>(R.id.bandLabel)
-
-            // getCenterFreq() is milliHertz: 60 Hz arrives as 60 000.
-            val hz = runCatching { equalizer.getCenterFreq(band) / 1000 }.getOrDefault(0)
-            label.text = when {
-                hz >= 1000 -> "${hz / 1000}k"
-                hz > 0 -> "$hz"
-                else -> "${bandIndex + 1}"
-            }
-            slider.max = (range[1] - range[0]).toInt()
-            val current = runCatching { equalizer.getBandLevel(band) }.getOrDefault(0)
-            slider.progress = (current - range[0]).toInt()
-            gainLabel.text = formatGain(current)
-            gainLabel.setTextColor(if (current == 0.toShort()) colors.textSecondary else colors.accent)
-
-            slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    val mb = (value + range[0]).toShort()
-                    runCatching { equalizer.setBandLevel(band, mb) }
-                    gainLabel.text = formatGain(mb)
-                    gainLabel.setTextColor(if (mb == 0.toShort()) colors.textSecondary else colors.accent)
-                }
-
-                override fun onStartTrackingTouch(bar: SeekBar) {}
-                override fun onStopTrackingTouch(bar: SeekBar) {}
-            })
-            sliders.add(Triple(band, slider, gainLabel))
-            bands.addView(row)
-        }
-
-        val presetNames = runCatching {
-            (0 until equalizer.numberOfPresets).map { equalizer.getPresetName(it.toShort()).trim() }
-        }.getOrDefault(emptyList())
-
-        presetNames.forEach { name ->
-            val chip = Sheets.pill(activity, name, false) {
-                runCatching {
-                    val index = (0 until equalizer.numberOfPresets)
-                        .firstOrNull { equalizer.getPresetName(it.toShort()).trim() == name } ?: return@runCatching
-                    equalizer.usePreset(index.toShort())
-                    sliders.forEach { (band, slider, _) ->
-                        slider.progress = (equalizer.getBandLevel(band) - range[0]).toInt()
-                    }
-                    syncLabels(sliders, equalizer, colors)
-                }
-            }
-            val params = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            params.marginEnd = Sheets.dp(activity, 8)
-            presets.addView(chip, params)
-        }
-        if (presetNames.isEmpty()) {
-            presets.addView(TextView(activity).apply {
-                text = "Presets unavailable on this device"
-                setTextColor(colors.textSecondary)
-                textSize = 12f
-            })
-        }
-
-        // Real flat: every band to 0 dB, not "preset 0" (NORMAL is often not flat).
-        reset.setOnClickListener {
-            val flat = ((0 - range[0])).toShort()
-            sliders.forEach { (band, _, _) -> runCatching { equalizer.setBandLevel(band, flat) } }
-            sliders.forEach { (_, slider, _) -> slider.progress = (flat - range[0]).toInt() }
-            syncLabels(sliders, equalizer, colors)
-            Toast.makeText(activity, "Equalizer flattened", Toast.LENGTH_SHORT).show()
-        }
-
-        Sheets.show(activity, content, 0.78f)
-    }
-
-    /** Repaints every dB readout after a preset or the flat reset. */
-    private fun syncLabels(
-        sliders: List<Triple<Short, SeekBar, TextView>>,
-        equalizer: AudioEqualizer,
-        colors: Theme.Colors
-    ) {
-        sliders.forEach { (band, slider, label) ->
-            val level = runCatching { equalizer.getBandLevel(band) }.getOrDefault(0)
-            label.text = formatGain(level)
-            label.setTextColor(if (level == 0.toShort()) colors.textSecondary else colors.accent)
-        }
-    }
-
-    private fun formatGain(millibels: Short): String {
-        val db = millibels / 100f
-        val text = if (db > 0) "+${"%.1f".format(db)}" else "%.1f".format(db)
-        return if (db == 0f) "0 dB" else "$text dB"
+        activity.startActivity(Intent(activity, com.lyricssync.app.EqualizerActivity::class.java))
     }
 }
 

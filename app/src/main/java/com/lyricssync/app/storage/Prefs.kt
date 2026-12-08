@@ -225,6 +225,79 @@ class Prefs(context: Context) {
             .mapNotNull { (key, value) -> (value as? String)?.let { key.removePrefix("art:") to it } }
             .toMap()
 
+    // ------------------------------------------------------------ equalizer
+
+    /** Gain for each of the 10 ISO bands, in dB. Missing entries read as flat. */
+    fun eqCurve(): FloatArray {
+        val stored = prefs.getString(KEY_EQ_CURVE, null) ?: return FloatArray(EQ_BANDS)
+        val values = stored.split(',').mapNotNull { it.trim().toFloatOrNull() }
+        return FloatArray(EQ_BANDS) { values.getOrElse(it) { 0f } }
+    }
+
+    fun saveEqCurve(values: FloatArray) {
+        prefs.edit().putString(KEY_EQ_CURVE, values.joinToString(",")).apply()
+    }
+
+    /** The equalizer chain is only attached while this is on. */
+    var eqEnabled: Boolean
+        get() = prefs.getBoolean(KEY_EQ_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_EQ_ENABLED, value).apply()
+
+    /** Overall gain in dB, applied on top of the band curve. */
+    var eqPreamp: Float
+        get() = prefs.getFloat(KEY_EQ_PREAMP, 0f)
+        set(value) = prefs.edit().putFloat(KEY_EQ_PREAMP, value.coerceIn(-12f, 6f)).apply()
+
+    /** Bass boost effect strength, 0..1000. */
+    var eqBass: Int
+        get() = prefs.getInt(KEY_EQ_BASS, 0)
+        set(value) = prefs.edit().putInt(KEY_EQ_BASS, value.coerceIn(0, 1000)).apply()
+
+    /** Surround (virtualizer) strength, 0..1000. */
+    var eqSurround: Int
+        get() = prefs.getInt(KEY_EQ_SURROUND, 0)
+        set(value) = prefs.edit().putInt(KEY_EQ_SURROUND, value.coerceIn(0, 1000)).apply()
+
+    var eqMono: Boolean
+        get() = prefs.getBoolean(KEY_EQ_MONO, false)
+        set(value) = prefs.edit().putBoolean(KEY_EQ_MONO, value).apply()
+
+    /** Channel balance, -1 = all left, 0 = centre, +1 = all right. */
+    var eqBalance: Float
+        get() = prefs.getFloat(KEY_EQ_BALANCE, 0f)
+        set(value) = prefs.edit().putFloat(KEY_EQ_BALANCE, value.coerceIn(-1f, 1f)).apply()
+
+    /** Trim the preamp automatically so the loudest band never clips. */
+    var eqAutoHeadroom: Boolean
+        get() = prefs.getBoolean(KEY_EQ_HEADROOM, true)
+        set(value) = prefs.edit().putBoolean(KEY_EQ_HEADROOM, value).apply()
+
+    fun eqPresetNames(): List<String> =
+        prefs.getStringSet(KEY_EQ_PRESETS, emptySet())?.sorted() ?: emptyList()
+
+    fun eqPreset(name: String): FloatArray? {
+        val stored = prefs.getString(eqPresetKey(name), null) ?: return null
+        val values = stored.split(',').mapNotNull { it.trim().toFloatOrNull() }
+        return FloatArray(EQ_BANDS) { values.getOrElse(it) { 0f } }
+    }
+
+    fun saveEqPreset(name: String, values: FloatArray) {
+        val names = (prefs.getStringSet(KEY_EQ_PRESETS, emptySet()) ?: emptySet()).toMutableSet()
+        names.add(name.trim())
+        prefs.edit()
+            .putStringSet(KEY_EQ_PRESETS, names)
+            .putString(eqPresetKey(name), values.joinToString(","))
+            .apply()
+    }
+
+    fun deleteEqPreset(name: String) {
+        val names = (prefs.getStringSet(KEY_EQ_PRESETS, emptySet()) ?: emptySet()).toMutableSet()
+        names.remove(name)
+        prefs.edit().putStringSet(KEY_EQ_PRESETS, names).remove(eqPresetKey(name)).apply()
+    }
+
+    private fun eqPresetKey(name: String) = "eq_preset:" + name.lowercase()
+
     // ----------------------------------------------------------- play stats
 
     /** uri -> play count. Written when a track actually starts playing. */
@@ -328,5 +401,15 @@ class Prefs(context: Context) {
         const val KEY_LYRIC_BG = "lyric_bg"
         const val KEY_LYRIC_POPUP = "lyric_popup"
         const val KEY_PLAYLISTS = "playlists"
+        const val EQ_BANDS = 10
+        const val KEY_EQ_CURVE = "eq_curve"
+        const val KEY_EQ_ENABLED = "eq_enabled"
+        const val KEY_EQ_PREAMP = "eq_preamp"
+        const val KEY_EQ_BASS = "eq_bass"
+        const val KEY_EQ_SURROUND = "eq_surround"
+        const val KEY_EQ_MONO = "eq_mono"
+        const val KEY_EQ_BALANCE = "eq_balance"
+        const val KEY_EQ_HEADROOM = "eq_headroom"
+        const val KEY_EQ_PRESETS = "eq_presets"
     }
 }

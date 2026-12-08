@@ -235,14 +235,34 @@ class PlayerController(private val context: Context) {
         notifyProgress()
     }
 
+    private var volumeLevel = 1f
+    private var balanceLevel = 0f
+    private var duckFactor = 1f
+
     fun setVolume(level: Float) {
-        runCatching { player?.setVolume(level, level) }
+        volumeLevel = level.coerceIn(0f, 1f)
+        applyOutputGains()
+    }
+
+    /** -1 is all left, 0 is centred, +1 is all right. */
+    fun setBalance(balance: Float) {
+        balanceLevel = balance.coerceIn(-1f, 1f)
+        applyOutputGains()
+    }
+
+    /** Single place that turns volume, balance and ducking into the two gains. */
+    private fun applyOutputGains() {
+        val base = volumeLevel * duckFactor
+        val left = base * (if (balanceLevel > 0f) 1f - balanceLevel else 1f)
+        val right = base * (if (balanceLevel < 0f) 1f + balanceLevel else 1f)
+        runCatching { player?.setVolume(left, right) }
     }
 
     fun release() {
         stopTicker()
         abandonFocus()
         releasePlayer()
+        EqEngine.release()
         handlers.clear()
     }
 
@@ -284,6 +304,14 @@ class PlayerController(private val context: Context) {
         }
         player = mp
         audioSessionId = runCatching { mp.audioSessionId }.getOrDefault(0)
+        // Volume, balance and the equalizer are re-applied to every new session,
+        // so they survive track changes even with the equalizer screen closed.
+        val store = com.lyricssync.app.storage.Prefs(context)
+        volumeLevel = store.volume
+        balanceLevel = store.eqBalance
+        duckFactor = 1f
+        applyOutputGains()
+        EqEngine.onSession(context, audioSessionId)
         handlers.toList().forEach { runCatching { it.onAudioSession(audioSessionId) } }
         notifyTrack()
         notifyProgress()
@@ -365,9 +393,14 @@ class PlayerController(private val context: Context) {
                 when (change) {
                     AudioManager.AUDIOFOCUS_LOSS -> pause()
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> pause()
-                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK ->
-                        runCatching { player?.setVolume(0.25f, 0.25f) }
-                    AudioManager.AUDIOFOCUS_GAIN -> runCatching { player?.setVolume(1f, 1f) }
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                        duckFactor = 0.25f
+                        applyOutputGains()
+                    }
+                    AudioManager.AUDIOFOCUS_GAIN -> {
+                        duckFactor = 1f
+                        applyOutputGains()
+                    }
                 }
             }
             .build()
