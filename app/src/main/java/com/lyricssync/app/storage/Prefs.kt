@@ -1,14 +1,18 @@
 package com.lyricssync.app.storage
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import com.lyricssync.app.media.Track
 
 /** Small settings store: appearance, last queue, sleep timer, bookmarks. */
-class Prefs(context: Context) {
+class Prefs(private val context: Context) {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("lyrics_sync", Context.MODE_PRIVATE)
+
+    /** Escape hatch for the small feature stores (memories, later migrations). */
+    internal val raw: SharedPreferences get() = prefs
 
     // ---------------------------------------------------------------- look
 
@@ -126,6 +130,45 @@ class Prefs(context: Context) {
         get() = prefs.getInt(KEY_CARD_Y, 0)
         set(value) = prefs.edit().putInt(KEY_CARD_Y, value).apply()
 
+    /**
+     * Fade the floating card's background away while the lyrics stay put.
+     *
+     * Three states: 0 = solid glass, 1 = fade to a see-through card while the
+     * words are still readable, 2 = ghost (backdrop gone, text only).
+     */
+    var cardTransparency: Int
+        get() = prefs.getInt(KEY_CARD_TRANSPARENCY, 1)
+        set(value) {
+            prefs.edit().putInt(KEY_CARD_TRANSPARENCY, value.coerceIn(0, 2)).apply()
+            announceCardStyle()
+        }
+
+    /** Fade the card out while a song is playing, and back in when it pauses. */
+    var cardAutoFade: Boolean
+        get() = prefs.getBoolean(KEY_CARD_AUTOFADE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_CARD_AUTOFADE, value).apply()
+            announceCardStyle()
+        }
+
+    /** Card opacity while the auto-fade is active, 1..255. */
+    var cardFadedAlpha: Int
+        get() = prefs.getInt(KEY_CARD_FADED_ALPHA, 70)
+        set(value) {
+            prefs.edit().putInt(KEY_CARD_FADED_ALPHA, value.coerceIn(15, 255)).apply()
+            announceCardStyle()
+        }
+
+    /**
+     * Tells the floating card that its look changed, so an open card restyles
+     * itself instead of waiting for a restart.
+     */
+    private fun announceCardStyle() {
+        runCatching {
+            context.sendBroadcast(Intent(ACTION_CARD_STYLE).setPackage(context.packageName))
+        }
+    }
+
     /** Height of the floating lyric card in pixels, restored on reopen. */
     var cardHeight: Int
         get() = prefs.getInt(KEY_CARD_HEIGHT, 0)
@@ -155,6 +198,16 @@ class Prefs(context: Context) {
     var djCrossfade: Boolean
         get() = prefs.getBoolean("dj_crossfade", false)
         set(value) = prefs.edit().putBoolean("dj_crossfade", value).apply()
+
+    /** True once the user has been told how to change the card's transparency. */
+    var cardGestureHint: Boolean
+        get() = prefs.getBoolean("card_gesture_hint", false)
+        set(value) = prefs.edit().putBoolean("card_gesture_hint", value).apply()
+
+    /** Living UI: backdrop, accent and lyric colour follow the song's mood. */
+    var moodEngine: Boolean
+        get() = prefs.getBoolean("mood_engine", true)
+        set(value) = prefs.edit().putBoolean("mood_engine", value).apply()
 
     /** Lower the volume while another app is speaking. */
     var duckAudio: Boolean
@@ -366,7 +419,8 @@ class Prefs(context: Context) {
 
     private fun playlistKey(name: String) = "playlist:" + name.lowercase()
 
-    private companion object {
+    /** Shared constants, public so the floating card can watch for style changes. */
+    companion object {
         const val KEY_THEME = "theme"
         const val KEY_ACCENT = "accent"
         const val KEY_DYNAMIC = "dynamic"
@@ -400,6 +454,13 @@ class Prefs(context: Context) {
         const val KEY_LYRIC_FONT = "lyric_font"
         const val KEY_LYRIC_BG = "lyric_bg"
         const val KEY_LYRIC_POPUP = "lyric_popup"
+        const val KEY_CARD_TRANSPARENCY = "card_transparency"
+
+        /** Internal broadcast: the floating card's transparency changed. */
+        const val ACTION_CARD_STYLE = "com.lyricssync.app.action.CARD_STYLE"
+
+        const val KEY_CARD_AUTOFADE = "card_autofade"
+        const val KEY_CARD_FADED_ALPHA = "card_faded_alpha"
         const val KEY_PLAYLISTS = "playlists"
         const val EQ_BANDS = 10
         const val KEY_EQ_CURVE = "eq_curve"

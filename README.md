@@ -149,7 +149,7 @@ preference file — same data, one file per device, no migration needed.
 ## Lyric quote studio
 
 Long-press a lyric line in the full sheet to **start a selection** (up to **4 lines** — tap to toggle,
-the bar counts them), then **Make card**:
+the bar counts them), then **Share** for one tap or **Edit** for the studio:
 
 - `quote/QuoteCardRenderer` paints a **9:16** card at any resolution from the same code, so the
   270×480 preview and the export cannot drift. Every dimension is a fraction of the canvas, which is
@@ -177,6 +177,78 @@ disabled and released, so the next track starts with a flat EQ and full bass —
 rather than a continuation. The sweep runs on the main looper and every audio-effect call is wrapped: a
 device that refuses a band degrades to the volume trim instead of throwing, and a session change
 flattens and releases the old equalizer before a new one is created, so two effects never fight.
+
+## See-through lyrics
+
+The floating card can drop its panel and keep its words — the "transparency" mode:
+
+- **Solid** the original frosted glass · **Clear** the fill falls to a whisper, the
+  lyrics stay solid (the default) · **Ghost** no fill at all, just a hairline
+  outline and the text.
+- A plain translucent panel would let a white page bleed through and make the lyric
+  unreadable, so the fade is paired with a **scrim behind the text only**
+  (`ui/CardScrim`): a soft dark plate that tracks the lyric block and feathers out at
+  its edges. Contrast is kept while the panel disappears.
+- **Fade while playing** takes the whole card down to a watermark during playback
+  (20–45 %, your pick) and brings it back the moment the song pauses. A tap while it
+  is faded restores it early instead of navigating away.
+- Three ways to change it: **long-press the card** (cycles solid → clear → ghost),
+  the **⋮ menu** and the **A sheet**, or Settings → Interface → *See-through card*.
+  Changes apply to an already-open card immediately — `Prefs` sends an internal
+  broadcast and the service restyles itself.
+
+## Mood engine
+
+The lyric sheet is a **living surface**: its glow, accent and lyric colour follow the
+song's emotional energy (`mood/MoodEngine`, `mood/MoodBackdrop`, `mood/MoodShell`).
+
+| Mood | Look | Breath |
+| --- | --- | --- |
+| Melancholy | deep indigo / royal violet, drifting snow | 7 s |
+| Calm | teal, slow drifting snow | 5 s |
+| Neutral | graphite dust | 4 s |
+| Energetic | crimson / amber-black, fast rising sparks | 1.5 s |
+
+- Detection runs on the player's own audio session: low/mid/high band energy from the
+  FFT plus waveform loudness, smoothed with a 0.18 s average so one snare cannot flip
+  the mood. A new class must hold for 1.4 s before the UI switches.
+- The bloom **breathes** on a sine of the mood's period and is flooded by live energy,
+  so a drop visibly brightens the room. Colours cross-fade over a third of a second.
+- The **active lyric line is recoloured** to the mood's tint, eased in by the same
+  spring that raises the row.
+- A **"Mood detected"** badge sits under the header with a four-dot **legend** showing
+  which mode is live.
+- Without the audio capture permission the engine reads the **cover art** instead
+  (dark + desaturated → melancholy, bright + saturated → energy), and the badge says
+  "Mood" rather than "Mood detected". It also uses the cover's palette for the bloom,
+  so the glow always belongs to the record. Toggle in Settings → Interface → *Living
+  UI*. Now Playing gets the same layer plus a mood-tinted title.
+
+## Lyric memories
+
+Each lyric line counts how many times it has been sung through
+(`player/LyricMemory`, stored as bounded JSON in preferences):
+
+- the active line grows a **"Played here before ×47"** pill with a clock glyph; a line
+  needs two passes before it appears, so a first listen is not nostalgia;
+- one **memory photo** can be pinned per track — pick it from the sheet, and it peeks
+  in from the margin as a **feathered thumbnail** (`ui/MemoryChip`) that opens on tap
+  and can be replaced on long-press. The grant is persisted, so it survives a reboot;
+- Now Playing shows a quiet **"×N through the lyrics"** suffix and opens the memory
+  photo on a long-press of the vinyl.
+
+## One-tap lyric stories
+
+The quote studio is now a story-card generator:
+
+- selecting lines offers **Share** (one tap: render with story defaults, straight into
+  the system share sheet) and **Edit** (the studio);
+- the card adds the story chrome from the reference: a **neon gradient underline**
+  under the quote, a handful of **sparkles**, an Instagram-style **top handle** and a
+  **"Share this moment"** pill at the bottom edge;
+- the most repeated word in the selection is detected and offered as the **hook**, and
+  is drawn in the accent colour inside the line;
+- underline, sparkles and frame are individually switchable in the studio.
 
 ## Project layout
 
@@ -211,6 +283,12 @@ app/src/main/java/com/lyricssync/app/
   quote/QuoteStudioSheet.kt  selection sheet: preview, styles, size, alignment, share
   quote/QuoteFileProvider.kt read-only cache/quotes provider for ACTION_SEND
   ui/HeatmapSeekBar.kt       canvas heatmap scrubber with a tappable climax marker
+  ui/CardTransparency.kt     see-through card: fill levels, scrim behind the text
+  ui/MemoryChip.kt           "played here before" pill + feathered memory photo
+  mood/MoodEngine.kt         audio + artwork mood detection, smoothed and debounced
+  mood/MoodBackdrop.kt       breathing gradient, blooms and mood particles
+  mood/MoodShell.kt          binds a screen to the engine: backdrop, tint, legend
+  player/LyricMemory.kt      per-line play counts and the per-track memory photo
   storage/Prefs.kt           theme, queue restore, playlists, bookmarks, sleep settings, EQ curve
   ui/Adapters.kt             track / entry / queue list adapters
   ui/Artwork.kt              album art decoding + palette extraction
@@ -242,7 +320,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-3.5.0-debug.apk
+adb install -r apk/lyrics-sync-3.6.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v2+v3 signed with a throwaway debug key) and

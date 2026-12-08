@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.view.Gravity
 import android.view.View
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -31,7 +32,7 @@ object QuoteStudioSheet {
     private const val EXPORT_WIDTH = 1080
     private const val EXPORT_HEIGHT = 1920
 
-    fun show(activity: Activity, lines: List<String>, track: Track?) {
+    fun show(activity: Activity, lines: List<String>, track: Track?, hookWord: String? = null) {
         if (lines.isEmpty()) {
             Toast.makeText(activity, "Pick at least one lyric line", Toast.LENGTH_SHORT).show()
             return
@@ -40,7 +41,8 @@ object QuoteStudioSheet {
         val density = activity.resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
 
-        var options = QuoteCardRenderer.Options()
+        // The picked hook comes pre-filled; the user can clear or change it.
+        var options = QuoteCardRenderer.Options(highlightWord = hookWord)
         var artwork: Bitmap? = null
         var exported: Bitmap? = null
 
@@ -157,6 +159,73 @@ object QuoteStudioSheet {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(8) })
 
+        // Story chrome: neon underline, sparkles, top handle + CTA, and a hook word.
+        val chrome = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        fun repaintChrome() {
+            chrome.children().forEachIndexed { index, child ->
+                val on = when (index) {
+                    0 -> options.underline
+                    1 -> options.sparkles
+                    else -> options.frame
+                }
+                val label = when (index) {
+                    0 -> "Neon underline"
+                    1 -> "Sparkles"
+                    else -> "Story frame"
+                }
+                child.background = Theme.rounded(
+                    if (on) colors.accent else colors.surfaceAlt,
+                    dp(999).toFloat(),
+                    if (on) null else colors.divider
+                )
+                (child as? TextView)?.setTextColor(if (on) colors.background else colors.textPrimary)
+                (child as? TextView)?.text = (if (on) "✓ " else "") + label
+            }
+        }
+        listOf("Neon underline", "Sparkles", "Story frame").forEachIndexed { index, label ->
+            val chip = Sheets.pill(activity, label, true) {
+                options = when (index) {
+                    0 -> options.copy(underline = !options.underline)
+                    1 -> options.copy(sparkles = !options.sparkles)
+                    else -> options.copy(frame = !options.frame)
+                }
+                repaintChrome()
+                repaint()
+            }
+            chrome.addView(chip, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (index < 2) marginEnd = dp(8)
+            })
+        }
+        column.addView(chrome, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) })
+        repaintChrome()
+
+        // Hook word: lifted out of the line in the accent colour.
+        val hook = EditText(activity).apply {
+            hint = "Hook word to highlight (optional)"
+            setSingleLine(true)
+            textSize = 13f
+            setTextColor(colors.textPrimary)
+            setHintTextColor(colors.textSecondary)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = Theme.rounded(colors.surfaceAlt, dp(14).toFloat(), colors.divider)
+            setText(options.highlightWord.orEmpty())
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {
+                    options = options.copy(highlightWord = s?.toString()?.takeIf { it.isNotBlank() })
+                    repaint()
+                }
+                override fun afterTextChanged(s: android.text.Editable?) = Unit
+            })
+        }
+        column.addView(hook, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) })
+
         // Share.
         val share = TextView(activity).apply {
             text = "Share card"
@@ -174,6 +243,18 @@ object QuoteStudioSheet {
         ).apply { topMargin = dp(12) })
 
         Sheets.show(activity, column, 0.94f)
+    }
+
+    /**
+     * "One-tap": renders the card with the story defaults and opens the share sheet
+     * directly, without the studio. The sheet's own Share button uses the same path.
+     */
+    fun shareNow(activity: Activity, lines: List<String>, track: Track?, hookWord: String? = null) {
+        val colors = Theme.colors(activity)
+        val options = QuoteCardRenderer.Options(highlightWord = hookWord)
+        Artwork.load(activity, track, 512) { artwork ->
+            shareCard(activity, lines, track, artwork, options, colors.accent)
+        }
     }
 
     // ---------------------------------------------------------------- helpers

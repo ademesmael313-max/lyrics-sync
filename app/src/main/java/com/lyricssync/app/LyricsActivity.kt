@@ -49,6 +49,11 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     private lateinit var artView: ImageView
     private lateinit var durationView: TextView
 
+    private var mood: com.lyricssync.app.mood.MoodShell? = null
+    private var memories: com.lyricssync.app.player.LyricMemory? = null
+    private var memoryUri: String = ""
+    private var memoryIndex = -1
+    private var memoryChip: com.lyricssync.app.ui.MemoryChip? = null
     private var lines: List<LyricLine> = emptyList()
     private var activeIndex = -1
     private var scrubbing = false
@@ -68,6 +73,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         store = LyricsStore.library(filesDir)
         prefs = Prefs(this)
         player.addListener(this)
+        memories = com.lyricssync.app.player.LyricMemory(this)
         Theme.apply(this)
         bind()
         Theme.enter(this, findViewById(R.id.syncRootLayout), delayMs = 0L, riseDp = 0f)
@@ -86,6 +92,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                 ?.setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))?.start()
         }
         syncView.scale = prefs.lyricScale
+        bindMood()
+        bindMemoryChip()
         applyBackdrop()
         renderControls()
         loadForCurrent()
@@ -104,7 +112,12 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                 .start()
             return
         }
-        count.text = if (indexes.size == 1) "1 line selected" else "${indexes.size} lines selected"
+        val hook = syncView.hookWord()
+        count.text = when {
+            indexes.size == 1 && hook != null -> "1 line · hook: \"$hook\""
+            indexes.size == 1 -> "1 line selected"
+            else -> "${indexes.size} lines selected"
+        }
         if (bar.visibility != View.VISIBLE) {
             bar.visibility = View.VISIBLE
             bar.alpha = 0f
@@ -112,13 +125,136 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             bar.animate().alpha(1f).translationY(0f).setDuration(200L).start()
         }
         bar.findViewById<View>(R.id.quoteClear).setOnClickListener { syncView.clearSelection() }
+        // One tap straight to the share sheet with the story-card defaults.
+        bar.findViewById<View>(R.id.quoteShare).setOnClickListener {
+            val texts = syncView.selectedTexts()
+            if (texts.isEmpty()) {
+                toast("Pick at least one lyric line")
+            } else {
+                com.lyricssync.app.quote.QuoteStudioSheet.shareNow(
+                    this, texts, player.current(), syncView.hookWord()
+                )
+            }
+        }
         bar.findViewById<View>(R.id.quoteCreate).setOnClickListener {
             val texts = syncView.selectedTexts()
             if (texts.isEmpty()) {
                 toast("Pick at least one lyric line")
             } else {
-                com.lyricssync.app.quote.QuoteStudioSheet.show(this, texts, player.current())
+                com.lyricssync.app.quote.QuoteStudioSheet.show(
+                    this, texts, player.current(), syncView.hookWord()
+                )
             }
+        }
+    }
+
+    /**
+     * The memory photo chip: a small feathered thumbnail that peeks in from the
+     * margin when the current track has a photo pinned to it. Tapping it opens the
+     * photo; long-pressing replaces or clears it.
+     */
+    private fun bindMemoryChip() {
+        val root = findViewById<android.view.ViewGroup>(R.id.syncRootLayout)
+        val chip = com.lyricssync.app.ui.MemoryChip(this)
+        chip.visibility = View.GONE
+        val lp = android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+            android.view.Gravity.TOP or android.view.Gravity.END
+        )
+        // Sits under the "Mood detected" badge, still peeking in from the margin.
+        lp.topMargin = (128 * resources.displayMetrics.density).toInt()
+        lp.rightMargin = (18 * resources.displayMetrics.density).toInt()
+        root.addView(chip, lp)
+        chip.setOnClickListener { openMemoryPhoto() }
+        chip.setOnLongClickListener {
+            pickMemoryPhoto()
+            true
+        }
+        memoryChip = chip
+    }
+
+    /** Reloads the pill/photo for the track that is playing now. */
+    private fun refreshMemory() {
+        val track = player.current() ?: return
+        val store = memories ?: return
+        if (track.uri != memoryUri) {
+            memoryUri = track.uri
+            memoryIndex = -1
+            // Counts come from the store, the photo from the same file.
+            syncView.setMemories(store.counts(track.uri))
+        }
+        val chip = memoryChip ?: return
+        val photo = store.photo(track.uri)
+        val bitmap = photo?.let { loadThumb(it) }
+        chip.setPhoto(bitmap)
+        chip.setMemory(memoryIndex.takeIf { it >= 0 }?.let { store.countFor(track.uri, it) } ?: 0)
+        chip.visibility = if (chip.hasContent) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * Counts the line the song just moved into. Called when the active row changes,
+     * not on every tick, so a line is remembered once per pass.
+     */
+    private fun rememberLine(index: Int) {
+        val track = player.current() ?: return
+        val store = memories ?: return
+        if (index < 0 || index == memoryIndex) return
+        memoryIndex = index
+        store.remember(track.uri, index)
+        // Re-read so the pill's count is the one just written.
+        syncView.setMemories(store.counts(track.uri))
+        val chip = memoryChip ?: return
+        chip.setMemory(store.countFor(track.uri, index))
+        chip.visibility = if (chip.hasContent) View.VISIBLE else View.GONE
+    }
+
+    private fun loadThumb(uriString: String): android.graphics.Bitmap? = runCatching {
+        contentResolver.openInputStream(android.net.Uri.parse(uriString))?.use { stream ->
+            android.graphics.BitmapFactory.decodeStream(stream)
+        }
+    }.getOrNull()
+
+    private fun openMemoryPhoto() {
+        val uri = memories?.photo(memoryUri) ?: return
+        runCatching {
+            startActivity(
+                android.content.Intent(android.content.Intent.ACTION_VIEW)
+                    .setDataAndType(android.net.Uri.parse(uri), "image/*")
+                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            )
+        }.onFailure { toast("No app can open that photo") }
+    }
+
+    /** Attaches or replaces the photo pinned to the current track. */
+    private fun pickMemoryPhoto() {
+        val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        runCatching { startActivityForResult(intent, REQ_MEMORY_PHOTO) }
+            .onFailure { toast("No file manager available") }
+    }
+
+    /**
+     * Living UI: the backdrop breathes with the song's mood, the active lyric line
+     * wears the mood's colour and a small legend says which mode is showing.
+     */
+    private fun bindMood() {
+        val backdrop = findViewById<com.lyricssync.app.mood.MoodBackdrop>(R.id.syncMood)
+        val badge = findViewById<com.lyricssync.app.mood.MoodBadge>(R.id.syncMoodBadge)
+        val legend = findViewById<android.widget.LinearLayout>(R.id.syncMoodLegend)
+        val on = prefs.moodEngine
+        backdrop.visibility = if (on) View.VISIBLE else View.GONE
+        badge.visibility = if (on) View.VISIBLE else View.GONE
+        legend.visibility = if (on) View.VISIBLE else View.GONE
+        if (!on) return
+        // The mood layer replaces the static wash; two washes would fight.
+        findViewById<View>(R.id.syncWash).alpha = 0.35f
+        mood = com.lyricssync.app.mood.MoodShell(this, prefs, backdrop, syncView, badge, legend).also {
+            it.start()
         }
     }
 
@@ -202,6 +338,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         // re-stamping: the stamp button covers that job, the card does not.
         syncView.accentColor = Theme.colors(this).accent
         syncView.onSelectionChanged = { indexes -> renderQuoteBar(indexes) }
+        syncView.onSelectionDismissed = { renderQuoteBar(emptyList()) }
         syncView.onLineLongPressed = press@ { index ->
             val line = lines.getOrNull(index) ?: return@press
             if (!line.isTimed) {
@@ -232,6 +369,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         source = loaded.second
         activeIndex = -1
         syncView.setLines(lines)
+        refreshMemory()
         renderCounts(track)
         Artwork.load(this, track, 240) { bitmap -> if (bitmap != null) artView.setImageBitmap(bitmap) }
         renderControls()
@@ -308,6 +446,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     private fun renderControls() {
         syncView.scale = prefs.lyricScale
+        bindMood()
+        bindMemoryChip()
         findViewById<ImageButton>(R.id.btnShuffle).setColorFilter(
             if (player.queue.shuffleEnabled) Theme.colors(this).accent else Theme.colors(this).textSecondary
         )
@@ -329,6 +469,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             prefs,
             onChanged = {
                 syncView.scale = prefs.lyricScale
+        bindMood()
+        bindMemoryChip()
                 applyBackdrop()
                 renderControls()
             },
@@ -621,6 +763,21 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_MEMORY_PHOTO) {
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) {
+                // Persist the grant so the chip still works after a reboot.
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                memories?.setPhoto(memoryUri, uri.toString())
+                refreshMemory()
+                toast("Memory photo attached")
+            }
+            return
+        }
         if (resultCode != RESULT_OK) return
         val uri: Uri = data?.data ?: return
         when (requestCode) {
@@ -659,7 +816,11 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     // --------------------------------------------------------------- listener
 
-    override fun onTrackChanged(track: com.lyricssync.app.media.Track?) = loadForCurrent()
+    override fun onTrackChanged(track: com.lyricssync.app.media.Track?) {
+        loadForCurrent()
+        // A new song means a new cover and possibly a new session.
+        mood?.attach()
+    }
 
     override fun onStateChanged(playing: Boolean) {
         findViewById<ImageButton>(R.id.btnPlay).setImageResource(
@@ -670,12 +831,16 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     override fun onProgress(positionMs: Long, durationMs: Long) = onTick(positionMs, durationMs, player.isPlaying)
 
     private fun onTick(positionMs: Long, durationMs: Long, playing: Boolean) {
+        mood?.tick()
         if (scrubbing) return
         // Seconds only: the millisecond clock read like a debug readout.
         clockView.text = Lrc.clockReadable(positionMs)
         durationView.text = if (durationMs > 0) Lrc.clockReadable(durationMs) else "--:--"
         // The view owns the binary-search lookup and the row springs.
         syncView.setPosition(positionMs)
+        // Lyric memories: count each line once, when it becomes the active one.
+        val current = Lrc.indexAt(lines, positionMs)
+        if (current >= 0 && current != memoryIndex) rememberLine(current)
         seekBar.max = durationMs.toInt().coerceAtLeast(1)
         seekBar.progress = positionMs.toInt()
         findViewById<ImageButton>(R.id.btnPlay).setImageResource(
@@ -685,6 +850,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     override fun onDestroy() {
         super.onDestroy()
+        mood?.release()
         player.removeListener(this)
     }
 
@@ -692,6 +858,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     companion object {
         const val EXTRA_FIND = "find_lyrics"
+        private const val REQ_MEMORY_PHOTO = 0x51
 
         /** Opened straight into the lyric editor (used by Song info → Edit tags). */
         const val EXTRA_EDIT = "edit_lyrics"

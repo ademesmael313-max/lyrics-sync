@@ -30,6 +30,11 @@ import com.lyricssync.app.ui.Theme
  */
 object QuoteCardRenderer {
 
+    /** Written by [drawText] so the underline lands under the actual quote block. */
+    private var quoteBaseY = 0f
+    private var quoteWidth = 0f
+    private var quoteSize = 0f
+
     enum class Style(val label: String) {
         GLASS("Glass"), VINYL("Vinyl"), MESH("Mesh")
     }
@@ -38,7 +43,15 @@ object QuoteCardRenderer {
         val style: Style = Style.GLASS,
         val textScale: Float = 1f,
         val centred: Boolean = true,
-        val showProgress: Boolean = true
+        val showProgress: Boolean = true,
+        /** Neon gradient underline under the lyric line, the story-card signature. */
+        val underline: Boolean = true,
+        /** Instagram-style top handle + a "Share this moment" CTA at the bottom edge. */
+        val frame: Boolean = true,
+        /** A handful of floating sparkles over the card. */
+        val sparkles: Boolean = true,
+        /** One word (or phrase) to lift out of the line, e.g. the hook. */
+        val highlightWord: String? = null
     )
 
     /**
@@ -66,6 +79,9 @@ object QuoteCardRenderer {
         }
 
         drawText(canvas, width, height, lines, track, options, accent)
+        if (options.underline) drawUnderline(canvas, width, height, options, accent, secondary)
+        if (options.sparkles) drawSparkles(canvas, width, height, accent)
+        if (options.frame) drawStoryFrame(canvas, width, height, accent)
         drawWatermark(canvas, width, height)
     }
 
@@ -231,10 +247,20 @@ object QuoteCardRenderer {
         val lineHeight = size * 1.22f
         val block = rows.size * lineHeight
         var baseline = top + (bottom - top - block) / 2f + size * 0.82f
+        // The highlight word is drawn a touch warmer so the hook reads at thumb size.
+        val highlight = options.highlightWord?.trim()?.takeIf { it.isNotEmpty() }
         rows.forEach { row ->
-            canvas.drawText(row, centreX, baseline, paint)
+            if (highlight != null) {
+                drawRowWithHighlight(canvas, row, highlight, centreX, baseline, paint, options, accent)
+            } else {
+                canvas.drawText(row, centreX, baseline, paint)
+            }
             baseline += lineHeight
         }
+        // Where the underline goes: the last row's baseline, sized to the widest row.
+        quoteBaseY = baseline - lineHeight
+        quoteWidth = rows.maxOfOrNull { paint.measureText(it) } ?: 0f
+        quoteSize = size
 
         // Track + artist under the quote.
         val meta = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -258,6 +284,144 @@ object QuoteCardRenderer {
                 h * 0.004f, h * 0.004f, bar
             )
         }
+    }
+
+    /**
+     * Draws one row, splitting it so [highlight] is painted in the accent and
+     * slightly warmer — the "one line that matters" treatment story cards need.
+     */
+    private fun drawRowWithHighlight(
+        canvas: Canvas,
+        row: String,
+        highlight: String,
+        centreX: Float,
+        baseline: Float,
+        paint: Paint,
+        options: Options,
+        accent: Int
+    ) {
+        val at = row.indexOf(highlight, ignoreCase = true)
+        if (at < 0) {
+            canvas.drawText(row, centreX, baseline, paint)
+            return
+        }
+        val before = row.substring(0, at)
+        val word = row.substring(at, at + highlight.length)
+        val after = row.substring(at + highlight.length)
+        val total = paint.measureText(row)
+        val left = if (options.centred) centreX - total / 2f else centreX
+        val ink = paint.color
+        val wBefore = paint.measureText(before)
+        val wWord = paint.measureText(word)
+        canvas.drawText(before, left, baseline, paint)
+        val warm = Paint(paint)
+        warm.color = mixInk(ink, accent)
+        canvas.drawText(word, left + wBefore, baseline, warm)
+        canvas.drawText(after, left + wBefore + wWord, baseline, paint)
+    }
+
+    /** Keeps the highlight legible on both the dark and the paper styles. */
+    private fun mixInk(ink: Int, accent: Int): Int {
+        val dark = android.graphics.Color.red(ink) < 0x80
+        return if (dark) Theme.darken(accent, 0.55f) else Theme.withAlpha(accent, 0xFF)
+    }
+
+    /** Two-stop neon underline: accent → secondary, centred under the quote. */
+    private fun drawUnderline(
+        canvas: Canvas,
+        w: Int,
+        h: Int,
+        options: Options,
+        accent: Int,
+        secondary: Int
+    ) {
+        if (quoteWidth <= 0f) return
+        val y = (quoteBaseY + quoteSize * 0.55f).coerceAtMost(h * 0.72f)
+        val thickness = h * 0.006f
+        val span = (quoteWidth * 0.55f).coerceAtLeast(w * 0.22f).coerceAtMost(w * 0.6f)
+        val left = if (options.centred) w / 2f - span / 2f else w * 0.14f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.shader = LinearGradient(
+            left, y, left + span, y,
+            intArrayOf(accent, Theme.withAlpha(secondary, 0xFF), accent),
+            null, Shader.TileMode.CLAMP
+        )
+        // Glow first, then the crisp bar on top.
+        val glow = Paint(paint)
+        glow.alpha = 0x66
+        canvas.drawRoundRect(
+            RectF(left - span * 0.05f, y - thickness * 2.2f, left + span + span * 0.05f, y + thickness * 2.2f),
+            thickness * 2.2f, thickness * 2.2f, glow
+        )
+        canvas.drawRoundRect(
+            RectF(left, y - thickness / 2f, left + span, y + thickness / 2f),
+            thickness, thickness, paint
+        )
+    }
+
+    /** A few deterministic sparkles: small, low-contrast, never over the words. */
+    private fun drawSparkles(canvas: Canvas, w: Int, h: Int, accent: Int) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = Theme.withAlpha(accent, 0xAA)
+        // Fixed positions so the preview and the export are identical, and so the
+        // same lyric always shares as the same card.
+        val spots = listOf(
+            0.12f to 0.16f, 0.86f to 0.24f, 0.22f to 0.44f,
+            0.78f to 0.62f, 0.16f to 0.78f, 0.9f to 0.86f
+        )
+        spots.forEachIndexed { index, (fx, fy) ->
+            val radius = w * (if (index % 2 == 0) 0.006f else 0.004f)
+            paint.alpha = if (index % 2 == 0) 0xAA else 0x66
+            canvas.drawCircle(w * fx, h * fy, radius, paint)
+            // A tiny cross-hair on the brighter ones, for a "sparkle" read.
+            if (index % 3 == 0) {
+                val arm = radius * 3.2f
+                paint.strokeWidth = Math.max(1f, w * 0.0015f)
+                canvas.drawLine(w * fx - arm, h * fy, w * fx + arm, h * fy, paint)
+                canvas.drawLine(w * fx, h * fy - arm, w * fx, h * fy + arm, paint)
+            }
+        }
+    }
+
+    /**
+     * The story chrome: a pill handle at the top (Instagram's affordance) and a
+     * "Share this moment" CTA pill at the bottom edge.
+     */
+    private fun drawStoryFrame(canvas: Canvas, w: Int, h: Int, accent: Int) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        // Top handle: the thin capsule a story shows before it is shared.
+        paint.color = 0x40FFFFFF
+        val handleW = w * 0.12f
+        val handleH = h * 0.0035f
+        canvas.drawRoundRect(
+            RectF(w / 2f - handleW / 2f, h * 0.024f, w / 2f + handleW / 2f, h * 0.024f + handleH),
+            handleH, handleH, paint
+        )
+
+        // CTA pill.
+        val label = "Share this moment"
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            textSize = h * 0.019f
+            color = 0xFF10121A.toInt()
+            textAlign = Paint.Align.CENTER
+        }
+        val pillW = text.measureText(label) + h * 0.055f
+        val pillH = h * 0.042f
+        val pill = RectF(w / 2f - pillW / 2f, h * 0.90f, w / 2f + pillW / 2f, h * 0.90f + pillH)
+        paint.color = 0xFFF4F6FB.toInt()
+        canvas.drawRoundRect(pill, pillH / 2f, pillH / 2f, paint)
+        val baseline = pill.centerY() - (text.ascent() + text.descent()) / 2f
+        canvas.drawText(label, pill.centerX(), baseline, text)
+        // A hairline accent under the CTA ties it to the underline.
+        paint.color = Theme.withAlpha(accent, 0x66)
+        canvas.drawRoundRect(
+            RectF(pill.left + pillW * 0.18f, pill.bottom + h * 0.008f,
+                pill.right - pillW * 0.18f, pill.bottom + h * 0.008f + h * 0.002f),
+            h * 0.001f, h * 0.001f, paint
+        )
+        // Keep options referenced: the frame respects centred vs left in the CTA's
+        // internal alignment only, which is intentional (a story CTA is always centred).
     }
 
     private fun drawThumb(canvas: Canvas, art: Bitmap?, x: Float, y: Float, radius: Float) {

@@ -60,6 +60,14 @@ class PopupLyricsView @JvmOverloads constructor(
         textAlign = Paint.Align.LEFT
     }
 
+    /**
+     * Dark plate drawn under the words. It lives here rather than in the layout so
+     * it can follow the lyric block instead of the card, and so it fades in as the
+     * card's glass fades out (see [CardTransparency]).
+     */
+    private val scrim = CardScrim()
+    private var transparency = CardTransparency.CLEAR
+
     /** Base type size in sp; grows slightly with the card height. */
     private var textSizeSp = 22f
 
@@ -70,6 +78,20 @@ class PopupLyricsView @JvmOverloads constructor(
         }
 
     // --------------------------------------------------------------- public API
+
+    /**
+     * Sets how see-through the card is: 0 solid, 1 clear, 2 ghost. The words keep
+     * their contrast at every level; only the plate behind them changes.
+     */
+    fun setTransparency(level: Int) {
+        transparency = CardTransparency.clamp(level)
+        scrim.setScrimAlpha(CardTransparency.scrimAlpha(transparency))
+        scrim.setCentre(0.5f)
+        invalidate()
+    }
+
+    /** 0 solid .. 2 ghost, mirrors the card's [CardTransparency] level. */
+    val transparencyLevel: Int get() = transparency
 
     fun setContent(newLines: List<LyricLine>, index: Int) {
         val changed = index != activeIndex
@@ -164,6 +186,12 @@ class PopupLyricsView @JvmOverloads constructor(
         val margin = dp(18f)
         val available = w - margin * 2f
 
+        // Scrim first, so the fade never costs the text its contrast.
+        if (transparency != CardTransparency.SOLID) {
+            scrim.setBounds(0, 0, width, height)
+            scrim.draw(canvas)
+        }
+
         // Type follows the card: a short card reads at 21 sp, a tall one at 27 sp.
         textSizeSp = when {
             height < dp(140f) -> 18f
@@ -189,8 +217,8 @@ class PopupLyricsView @JvmOverloads constructor(
 
         // Past line: 20 % opacity, smaller, above the current line.
         if (!past.isNullOrBlank()) {
-            pastPaint.color = 0x33FFFFFF
-            pastPaint.alpha = (0x33 * roll).toInt().coerceIn(0, 255)
+            pastPaint.color = (CardTransparency.pastAlpha(transparency) shl 24) or 0x00FFFFFF
+            pastPaint.alpha = (CardTransparency.pastAlpha(transparency) * roll).toInt().coerceIn(0, 255)
             drawWrapped(canvas, past, pastPaint, margin, available, centreY - lineHeight * 1.35f + rollOffset)
         }
 
@@ -207,8 +235,9 @@ class PopupLyricsView @JvmOverloads constructor(
 
         // Next line: 40 % teaser below.
         if (!next.isNullOrBlank()) {
-            nextPaint.color = 0x66FFFFFF
-            nextPaint.alpha = (0x66 * (0.4f + 0.6f * roll)).toInt().coerceIn(0, 255)
+            nextPaint.color = (CardTransparency.nextAlpha(transparency) shl 24) or 0x00FFFFFF
+            nextPaint.alpha = (CardTransparency.nextAlpha(transparency) * (0.4f + 0.6f * roll))
+                .toInt().coerceIn(0, 255)
             drawWrapped(canvas, next, nextPaint, margin, available, centreY + lineHeight * 1.35f + rollOffset)
         }
     }
