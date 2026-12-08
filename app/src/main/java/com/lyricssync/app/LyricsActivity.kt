@@ -239,6 +239,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
      * wears the mood's colour and a small legend says which mode is showing.
      */
     private fun bindMood() {
+        // Wrapped: this is a decorative layer, and a crash here used to take the
+        // in-process player down with it (tapping Lyrics stopped the music).
+        runCatching {
         val backdrop = findViewById<com.lyricssync.app.mood.MoodBackdrop>(R.id.syncMood)
         val badge = findViewById<com.lyricssync.app.mood.MoodBadge>(R.id.syncMoodBadge)
         val legend = findViewById<android.widget.LinearLayout>(R.id.syncMoodLegend)
@@ -251,6 +254,16 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         findViewById<View>(R.id.syncWash).alpha = 0.35f
         mood = com.lyricssync.app.mood.MoodShell(this, prefs, backdrop, syncView, badge, legend).also {
             it.start()
+        }
+        }.onFailure {
+        // If anything in the living UI fails, the sheet opens plain with the lyrics
+        // intact, instead of throwing out of onCreate.
+        android.util.Log.w("LyricsActivity", "Mood layer unavailable", it)
+        findViewById<View>(R.id.syncMood)?.visibility = View.GONE
+        findViewById<View>(R.id.syncMoodBadge)?.visibility = View.GONE
+        findViewById<View>(R.id.syncMoodLegend)?.visibility = View.GONE
+        findViewById<View>(R.id.syncWash)?.alpha = 1f
+        mood = null
         }
     }
 

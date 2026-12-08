@@ -184,6 +184,16 @@ The floating card can drop its panel and keep its words — the "transparency" m
   Changes apply to an already-open card immediately — `Prefs` sends an internal
   broadcast and the service restyles itself.
 
+### One rule that bug taught
+
+A screen that hosts the player must not be able to stop it. The mood badge was first
+written with only a `(Context)` constructor and inflated from XML, so opening the lyric
+sheet threw `InflateException` and — because the `MediaPlayer` lives in the same process
+— the music died with the screen. Custom views now always take
+`(Context, AttributeSet)`, `bindMood()` is wrapped so a decorative layer can only fail
+quietly, and the same rule killed the card's `AlertDialog`s (a Service has no window
+token, so its ⋮ menu is now drawn inside the overlay instead).
+
 ## Mood engine
 
 The lyric sheet is a **living surface**: its glow, accent and lyric colour follow the
@@ -305,7 +315,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-3.6.0-debug.apk
+adb install -r apk/lyrics-sync-3.6.1-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v2+v3 signed with a throwaway debug key) and

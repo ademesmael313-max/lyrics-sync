@@ -243,37 +243,3 @@ class MoodBackdrop @JvmOverloads constructor(
         val MIX_STEP = 0.16f
     }
 }
-
-/** A small "Mood detected" badge: dot, label and a one-line hint, in the mood colour. */
-class MoodBadge(context: Context) : android.widget.LinearLayout(context) {
-
-    private val dot = android.widget.TextView(context).apply {
-        text = "●"
-        textSize = 11f
-    }
-    private val title = android.widget.TextView(context).apply {
-        textSize = 11f
-        letterSpacing = 0.06f
-        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-    }
-
-    init {
-        orientation = HORIZONTAL
-        gravity = android.view.Gravity.CENTER_VERTICAL
-        setPadding(dp(10), dp(5), dp(12), dp(5))
-        addView(dot)
-        addView(title, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
-        background = com.lyricssync.app.ui.Theme.rounded(0x33FFFFFF, dp(999).toFloat(), 0x22FFFFFF)
-    }
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-    fun bind(mood: Mood, live: Boolean, energy: Float) {
-        val colour = mood.badge
-        dot.setTextColor(colour)
-        title.text = if (live) "Mood detected · ${mood.label}" else "Mood · ${mood.label}"
-        title.setTextColor(colour)
-        // The badge itself brightens with the energy, like the glow behind it.
-        alpha = 0.65f + 0.35f * energy.coerceIn(0f, 1f)
-    }
-}

@@ -9,6 +9,27 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
+    <!-- Overflow menu, drawn inside the overlay card. A platform dialog cannot be
+         shown from a Service context, so the menu lives here instead. -->
+    <ScrollView
+        android:id="@+id/popupMenu"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginBottom="38dp"
+        android:background="@drawable/bg_popup_card"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/popupMenuRows"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </ScrollView>
+
     <LinearLayout
         android:id="@+id/popupCard"
         android:layout_width="match_parent"
