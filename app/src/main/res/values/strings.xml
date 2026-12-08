@@ -22,6 +22,7 @@
     <string name="play">Play</string>
     <string name="pause">Pause</string>
     <string name="demo_song">Song</string>
-    <string name="quote_create">Make card</string>
+    <string name="quote_create">Edit</string>
+    <string name="quote_share">Share</string>
     <string name="quote_clear">Clear</string>
 </resources>

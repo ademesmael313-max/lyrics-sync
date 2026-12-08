@@ -74,6 +74,22 @@ class LyricPopupService : Service(), PlayerController.Listener {
 
     private var maxContentHeight = 0
 
+    /** Set when a fully faded card should accept a tap anywhere to come back. */
+    private var ghosted = false
+    private var lastPlaying = false
+    private var lastLevel = -1
+
+    /**
+     * Watches for the transparency preferences changing while the card is up, so a
+     * change in Settings or the full lyric sheet applies without a restart.
+     */
+    private val prefsWatcher = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != Prefs.ACTION_CARD_STYLE || !shown) return
+            applyTransparency(animate = true)
+        }
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private val ticker = object : Runnable {
@@ -90,6 +106,15 @@ class LyricPopupService : Service(), PlayerController.Listener {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         createChannel()
         player.addListener(this)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(prefsWatcher, android.content.IntentFilter(Prefs.ACTION_CARD_STYLE),
+                    Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(prefsWatcher, android.content.IntentFilter(Prefs.ACTION_CARD_STYLE))
+            }
+        }
         main.post(ticker)
     }
 
@@ -129,7 +154,10 @@ class LyricPopupService : Service(), PlayerController.Listener {
         cardRoot.findViewById<ImageButton>(R.id.popupTextOptions).setOnClickListener { cycleTextSize() }
         // Musixmatch gestures: tap the words (or the header) to expand into the full
         // sheet, drag the card down past a threshold to minimise to a bubble.
-        linesView.setOnClickListener { openLyrics() }
+        linesView.setOnClickListener {
+            // While faded to a watermark, the first tap brings the card back.
+            if (!restoreIfDimmed()) openLyrics()
+        }
 
         // The bubble under the card is 56 dp plus an 8 dp gap plus 4 dp of margin.
         val bubbleArea = BUBBLE_AREA_DP
@@ -199,6 +227,11 @@ class LyricPopupService : Service(), PlayerController.Listener {
             }
         }
         card.findViewById<View>(R.id.popupHeader).setOnTouchListener(drag)
+        // Long-press the card body anywhere to cycle the transparency in place.
+        card.setOnLongClickListener {
+            cycleTransparency()
+            true
+        }
 
         // The middle grip of the bottom strip: drag up/down to resize, or tap to
         // jump between the short (three-line) and tall (five-line) shapes.
@@ -236,13 +269,29 @@ class LyricPopupService : Service(), PlayerController.Listener {
             }
         }
 
-        // Small scale-in so the card arrives rather than appearing.
+        // One-time hint: the card is see-through now, and a double-tap fades it.
+        if (!prefs.cardGestureHint) {
+            prefs.cardGestureHint = true
+            Toast.makeText(
+                this,
+                "Tap and hold the card to cycle solid · clear · ghost",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        // See-through lyrics: the fill fades, the words do not. `shown` must be true
+        // here or the first paint would skip the level and open as solid glass.
+        shown = true
+        applyTransparency(animate = false)
+
+        // Small scale-in so the card arrives rather than appearing. A card that is
+        // meant to start faded keeps its (possibly low) target alpha.
+        val startAlpha = if (prefs.cardAutoFade && player.isPlaying) prefs.cardFadedAlpha / 255f else 1f
         cardRoot.scaleX = 0.92f
         cardRoot.scaleY = 0.92f
         cardRoot.alpha = 0f
         runCatching { windowManager.addView(cardRoot, params) }
             .onSuccess {
-                cardRoot.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                cardRoot.animate().alpha(startAlpha).scaleX(1f).scaleY(1f)
                     .setDuration(200L)
                     .setInterpolator(android.view.animation.OvershootInterpolator(1.4f))
                     .start()
@@ -251,7 +300,65 @@ class LyricPopupService : Service(), PlayerController.Listener {
                 stopSelf()
                 return false
             }
-        shown = true
+        return true
+    }
+
+    // --------------------------------------------------------- transparency
+
+    /**
+     * Applies the stored transparency level and the auto-fade state to the card.
+     *
+     * The level drives the *fill* (via [CardTransparency]) and the scrim behind the
+     * words; the auto-fade drives the *window* alpha, so the lyrics dim toward a
+     * watermark while a song plays and come back the moment it pauses.
+     */
+    private fun applyTransparency(animate: Boolean) {
+        if (!shown) return
+        val level = com.lyricssync.app.ui.CardTransparency.clamp(prefs.cardTransparency)
+        com.lyricssync.app.ui.CardTransparency.apply(card, linesView, level)
+        com.lyricssync.app.ui.CardTransparency.tintActions(cardRoot, tintFor(level))
+        lastLevel = level
+        updateWindowAlpha(animate)
+    }
+
+    /** Actions stay white-ish; on ghost they sit directly on the page. */
+    private fun tintFor(level: Int): Int =
+        if (level == com.lyricssync.app.ui.CardTransparency.GHOST) 0xE6FFFFFF.toInt()
+        else 0xFFFFFFFF.toInt()
+
+    /**
+     * Fades the whole card while playing when auto-fade is on. Never below the
+     * point where the words stop being readable — [CardTransparency]'s scrim is what
+     * allows that floor to be as low as it is.
+     */
+    private fun updateWindowAlpha(animate: Boolean) {
+        if (!shown) return
+        val playing = player.isPlaying
+        val shouldFade = prefs.cardAutoFade && playing
+        if (shouldFade == ghosted && !animate) {
+            // Nothing to do, but keep the alpha in sync after a rebuild.
+            cardRoot.alpha = if (shouldFade) prefs.cardFadedAlpha / 255f else 1f
+            return
+        }
+        ghosted = shouldFade
+        val target = if (shouldFade) prefs.cardFadedAlpha / 255f else 1f
+        if (animate && shown) {
+            cardRoot.animate().cancel()
+            cardRoot.animate().alpha(target).setDuration(if (shouldFade) 420L else 260L).start()
+        } else {
+            cardRoot.alpha = target
+        }
+        // At the faded level a stray tap should bring the card back, not open lyrics.
+        cardRoot.tag = if (shouldFade) "dimmed" else "card"
+    }
+
+    /** A tap on a fully dimmed card restores it instead of navigating away. */
+    private fun restoreIfDimmed(): Boolean {
+        if (!ghosted) return false
+        ghosted = false
+        cardRoot.animate().cancel()
+        cardRoot.animate().alpha(1f).setDuration(220L).start()
+        main.postDelayed({ if (shown) updateWindowAlpha(animate = true) }, 2600L)
         return true
     }
 
@@ -287,6 +394,11 @@ class LyricPopupService : Service(), PlayerController.Listener {
             linesView.setBadge("")
             linesView.setProgress(0f)
             return
+        }
+        if (prefs.cardTransparency != lastLevel) applyTransparency(animate = true)
+        if (player.isPlaying != lastPlaying) {
+            lastPlaying = player.isPlaying
+            updateWindowAlpha(animate = true)
         }
         titleView.text = prefs.displayTitle(track.uri, track.title)
         artistView.text = prefs.displayArtist(track.uri, track.subtitle)
@@ -382,7 +494,18 @@ class LyricPopupService : Service(), PlayerController.Listener {
 
     /** Overflow menu of the card: everything the sheet offers, without leaving. */
     private fun showMore() {
-        val items = arrayOf("Floating card", "Lyrics options", "Queue", "Favourite", "Edit lyrics", "Find lyrics", "Close card")
+        val level = com.lyricssync.app.ui.CardTransparency.label(prefs.cardTransparency)
+        val items = arrayOf(
+            "Floating card",
+            "Lyrics options",
+            "See-through: $level",
+            "Fade while playing: " + (if (prefs.cardAutoFade) "on" else "off"),
+            "Queue",
+            "Favourite",
+            "Edit lyrics",
+            "Find lyrics",
+            "Close card"
+        )
         runCatching {
             android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
                 .setTitle("Lyric card")
@@ -390,14 +513,16 @@ class LyricPopupService : Service(), PlayerController.Listener {
                     when (index) {
                         0 -> openLyrics()
                         1 -> showTextOptions()
-                        2 -> {
+                        2 -> cycleTransparency()
+                        3 -> toggleAutoFade()
+                        4 -> {
                             openLyrics()
                             Toast.makeText(this, "Queue is on the Now Playing screen", Toast.LENGTH_SHORT).show()
                         }
-                        3 -> toggleFavourite()
-                        4 -> openLyrics()
-                        5 -> refreshLyrics(manual = true)
-                        6 -> closeWithAnimation()
+                        5 -> toggleFavourite()
+                        6 -> openLyrics()
+                        7 -> refreshLyrics(manual = true)
+                        8 -> closeWithAnimation()
                     }
                 }
                 .show()
@@ -427,6 +552,9 @@ class LyricPopupService : Service(), PlayerController.Listener {
         val options = arrayOf(
             (if (prefs.lyricWordByWord) "✓ " else "") + "Word by word",
             "Font: " + listOf("Small", "Normal", "Large").getOrElse(prefs.lyricFontStep) { "Normal" } + " (tap to change)",
+            "See-through: " + com.lyricssync.app.ui.CardTransparency.label(prefs.cardTransparency) +
+                " (tap to change)",
+            "Fade while playing: " + (if (prefs.cardAutoFade) "on" else "off"),
             "Open full lyric options",
             "Close card"
         )
@@ -446,14 +574,50 @@ class LyricPopupService : Service(), PlayerController.Listener {
                             showTextOptions()
                         }
                         2 -> {
+                            cycleTransparency()
+                            showTextOptions()
+                        }
+                        3 -> {
+                            toggleAutoFade()
+                            showTextOptions()
+                        }
+                        4 -> {
                             openLyrics()
                             stopSelf()
                         }
-                        3 -> closeWithAnimation()
+                        5 -> closeWithAnimation()
                     }
                 }
                 .show()
         }
+    }
+
+    /** Steps Solid → Clear → Ghost → Solid, with a toast naming the new level. */
+    private fun cycleTransparency() {
+        val next = (prefs.cardTransparency + 1) % 3
+        prefs.cardTransparency = next
+        applyTransparency(animate = true)
+        Toast.makeText(
+            this,
+            when (next) {
+                com.lyricssync.app.ui.CardTransparency.SOLID -> "Lyrics card: solid glass"
+                com.lyricssync.app.ui.CardTransparency.GHOST -> "Lyrics card: ghost — text only"
+                else -> "Lyrics card: clear — glass fades, lyrics stay"
+            },
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    /** Turns the playing-time fade on or off; the words dim, they never vanish. */
+    private fun toggleAutoFade() {
+        prefs.cardAutoFade = !prefs.cardAutoFade
+        applyTransparency(animate = true)
+        Toast.makeText(
+            this,
+            if (prefs.cardAutoFade) "The card now fades while a song plays — tap it to bring it back"
+            else "The card stays fully visible",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     /** True while the card is parked as a small bubble at its last position. */
@@ -570,6 +734,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
     override fun onDestroy() {
         super.onDestroy()
         main.removeCallbacks(ticker)
+        runCatching { unregisterReceiver(prefsWatcher) }
         player.removeListener(this)
         if (shown) {
             runCatching { windowManager.removeView(cardRoot) }
