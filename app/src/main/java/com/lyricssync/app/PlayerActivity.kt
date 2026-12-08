@@ -85,6 +85,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private lateinit var sleep: SleepTimer
     private lateinit var colors: Theme.Colors
 
+    /** What the header's filter glyph does on the list currently shown. */
+    private var filterButtonAction: (() -> Unit)? = null
+
     private lateinit var titleView: TextView
     private lateinit var subtitleView: TextView
     private lateinit var host: FrameLayout
@@ -142,6 +145,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }
         findViewById<ImageButton>(R.id.btnOverflow).setOnClickListener {
             showMainMenu(findViewById(R.id.btnOverflow))
+        }
+        findViewById<ImageButton>(R.id.btnFilter).setOnClickListener {
+            filterButtonAction?.invoke()
         }
         findViewById<View>(R.id.miniInfo).setOnClickListener { openNowPlaying() }
         // Lyrics were reachable only through Now Playing; the bar has them now.
@@ -391,23 +397,11 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }, { track -> TrackSheet.show(this, track, player, sleep, onLibraryChanged = { renderMiniPlayer() }) })
         adapter.updateNowPlaying(player.current()?.uri)
         screen.listView.adapter = adapter
-        val header = com.lyricssync.app.ui.QuickChips.row(this, listOf(
-            "Shuffle all" to { shuffleAll(list) },
-            "Recently added" to { showSorted(list, "Recently added", Sort.RECENT) },
-            "A → Z" to { showSorted(list, "A → Z", Sort.TITLE) },
-            "Most played" to { showMostPlayed(list) },
-            "Recently played" to { showRecentlyPlayed() },
-            "Lyrics" to {
-                val now = player.current()
-                if (now == null) {
-                    toast("Play a song to see its lyrics")
-                } else {
-                    startActivity(Intent(this, LyricsActivity::class.java))
-                }
-            },
-            "Favorites" to { showBookmarks() }
-        ))
-        screen.listView.addHeaderView(header, null, false)
+        // No pill grid above the list: filters live behind the header button, so
+        // the first song is the first thing under the title. The grid used to
+        // take three rows of every screen open.
+        filterButtonVisible(true)
+        filterButtonAction = { showSongFilters() }
         if (list.isEmpty()) {
             screen.showEmpty("No songs yet.\nAllow music access, or import a file from the menu.")
         } else {
@@ -416,6 +410,54 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }
         mount(screen)
         titleView.text = filter?.first ?: "Songs"
+    }
+
+    /**
+     * The filter card for the Songs list: the seven views that used to be a grid
+     * of pills, one tap deep instead of three rows tall.
+     */
+    private fun showSongFilters() {
+        val list = filter?.second ?: tracks
+        val current = filter?.first
+        com.lyricssync.app.ui.FiltersSheet.show(
+            this,
+            listOf(
+                com.lyricssync.app.ui.FiltersSheet.Choice(
+                    "Shuffle all", current == "Shuffle"
+                ) { shuffleAll(list) },
+                com.lyricssync.app.ui.FiltersSheet.Choice(
+                    "Recently added", current == "Recently added"
+                ) { showSorted(tracks, "Recently added", Sort.RECENT) },
+                com.lyricssync.app.ui.FiltersSheet.Choice(
+                    "A → Z", current == "A → Z"
+                ) { showSorted(tracks, "A → Z", Sort.TITLE) },
+                com.lyricssync.app.ui.FiltersSheet.Choice(
+                    "Most played", current == "Most played"
+                ) { showMostPlayed(tracks) },
+                com.lyricssync.app.ui.FiltersSheet.Choice(
+                    "Recently played", current == "Recently played"
+                ) { showRecentlyPlayed() },
+                com.lyricssync.app.ui.FiltersSheet.Choice(
+                    "Favorites", current == "Favorites"
+                ) { showBookmarks() },
+                com.lyricssync.app.ui.FiltersSheet.Choice("Lyrics for this song", false) {
+                    if (player.current() == null) toast("Play a song to see its lyrics")
+                    else startActivity(Intent(this, LyricsActivity::class.java))
+                }
+            ),
+            onAll = {
+                if (filter != null) {
+                    filter = null
+                    selectTab(Tab.SONGS)
+                }
+            }
+        )
+    }
+
+    /** Shows the header filter glyph only on lists that actually have filters. */
+    private fun filterButtonVisible(visible: Boolean) {
+        val button = findViewById<android.view.View>(R.id.btnFilter) ?: return
+        button.visibility = if (visible) android.view.View.VISIBLE else android.view.View.GONE
     }
 
     private fun showSorted(list: List<Track>, label: String, sort: Sort) {
@@ -431,6 +473,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
      * flashed the whole list each time the current track advanced.
      */
     private fun showQueueTab() {
+        filterButtonVisible(false)
+        filterButtonAction = null
         val screen = queueScreen ?: ListScreen(this).also { created ->
             created.listView.addHeaderView(queueHeader(), null, false)
             queueScreen = created
@@ -507,6 +551,10 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun showGroups(which: Tab) {
+        // Grouping screens have their own cards in the list body; the header
+        // filter belongs to the song list only.
+        filterButtonVisible(false)
+        filterButtonAction = null
         val groups = when (which) {
             Tab.ALBUMS -> Grouping.albums(tracks)
             Tab.ARTISTS -> Grouping.artists(tracks)
@@ -558,6 +606,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun showPlaylists() {
+        filterButtonVisible(false)
+        filterButtonAction = null
         val screen = ListScreen(this)
         val names = prefs.playlistNames()
         val adapter = EntryAdapter({ entry ->
