@@ -78,6 +78,17 @@
             android:contentDescription="Play or pause"
             android:tint="@color/text_primary" />
 
+        <!-- Lyrics from the player bar: one tap to the sheet for what you hear. -->
+        <ImageButton
+            android:id="@+id/miniLyrics"
+            android:layout_width="40dp"
+            android:layout_height="44dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:padding="10dp"
+            android:src="@drawable/ic_lyrics"
+            android:contentDescription="Lyrics"
+            android:tint="@color/text_secondary" />
+
         <ImageButton
             android:id="@+id/miniNext"
             android:layout_width="44dp"
