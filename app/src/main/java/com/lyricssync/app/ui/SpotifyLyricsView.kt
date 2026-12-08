@@ -56,6 +56,39 @@ class SpotifyLyricsView @JvmOverloads constructor(
     /** Accent used for the selection highlight. */
     var accentColor: Int = 0xFFE8547C.toInt()
 
+    /** Mood engine: the active line is tinted toward this colour (null = white). */
+    private var emphasisColor: Int? = null
+
+    /**
+     * Lyric memories: lines that have been sung through before, shown as a small
+     * "Played here before ×N" pill on the active row. Empty by default, so screens
+     * that do not feed it pay nothing.
+     */
+    private var memories: Map<Int, Int> = emptyMap()
+    private var memoryFont = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private val memoryPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val memoryPill = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /** Ends a quote selection when the user taps empty space in the sheet. */
+    var onSelectionDismissed: (() -> Unit)? = null
+
+    fun setMemories(counts: Map<Int, Int>) {
+        memories = counts
+        invalidate()
+    }
+
+    /**
+     * Sets the colour the active line is drawn in (mood recolor). Passing null goes
+     * back to pure white. The blend is eased by the row's own spring, so a mood
+     * change recolours the line as it rises rather than snapping.
+     */
+    @android.annotation.SuppressLint("SupportAnnotationUsage")
+    fun applyEmphasisColor(color: Int?) {
+        if (emphasisColor == color) return
+        emphasisColor = color
+        invalidate()
+    }
+
     /** Up to four lines can go into one story card. */
     private val selection = ArrayList<Int>()
 
@@ -133,6 +166,11 @@ class SpotifyLyricsView @JvmOverloads constructor(
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             val index = indexAtScreenY(e.y)
+            if (index !in lines.indices && isSelecting) {
+                clearSelection()
+                onSelectionDismissed?.invoke()
+                return true
+            }
             val line = lines.getOrNull(index) ?: return true
             // While selecting, a tap toggles the row instead of seeking.
             if (isSelecting) {
@@ -244,6 +282,22 @@ class SpotifyLyricsView @JvmOverloads constructor(
         }
         notifySelection()
         invalidate()
+    }
+
+    /**
+     * The most repeated word across the picked lines, offered to the quote studio as
+     * the hook to highlight. Ties break on the later word, which is usually the one
+     * that carries the line. Null when nothing repeats (a one-word pick, say).
+     */
+    fun hookWord(): String? {
+        val words = selectedTexts()
+            .flatMap { it.lowercase().split(Regex("[^\\p{L}\\p{N}']+")) }
+            .map { it.trim() }
+            .filter { it.length in 3..18 && it !in STOPWORDS }
+        if (words.isEmpty()) return null
+        val counts = words.groupingBy { it }.eachCount()
+        val best = counts.maxByOrNull { it.value } ?: return null
+        return if (best.value >= 2) best.key else null
     }
 
     /** Text of the picked rows, in lyric order, blank lines dropped. */
@@ -494,7 +548,19 @@ class SpotifyLyricsView @JvmOverloads constructor(
             paint.textSize = size
             // Cross-fade colour: idle #60FFFFFF → active #FFFFFF via the spring value.
             val alpha = ((0x60 + (0xFF - 0x60) * anim) * dim).roundToInt().coerceIn(0, 255)
-            paint.color = (alpha shl 24) or 0x00FFFFFF
+            // Mood recolor: only the active row carries the tint, and it comes in
+            // with the spring so a mood change reads as the line warming up.
+            val tint = emphasisColor
+            val rgb = if (tint == null || anim <= 0.02f) {
+                0x00FFFFFF
+            } else {
+                val mix = (anim * 0.85f).coerceIn(0f, 1f)
+                val r = (0xFF * (1 - mix) + android.graphics.Color.red(tint) * mix).toInt().coerceIn(0, 255)
+                val g = (0xFF * (1 - mix) + android.graphics.Color.green(tint) * mix).toInt().coerceIn(0, 255)
+                val b = (0xFF * (1 - mix) + android.graphics.Color.blue(tint) * mix).toInt().coerceIn(0, 255)
+                (r shl 16) or (g shl 8) or b
+            }
+            paint.color = (alpha shl 24) or rgb
 
             // Quote selection: accent wash + left rule behind the picked rows.
             if (selection.contains(index)) {
@@ -511,6 +577,13 @@ class SpotifyLyricsView @JvmOverloads constructor(
                 )
             }
 
+            // Memory pill for a line that has been heard before. Drawn before the
+            // words so the text always wins the pixel.
+            val memoryCount = memories[index]
+            if (memoryCount != null && memoryCount >= com.lyricssync.app.player.LyricMemory.MIN_SHOWS) {
+                drawMemoryPill(canvas, index, left, top, available, size)
+            }
+
             val rows = rowWrapped.getOrElse(index) { listOf(lines[index].text) }
             val lineHeight = size * LINE_SPACING
             // Vertical centring of the wrapped block inside the row box.
@@ -525,6 +598,53 @@ class SpotifyLyricsView @JvmOverloads constructor(
             }
             canvas.restore()
         }
+    }
+
+    /**
+     * A small "Played here before ×N" pill under a remembered row: hairline capsule,
+     * a clock glyph and the count. Drawn under the words so the text stays crisp.
+     */
+    private fun drawMemoryPill(
+        canvas: Canvas,
+        index: Int,
+        left: Float,
+        top: Float,
+        available: Float,
+        activeSize: Float
+    ) {
+        val count = memories[index] ?: return
+        val label = "Played here before \u00D7$count"
+        memoryPaint.typeface = memoryFont
+        memoryPaint.textSize = activeSize * 0.28f
+        memoryPaint.color = 0xFFCBD3E4.toInt()
+        memoryPaint.style = Paint.Style.FILL
+        val textWidth = memoryPaint.measureText(label)
+        val h = memoryPaint.textSize * 1.75f
+        val pad = h * 0.46f
+        val clockSize = h * 0.30f
+        val width = pad + clockSize * 2f + pad * 0.6f + textWidth + pad
+        val pillTop = top + rowHeight.getOrElse(index) { h } - h - dp(4f)
+        val pillLeft = left + dp(2f)
+        if (pillLeft + width > left + available) return
+        memoryPill.style = Paint.Style.FILL
+        memoryPill.color = 0x26FFFFFF
+        val rect = android.graphics.RectF(pillLeft, pillTop, pillLeft + width, pillTop + h)
+        canvas.drawRoundRect(rect, h / 2f, h / 2f, memoryPill)
+        memoryPill.style = Paint.Style.STROKE
+        memoryPill.strokeWidth = dp(0.7f)
+        memoryPill.color = 0x3DFFFFFF
+        canvas.drawRoundRect(rect, h / 2f, h / 2f, memoryPill)
+        // Clock glyph.
+        val cx = rect.left + pad + clockSize
+        val cy = rect.centerY()
+        memoryPaint.style = Paint.Style.STROKE
+        memoryPaint.strokeWidth = dp(1.05f)
+        canvas.drawCircle(cx, cy, clockSize, memoryPaint)
+        canvas.drawLine(cx, cy, cx, cy - clockSize * 0.55f, memoryPaint)
+        canvas.drawLine(cx, cy, cx + clockSize * 0.5f, cy, memoryPaint)
+        memoryPaint.style = Paint.Style.FILL
+        val baseline = cy - (memoryPaint.ascent() + memoryPaint.descent()) / 2f
+        canvas.drawText(label, cx + clockSize + pad * 0.7f, baseline, memoryPaint)
     }
 
     private fun drawEmpty(canvas: Canvas) {
@@ -594,6 +714,14 @@ class SpotifyLyricsView @JvmOverloads constructor(
     private companion object {
         /** A story card holds at most four lines. */
         const val MAX_QUOTE_LINES = 4
+
+        /** Words too common to be a hook. */
+        val STOPWORDS = setOf(
+            "the", "and", "you", "that", "with", "for", "not", "but", "her", "his",
+            "she", "him", "was", "were", "are", "have", "has", "had", "this", "all",
+            "from", "they", "them", "then", "than", "when", "what", "who", "how",
+            "can", "will", "just", "like", "know", "your", "our", "out", "get"
+        )
 
         const val HORIZONTAL_PADDING_DP = 26f
         const val ROW_GAP_DP = 14f

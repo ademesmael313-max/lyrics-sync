@@ -58,6 +58,29 @@ object LyricOptionsSheet {
             onChanged()
         }
 
+        // See-through card: the same three levels the floating card uses.
+        val transparencyRow = content.findViewById<LinearLayout>(R.id.lyricTransparencyRow)
+        fun paintTransparency() {
+            transparencyRow.removeAllViews()
+            CardTransparency.LABELS.forEachIndexed { level, label ->
+                val pill = Sheets.pill(activity, label, prefs.cardTransparency == level) {
+                    prefs.cardTransparency = level
+                    paintTransparency()
+                    onChanged()
+                }
+                transparencyRow.addView(pill, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (level < CardTransparency.LABELS.lastIndex) marginEnd = Sheets.dp(activity, 8)
+                })
+            }
+        }
+        paintTransparency()
+        val fadeSwitch = content.findViewById<Switch>(R.id.lyricAutoFadeSwitch)
+        fadeSwitch.isChecked = prefs.cardAutoFade
+        fadeSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.cardAutoFade = checked
+            onChanged()
+        }
+
         val sizes = listOf(
             R.id.lyricFontSmall to 0,
             R.id.lyricFontNormal to 1,

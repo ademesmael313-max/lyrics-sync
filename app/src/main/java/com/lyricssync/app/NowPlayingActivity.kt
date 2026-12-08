@@ -54,6 +54,10 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private lateinit var repeatButton: ImageButton
     private lateinit var vinyl: com.lyricssync.app.ui.VinylView
 
+    /** Set once, after the entrance animation, so the sheet is not touched mid-rise. */
+    private var mood: com.lyricssync.app.mood.MoodShell? = null
+    private var moodLayer: com.lyricssync.app.mood.MoodBackdrop? = null
+    private var moodBadge: com.lyricssync.app.mood.MoodBadge? = null
     private var scrubbing = false
     private var lastHeatRefresh = 0L
     private var lastTrackKey: String? = null
@@ -114,6 +118,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         artFrame.animate().alpha(1f).translationY(0f)
             .setStartDelay(60L).setDuration(360L)
             .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f)).start()
+        // Mood layer goes in after the artwork has landed.
+        findViewById<View>(R.id.nowPlayingRoot).postDelayed({ bindMood() }, 80L)
 
         findViewById<View>(R.id.npCollapse).setOnClickListener { finish() }
         findViewById<View>(R.id.npOverflow).setOnClickListener { current()?.let { showOptions(it) } }
@@ -224,6 +230,69 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private fun current(): Track? = player.current()
 
     /** Long-press/tap on the artwork offers to replace it for the whole album. */
+    /**
+     * Living UI on Now Playing: a breathing mood layer behind the artwork wash and a
+     * small badge above the title. Inserted after the first frame so the entrance
+     * animation is not fighting a full-screen view appearing underneath it.
+     */
+    private fun bindMood() {
+        if (!prefs.moodEngine) return
+        val root = findViewById<android.view.ViewGroup>(R.id.nowPlayingRoot)
+        val layer = com.lyricssync.app.mood.MoodBackdrop(this).apply { alpha = 0f }
+        root.addView(layer, 0, android.view.ViewGroup.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        layer.animate().alpha(1f).setDuration(520L).start()
+        moodLayer = layer
+
+        val badge = com.lyricssync.app.mood.MoodBadge(this).apply {
+            visibility = android.view.View.GONE
+        }
+        val lp = android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+            android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+        )
+        lp.topMargin = (26 * resources.displayMetrics.density).toInt()
+        root.addView(badge, lp)
+        moodBadge = badge
+
+        // Title colour follows the mood, so the screen reads as one surface.
+        mood = com.lyricssync.app.mood.MoodShell(this, prefs, layer, null, badge, null, title).also {
+            it.start()
+            badge.visibility = android.view.View.VISIBLE
+        }
+    }
+
+    /**
+     * Memories on the player: a "12× through the lyrics" suffix on the origin chip,
+     * and a long-press on the artwork that opens the photo pinned to this track.
+     */
+    private fun syncMemories(track: Track) {
+        val store = com.lyricssync.app.player.LyricMemory(this)
+        val total = store.total(track.uri)
+        val base = origin.text.toString().substringBefore(" · ")
+        if (total > 0) {
+            origin.text = "$base · $total× through"
+            // The chip is a single line by design; keep the count visible.
+            origin.maxLines = 1
+        }
+        val photoUri = store.photo(track.uri)
+        if (photoUri != null) {
+            vinyl.setOnLongClickListener {
+                runCatching {
+                    startActivity(
+                        android.content.Intent(android.content.Intent.ACTION_VIEW)
+                            .setDataAndType(android.net.Uri.parse(photoUri), "image/*")
+                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    )
+                }
+                true
+            }
+        }
+    }
+
     private fun showCoverActions(track: Track) {
         android.app.AlertDialog.Builder(this)
             .setTitle(track.album)
@@ -308,6 +377,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         album.text = track.album
         album.visibility = if (prefs.showAlbumLine) View.VISIBLE else View.GONE
         origin.text = player.queue.origin.ifBlank { "Playing now" }.uppercase()
+        // Memory count for this track, appended once the origin label exists.
+        syncMemories(track)
         playButton.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         barPlay.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         barTitle.text = title.text
@@ -387,6 +458,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     }
 
     private fun updateProgress() {
+        mood?.tick()
         val total = player.durationMs
         if (!scrubbing) {
             val pos = player.positionMs
@@ -408,6 +480,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
     override fun onTrackChanged(track: Track?) {
         render(forceArt = true)
+        mood?.attach()
         val uri = track?.uri
         if (uri != null) seek.setHeat(heatmap.buckets(uri)) else seek.setHeat(IntArray(0))
         seek.durationMs = player.durationMs

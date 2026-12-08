@@ -319,6 +319,42 @@ class SettingsActivity : Activity() {
             }
             render()
         },
+        SettingRow.Section("Living UI"),
+        SettingRow.Toggle(
+            "Mood engine",
+            "The lyric sheet's glow, accent and lyric colour follow the song's mood. " +
+                "Uses the same audio capture permission as the haptic engine, and falls " +
+                "back to the cover colours without it.",
+            prefs.moodEngine
+        ) { prefs.moodEngine = it },
+        SettingRow.Section("See-through card"),
+        SettingRow.Value(
+            "Transparency",
+            com.lyricssync.app.ui.CardTransparency.label(prefs.cardTransparency),
+            "Solid glass, clear (the panel fades, the lyrics stay), or ghost (text only)"
+        ) {
+            val levels = com.lyricssync.app.ui.CardTransparency.LABELS
+            choose("Transparency", levels, prefs.cardTransparency) {
+                prefs.cardTransparency = it
+                render()
+            }
+        },
+        SettingRow.Toggle(
+            "Fade the card while playing",
+            "The lyrics sink to a watermark during playback and come back on pause. " +
+                "Tap the card once to bring it back sooner.",
+            prefs.cardAutoFade
+        ) { prefs.cardAutoFade = it },
+        SettingRow.Value(
+            "Faded opacity",
+            "${(prefs.cardFadedAlpha * 100 / 255)} %",
+            "How visible the lyrics stay while faded — the text never disappears"
+        ) {
+            choose("Faded opacity", listOf("20 %", "27 %", "35 %", "45 %"), fadedIndex()) {
+                prefs.cardFadedAlpha = listOf(51, 70, 90, 115)[it]
+                render()
+            }
+        },
         SettingRow.Section("Timing"),
         SettingRow.Value(
             "Nudge step",
@@ -448,6 +484,9 @@ class SettingsActivity : Activity() {
     private fun accentName(index: Int) = listOf("Rose", "Teal", "Amber", "Violet").getOrElse(index) { "Rose" }
 
     private fun repeatName(index: Int) = listOf("Off", "Queue", "Song").getOrElse(index) { "Off" }
+
+    private fun fadedIndex(): Int =
+        listOf(51, 70, 90, 115).indexOfFirst { it >= prefs.cardFadedAlpha }.coerceAtLeast(0)
 
     private fun skipIndex(): Int = listOf(5, 10, 15, 30).indexOf(prefs.skipSeconds).coerceAtLeast(0)
 

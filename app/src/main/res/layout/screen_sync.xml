@@ -11,6 +11,13 @@
     android:background="@color/bg"
     android:fitsSystemWindows="true">
 
+    <!-- Living mood layer: breathing glow + particles, behind the artwork wash -->
+    <com.lyricssync.app.mood.MoodBackdrop
+        android:id="@+id/syncMood"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
     <!-- Ambient backdrop: blurred artwork + palette blooms, cross-faded per track -->
     <com.lyricssync.app.ui.AmbientBackdrop
         android:id="@+id/syncWash"
@@ -93,6 +100,15 @@
                     android:letterSpacing="0.04"
                     android:maxLines="1"
                     android:ellipsize="end" />
+
+                <!-- Mood legend: which of the four living modes is active -->
+                <LinearLayout
+                    android:id="@+id/syncMoodLegend"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical" />
             </LinearLayout>
 
             <ImageButton
@@ -318,6 +334,16 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- "Mood detected" badge, floating just under the header -->
+    <com.lyricssync.app.mood.MoodBadge
+        android:id="@+id/syncMoodBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="76dp"
+        android:layout_marginEnd="18dp"
+        android:visibility="gone" />
+
     <!-- Quote studio: appears only while lyric lines are selected -->
     <LinearLayout
         android:id="@+id/quoteBar"
@@ -351,6 +377,14 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/quote_clear" />
+
+        <Button
+            android:id="@+id/quoteShare"
+            style="@style/Button.SyncChip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="@string/quote_share" />
 
         <Button
             android:id="@+id/quoteCreate"
