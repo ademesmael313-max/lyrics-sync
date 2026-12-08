@@ -332,7 +332,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-3.7.1-debug.apk
+adb install -r apk/lyrics-sync-3.7.2-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v2+v3 signed with a throwaway debug key) and
@@ -506,6 +506,23 @@ reference has no stroke and no gradient, so the lyric reads as the only bright t
 
 The window reserves 68 dp below the card for the bubble, so the card can never be dragged to a height
 that pushes the `×` off screen — height changes also clamp `y` so the bubble stays reachable.
+
+## Filters, not pills
+
+The song list used to open with a **grid of seven pills** — Shuffle all, Recently
+added, A → Z, Most played, Recently played, Favorites, Lyrics — occupying three
+rows before the first song, on every single open.
+
+They now live behind a **filter glyph in the header** (`ui/FiltersSheet`):
+
+- the list starts with music: title, subline, then songs;
+- one tap opens a bottom card with the same seven choices, the current one tinted
+  in the accent, plus **All songs** at the top to clear the filter;
+- the glyph only exists on the Songs list. Queue, Albums, Artists, Folders,
+  Genres and Playlists hide it, because the header filter never applied to them.
+
+Nothing was dropped: every action the pills offered is in the card, *Lyrics for
+this song* included.
 
 ## Bottom row
 
