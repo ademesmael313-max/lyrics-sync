@@ -90,4 +90,25 @@
         <item name="android:minWidth">0dp</item>
         <item name="android:stateListAnimator">@null</item>
     </style>
+
+    <!-- Small white capsule action, used for "Show lyrics". -->
+    <style name="Button.White" parent="@android:style/Widget.Material.Button">
+        <item name="android:background">@drawable/bg_white_pill</item>
+        <item name="android:textColor">#14161A</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">18dp</item>
+        <item name="android:minHeight">38dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+
+    <!-- Text-only row used by the related shelf title. -->
+    <style name="Text.CardTitle" parent="@android:style/Widget.Material.TextView">
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
 </resources>

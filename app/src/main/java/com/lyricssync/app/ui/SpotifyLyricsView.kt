@@ -96,9 +96,22 @@ class SpotifyLyricsView @JvmOverloads constructor(
 
     val isSelecting: Boolean get() = selection.isNotEmpty()
 
+    /**
+     * Spotify's "unsung" marks: an instrumental stretch of at least this long
+     * between two sung lines is shown as a row of pulsing dots, so the sheet
+     * never looks stuck. The dots fill as the music plays through the gap.
+     */
+    var instrumentalGapMs = 8_000L
+
+    /** Wall-clock time the last line ended, for the "lyrics are late" cue. */
+    private var lastPositionMs = 0L
+
     private var lines: List<LyricLine> = emptyList()
     private var activeIndex = -1
     private var playheadMs = 0L
+
+    /** True while the sheet is showing its "lyrics are late" cue. */
+    private var lateCue = false
 
     /** Per-row animation state: 0 = inactive, 1 = fully active. */
     private var rowAnim = FloatArray(0)
@@ -131,6 +144,12 @@ class SpotifyLyricsView @JvmOverloads constructor(
         color = 0x2EFFFFFF
     }
     private val highlightRulePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /** Dots for an instrumental stretch. */
+    private val unsungPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /** Capsule behind the "lyrics start soon" cue. */
+    private val cuePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     /** Type scale from preferences (0.86 / 1 / 1.18). */
     var scale = 1f
@@ -423,6 +442,9 @@ class SpotifyLyricsView @JvmOverloads constructor(
 
     private fun needsFrames(): Boolean {
         var moving = scrollVelocity > 0.5f || !autoFollow
+        // An instrumental row pulses, so keep the clock running over one.
+        if (!moving && activeIndex in lines.indices && lines[activeIndex].text.isBlank()) moving = true
+        if (startCueVisible()) moving = true
         if (autoFollow && activeIndex in rowAnim.indices) {
             moving = moving || abs(rowAnim[activeIndex] - 1f) > 0.002f ||
                 abs(rowVelocity[activeIndex]) > 0.002f
@@ -532,6 +554,11 @@ class SpotifyLyricsView @JvmOverloads constructor(
         val left = dp(HORIZONTAL_PADDING_DP)
         val available = width - left * 2f
 
+        // Before the first sung line the sheet used to sit silent with no reason
+        // given. A streaming player tells you why: the lyrics are about to start.
+        if (startCueVisible()) drawStartCue(canvas)
+        lastPositionMs = playheadMs
+
         for (index in lines.indices) {
             val anim = rowAnim.getOrElse(index) { 0f }.coerceIn(0f, 1f)
             val top = centre + scrollY + rowTop[index]
@@ -584,6 +611,14 @@ class SpotifyLyricsView @JvmOverloads constructor(
                 drawMemoryPill(canvas, index, left, top, available, size)
             }
 
+            val raw = lines[index].text
+            // An empty line is an instrumental beat: draw the three-dot mark, with
+            // the played-through portion filled, instead of leaving a blank row.
+            if (raw.isBlank()) {
+                drawUnsungDots(canvas, index, left, top, rowHeight[index], size, anim, dim)
+                continue
+            }
+
             val rows = rowWrapped.getOrElse(index) { listOf(lines[index].text) }
             val lineHeight = size * LINE_SPACING
             // Vertical centring of the wrapped block inside the row box.
@@ -598,6 +633,49 @@ class SpotifyLyricsView @JvmOverloads constructor(
             }
             canvas.restore()
         }
+    }
+
+    /**
+     * The instrumental mark: three dots on a wide baseline. Unplayed dots are
+     * faint, the ones the music has passed are lit, which is exactly the cue a
+     * streaming lyric view gives during an instrumental break.
+     */
+    private fun drawUnsungDots(
+        canvas: Canvas,
+        index: Int,
+        left: Float,
+        top: Float,
+        rowHeight: Float,
+        size: Float,
+        anim: Float,
+        dim: Float
+    ) {
+        val centreY = top + rowHeight / 2f
+        val radius = size * 0.085f
+        val gap = radius * 3.4f
+        val startX = left + radius * 1.4f
+        val span = (lines[index].endMsOrNext() - lines[index].startMs).coerceAtLeast(1L)
+        val progress = if (lines[index].isTimed) {
+            ((playheadMs - lines[index].startMs).toFloat() / span).coerceIn(0f, 1f)
+        } else 0f
+        for (dot in 0 until 3) {
+            val lit = progress > dot / 3f
+            // A slow shimmer on the dot the music is currently on.
+            val pulse = if (lit && progress < (dot + 1) / 3f) {
+                0.75f + 0.25f * kotlin.math.sin(SystemClock.uptimeMillis() / 320.0).toFloat()
+            } else 1f
+            val alpha = ((if (lit) 0xB0 else 0x3A) * dim * pulse * (0.6f + 0.4f * anim))
+                .roundToInt().coerceIn(0, 255)
+            unsungPaint.color = (alpha shl 24) or 0xFFFFFF
+            canvas.drawCircle(startX + dot * gap, centreY, radius, unsungPaint)
+        }
+    }
+
+    /** End of a line, when [LyricLine] does not track one. */
+    private fun com.lyricssync.app.lrc.LyricLine.endMsOrNext(): Long {
+        val index = lines.indexOfFirst { it === this }
+        val nextStart = lines.getOrNull(index + 1)?.startMs ?: return startMs + 12_000L
+        return if (nextStart > startMs) nextStart else startMs + 12_000L
     }
 
     /**
@@ -645,6 +723,43 @@ class SpotifyLyricsView @JvmOverloads constructor(
         memoryPaint.style = Paint.Style.FILL
         val baseline = cy - (memoryPaint.ascent() + memoryPaint.descent()) / 2f
         canvas.drawText(label, cx + clockSize + pad * 0.7f, baseline, memoryPaint)
+    }
+
+    /** First line with a timestamp, if any. */
+    private fun firstTimedStart(): Long? =
+        lines.firstOrNull { it.isTimed && it.text.isNotBlank() }?.startMs
+
+    /**
+     * Show the start cue while the song runs before its first line, and only if
+     * that line is still ahead — an intro longer than [CUE_LEAD_MS].
+     */
+    private fun startCueVisible(): Boolean {
+        if (lines.isEmpty()) return false
+        val start = firstTimedStart() ?: return false
+        if (playheadMs >= start) return false
+        return start - playheadMs > CUE_LEAD_MS
+    }
+
+    /** "♪ Lyrics start in 0:07" in a small capsule, top-centre. */
+    private fun drawStartCue(canvas: Canvas) {
+        val start = firstTimedStart() ?: return
+        val remaining = ((start - playheadMs) / 1000L).coerceAtLeast(0L)
+        val label = "\u266A  Lyrics start in 0:" + remaining.toString().padStart(2, '0')
+        idlePaint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        idlePaint.textAlign = Paint.Align.CENTER
+        idlePaint.textSize = dp(13f)
+        idlePaint.color = 0xB3FFFFFF.toInt()
+        val textWidth = idlePaint.measureText(label)
+        val h = dp(30f)
+        val cx = width / 2f
+        val top = dp(6f)
+        cuePaint.color = 0x1FFFFFFF
+        val rect = android.graphics.RectF(cx - textWidth / 2f - dp(14f), top, cx + textWidth / 2f + dp(14f), top + h)
+        canvas.drawRoundRect(rect, h / 2f, h / 2f, cuePaint)
+        val baseline = rect.centerY() - (idlePaint.ascent() + idlePaint.descent()) / 2f
+        canvas.drawText(label, cx, baseline, idlePaint)
+        idlePaint.textAlign = Paint.Align.LEFT
+        idlePaint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     }
 
     private fun drawEmpty(canvas: Canvas) {
@@ -724,6 +839,9 @@ class SpotifyLyricsView @JvmOverloads constructor(
         )
 
         const val HORIZONTAL_PADDING_DP = 26f
+
+        /** Show the start cue only when the intro is longer than this. */
+        const val CUE_LEAD_MS = 4_000L
         const val ROW_GAP_DP = 14f
         const val LINE_SPACING = 1.22f
 

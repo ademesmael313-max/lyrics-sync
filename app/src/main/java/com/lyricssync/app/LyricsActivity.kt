@@ -25,6 +25,7 @@ import com.lyricssync.app.player.PlayerController
 import com.lyricssync.app.storage.Prefs
 import com.lyricssync.app.ui.LyricOptionsSheet
 import com.lyricssync.app.ui.Artwork
+import com.lyricssync.app.ui.Motion
 import com.lyricssync.app.player.RepeatMode
 import com.lyricssync.app.ui.Sheets
 import com.lyricssync.app.ui.Theme
@@ -79,8 +80,29 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         Theme.enter(this, findViewById(R.id.syncRootLayout), delayMs = 0L, riseDp = 0f)
         Theme.pressable(findViewById(R.id.btnPlay), 0.9f)
         Theme.pressable(findViewById(R.id.btnLyricOptions), 0.86f)
-        listOf(R.id.btnBack, R.id.btnFloating, R.id.btnShuffle, R.id.btnRepeat)
+        listOf(R.id.btnBack, R.id.btnShuffle, R.id.btnRepeat)
             .forEach { Theme.pressable(findViewById(it), 0.86f) }
+        // "Float" in the action row and "Floating" inside the timing panel are
+        // the same switch, kept as two entry points for the two places a user
+        // looks: the surface, and the timing tools.
+        listOf(R.id.btnFloatingNow, R.id.btnPopup).forEach { id ->
+            findViewById<View>(id)?.setOnClickListener { toggleFloating() }
+        }
+        // The timing tools fold away, so the sheet's foot stays as quiet as the
+        // reference: a seek line, the clocks and one transport row.
+        findViewById<View>(R.id.btnSync).setOnClickListener {
+            val panel = findViewById<View>(R.id.syncTimingPanel)
+            val open = panel.visibility != View.VISIBLE
+            if (open) {
+                panel.visibility = View.VISIBLE
+                panel.alpha = 0f
+                panel.animate().alpha(1f).setDuration(160L).start()
+            } else {
+                panel.animate().alpha(0f).setDuration(120L)
+                    .withEndAction { panel.visibility = View.GONE }.start()
+            }
+            Motion.pop(findViewById(R.id.btnSync), 0.96f)
+        }
         // The transport panel rises in after the lyric, so the sheet settles.
         val panel = findViewById<View>(R.id.syncView).parent as? android.view.ViewGroup
         findViewById<View>(R.id.seekBar).let { bar ->
@@ -328,17 +350,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             renderControls()
         }
         findViewById<View>(R.id.btnLyricOptions).setOnClickListener { showOptions() }
-        findViewById<View>(R.id.btnFloating).setOnClickListener {
-            val on = LyricPopupService.toggle(this)
-            toast(if (on) "Floating lyrics on" else "Floating lyrics off")
-            if (on && !hasOverlayPermission()) askOverlayPermission()
-            renderControls()
-        }
-        findViewById<View>(R.id.btnPopup).setOnClickListener {
-            val on = LyricPopupService.toggle(this)
-            toast(if (on) "Floating lyrics on" else "Floating lyrics off")
-            if (on && !hasOverlayPermission()) askOverlayPermission()
-        }
+
 
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
@@ -482,9 +494,20 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         findViewById<ImageButton>(R.id.btnRepeat).setColorFilter(
             if (player.queue.repeatMode != RepeatMode.OFF) Theme.colors(this).accent else Theme.colors(this).textSecondary
         )
-        findViewById<ImageButton>(R.id.btnFloating).setColorFilter(
-            if (prefs.lyricPopup) Theme.colors(this).accent else Theme.colors(this).textSecondary
-        )
+        val floating = Theme.colors(this)
+        findViewById<View>(R.id.btnFloatingNow)?.let {
+            if (it is android.widget.TextView) {
+                it.setTextColor(if (prefs.lyricPopup) floating.accent else floating.textPrimary)
+            }
+        }
+    }
+
+    /** Turns the floating card on or off from either of the sheet's buttons. */
+    private fun toggleFloating() {
+        val on = LyricPopupService.toggle(this)
+        toast(if (on) "Floating lyrics on" else "Floating lyrics off")
+        if (on && !hasOverlayPermission()) askOverlayPermission()
+        renderControls()
     }
 
     /** The "A" panel: word-by-word, font size, background and shortcuts. */
@@ -594,13 +617,19 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         }.start()
     }
 
+    /**
+     * Header subline: "Artist · source" like a streaming player, and only when
+     * the timing is incomplete does the line say so — a completed sheet does not
+     * need "42/42 lines" under the song.
+     */
     private fun renderCounts(track: com.lyricssync.app.media.Track) {
         val stamped = lines.count { it.isTimed }
         subtitleView.text = buildString {
             append(track.subtitle)
-            append("  ·  ")
-            append("$stamped/${lines.size} lines")
-            if (source.isNotBlank()) append("  ·  ").append(source)
+            if (source.isNotBlank()) append(" · ").append(source)
+            if (lines.isNotEmpty() && stamped < lines.size) {
+                append(" · ").append(stamped).append("/").append(lines.size).append(" timed")
+            }
         }
     }
 

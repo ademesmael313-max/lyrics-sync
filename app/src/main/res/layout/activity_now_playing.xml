@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Now Playing, laid out like the reference player: collapse + queue capsule + ⋮,
-    a big square cover, centred title/artist/album, one action row, seek with the
-    times underneath, transport with a large round play button, and a full-width
-    bottom bar (small cover, title, transport, seek) that stays put while the
-    lyric sheet scrolls up over it.
+    Now Playing, rebuilt to the streaming-player idiom:
+
+    one scroll column · larger artwork · left-aligned titles with the actions on
+    the same line · a plain seek row · shuffle / previous / a large play button /
+    next / repeat · one icon row of shortcuts · a lyrics preview card · a related
+    row. The bar of old buttons and the spinning platter are gone; a square cover
+    with real breathing room is the shape the reference uses.
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/nowPlayingRoot"
@@ -19,9 +21,11 @@
         android:layout_height="match_parent" />
 
     <ScrollView
+        android:id="@+id/npScroll"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:fillViewport="true"
+        android:clipToPadding="false"
         android:scrollbars="none">
 
         <LinearLayout
@@ -30,10 +34,10 @@
             android:orientation="vertical"
             android:paddingStart="20dp"
             android:paddingEnd="20dp"
-            android:paddingTop="8dp"
-            android:paddingBottom="96dp">
+            android:paddingTop="6dp"
+            android:paddingBottom="40dp">
 
-            <!-- Header: collapse · origin capsule · overflow -->
+            <!-- Header: collapse · centred origin · overflow -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -49,22 +53,34 @@
                     android:tint="@color/text_primary"
                     android:contentDescription="Collapse" />
 
-                <TextView
-                    android:id="@+id/npOrigin"
+                <LinearLayout
                     android:layout_width="0dp"
-                    android:layout_height="34dp"
+                    android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:layout_marginStart="6dp"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_np_pill"
-                    android:gravity="center"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp"
-                    android:letterSpacing="0.14"
-                    android:textAllCaps="true"
-                    android:maxLines="1"
-                    android:ellipsize="end"
-                    android:text="Songs" />
+                    android:orientation="vertical"
+                    android:gravity="center">
+
+                    <TextView
+                        android:id="@+id/npOriginCaption"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Playing from playlist"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp"
+                        android:maxLines="1"
+                        android:ellipsize="end" />
+
+                    <TextView
+                        android:id="@+id/npOrigin"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Songs"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:maxLines="1"
+                        android:ellipsize="end" />
+                </LinearLayout>
 
                 <ImageButton
                     android:id="@+id/npOverflow"
@@ -76,174 +92,118 @@
                     android:contentDescription="More" />
             </LinearLayout>
 
-            <!-- Artwork: the spinning record, which also carries the cover -->
+            <!-- Artwork: a plain square cover. The record platter moved to the
+                 floating card; a streaming player wants the sleeve. -->
             <FrameLayout
                 android:id="@+id/npArtFrame"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_marginTop="18dp">
+                android:layout_marginTop="16dp">
 
-                <com.lyricssync.app.ui.VinylView
-                    android:id="@+id/npVinyl"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent" />
-
-                <!-- The cover stays available for the tap-to-change-cover gesture -->
                 <ImageView
                     android:id="@+id/npArt"
-                    android:layout_width="1dp"
-                    android:layout_height="1dp"
-                    android:adjustViewBounds="false"
-                    android:scaleType="fitCenter"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_art_placeholder"
+                    android:scaleType="centerCrop"
                     android:contentDescription="Album art" />
 
-                <!-- Glass lyric pill on the cover's bottom-right corner -->
+                <!-- On the image itself, bottom-left, like the reference's chip -->
                 <ImageButton
                     android:id="@+id/npLyricPill"
-                    android:layout_width="56dp"
-                    android:layout_height="56dp"
-                    android:layout_gravity="bottom|end"
-                    android:layout_marginEnd="-12dp"
-                    android:layout_marginBottom="-12dp"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_gravity="bottom|start"
+                    android:layout_marginStart="12dp"
+                    android:layout_marginBottom="12dp"
                     android:background="@drawable/bg_glass_pill"
-                    android:elevation="8dp"
+                    android:elevation="6dp"
                     android:src="@drawable/ic_lyrics"
                     android:tint="@color/text_primary"
                     android:contentDescription="Lyrics" />
             </FrameLayout>
 
-            <!-- Titles -->
+            <!-- Title row: titles left, like · + on the right -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:gravity="center_horizontal"
-                android:paddingTop="26dp">
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingTop="22dp">
 
-                <TextView
-                    android:id="@+id/npTitle"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:textColor="@color/text_primary"
-                    android:textSize="24sp"
-                    android:gravity="center"
-                    android:fontFamily="sans-serif"
-                    android:maxLines="2"
-                    android:ellipsize="end"
-                    android:text="Nothing playing" />
-
-                <TextView
-                    android:id="@+id/npArtist"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:paddingTop="5dp"
-                    android:gravity="center"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="16sp"
-                    android:maxLines="1"
-                    android:ellipsize="end" />
-
-                <TextView
-                    android:id="@+id/npAlbum"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:paddingTop="3dp"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="13sp"
-                    android:gravity="center"
-                    android:alpha="0.75"
-                    android:maxLines="1"
-                    android:ellipsize="end" />
-
-                <!-- Action row: favourite · info · add · more ··· skip · repeat/shuffle -->
                 <LinearLayout
-                    android:layout_width="match_parent"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:paddingTop="20dp">
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:paddingEnd="10dp">
 
-                    <ImageButton
-                        android:id="@+id/npLike"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
-                        android:layout_marginEnd="10dp"
-                        android:background="@drawable/bg_np_action"
-                        android:padding="9dp"
-                        android:src="@drawable/ic_heart_outline"
-                        android:tint="@color/text_primary"
-                        android:contentDescription="Favourite" />
+                    <TextView
+                        android:id="@+id/npTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/text_primary"
+                        android:textSize="23sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:maxLines="1"
+                        android:ellipsize="end"
+                        android:text="Nothing playing" />
 
-                    <ImageButton
-                        android:id="@+id/npInfo"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
-                        android:layout_marginEnd="10dp"
-                        android:background="@drawable/bg_np_action"
-                        android:padding="9dp"
-                        android:src="@drawable/ic_info"
-                        android:tint="@color/text_primary"
-                        android:contentDescription="Song info" />
+                    <TextView
+                        android:id="@+id/npArtist"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingTop="3dp"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="15sp"
+                        android:maxLines="1"
+                        android:ellipsize="end" />
 
-                    <ImageButton
-                        android:id="@+id/npAddQueue"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
-                        android:layout_marginEnd="10dp"
-                        android:background="@drawable/bg_np_action"
-                        android:padding="9dp"
-                        android:src="@drawable/ic_plus"
-                        android:tint="@color/text_primary"
-                        android:contentDescription="Add to queue" />
-
-                    <ImageButton
-                        android:id="@+id/npMore"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
-                        android:background="@drawable/bg_np_action"
-                        android:padding="9dp"
-                        android:src="@drawable/ic_more"
-                        android:tint="@color/text_primary"
-                        android:contentDescription="More" />
-
-                    <View
-                        android:layout_width="0dp"
-                        android:layout_height="1dp"
-                        android:layout_weight="1" />
-
-                    <ImageButton
-                        android:id="@+id/npRepeat"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
-                        android:background="?android:attr/selectableItemBackgroundBorderless"
-                        android:src="@drawable/ic_repeat_one"
-                        android:tint="@color/text_secondary"
-                        android:contentDescription="Repeat" />
-
-                    <ImageButton
-                        android:id="@+id/npShuffleSmall"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
-                        android:background="?android:attr/selectableItemBackgroundBorderless"
-                        android:src="@drawable/ic_shuffle"
-                        android:tint="@color/text_secondary"
-                        android:contentDescription="Shuffle" />
+                    <TextView
+                        android:id="@+id/npAlbum"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingTop="2dp"
+                        android:alpha="0.72"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:maxLines="1"
+                        android:ellipsize="end" />
                 </LinearLayout>
+
+                <ImageButton
+                    android:id="@+id/npLike"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_heart_outline"
+                    android:tint="@color/text_primary"
+                    android:contentDescription="Favourite" />
+
+                <ImageButton
+                    android:id="@+id/npAddQueue"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_plus"
+                    android:tint="@color/text_primary"
+                    android:contentDescription="Add to queue" />
             </LinearLayout>
 
-            <!-- Seek -->
-            <!-- Most-replayed heatmap: heights are local replay frequency,
-                 the glowing bar is the song's climax and is tappable. -->
+            <!-- Seek: a slim line with the clocks underneath, nothing else -->
             <com.lyricssync.app.ui.HeatmapSeekBar
                 android:id="@+id/npSeek"
                 android:layout_width="match_parent"
-                android:layout_height="56dp"
-                android:layout_marginTop="10dp" />
+                android:layout_height="48dp"
+                android:layout_marginTop="12dp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:paddingTop="2dp">
 
                 <TextView
                     android:id="@+id/npPosition"
@@ -252,6 +212,7 @@
                     android:layout_weight="1"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp"
+                    android:fontFamily="monospace"
                     android:text="0:00" />
 
                 <TextView
@@ -262,25 +223,29 @@
                     android:gravity="end"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp"
+                    android:fontFamily="monospace"
                     android:text="0:00" />
             </LinearLayout>
 
-            <!-- Transport: volume · previous · play · next · equalizer -->
+            <!-- Transport: shuffle · prev · play · next · repeat -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
-                android:paddingTop="8dp">
+                android:paddingTop="14dp"
+                android:paddingBottom="6dp">
 
                 <ImageButton
-                    android:id="@+id/npVolume"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
+                    android:id="@+id/npShuffleSmall"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_weight="1"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:src="@drawable/ic_volume"
+                    android:padding="11dp"
+                    android:src="@drawable/ic_shuffle"
                     android:tint="@color/text_secondary"
-                    android:contentDescription="Volume" />
+                    android:contentDescription="Shuffle" />
 
                 <ImageButton
                     android:id="@+id/npPrevious"
@@ -288,6 +253,7 @@
                     android:layout_height="56dp"
                     android:layout_weight="1"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="14dp"
                     android:src="@drawable/ic_previous"
                     android:tint="@color/text_primary"
                     android:contentDescription="Previous" />
@@ -299,7 +265,7 @@
                     android:background="@drawable/bg_np_circle"
                     android:padding="22dp"
                     android:src="@drawable/ic_play"
-                    android:tint="#3A3B37"
+                    android:tint="#111114"
                     android:contentDescription="Play or pause" />
 
                 <ImageButton
@@ -308,66 +274,177 @@
                     android:layout_height="56dp"
                     android:layout_weight="1"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="14dp"
                     android:src="@drawable/ic_next"
                     android:tint="@color/text_primary"
                     android:contentDescription="Next" />
+
+                <ImageButton
+                    android:id="@+id/npRepeat"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_weight="1"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="11dp"
+                    android:src="@drawable/ic_repeat"
+                    android:tint="@color/text_secondary"
+                    android:contentDescription="Repeat" />
+            </LinearLayout>
+
+            <!-- Shortcuts: a single quiet icon row, pushed to the edges -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingTop="2dp"
+                android:paddingBottom="10dp">
+
+                <ImageButton
+                    android:id="@+id/npQueue"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_queue"
+                    android:tint="@color/text_secondary"
+                    android:contentDescription="Queue" />
+
+                <ImageButton
+                    android:id="@+id/npInfo"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_info"
+                    android:tint="@color/text_secondary"
+                    android:contentDescription="Song info" />
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
+
+                <ImageButton
+                    android:id="@+id/npVolume"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_volume"
+                    android:tint="@color/text_secondary"
+                    android:contentDescription="Volume" />
 
                 <ImageButton
                     android:id="@+id/npEqualizerBtn"
                     android:layout_width="44dp"
                     android:layout_height="44dp"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="10dp"
                     android:src="@drawable/ic_equalizer"
                     android:tint="@color/text_secondary"
                     android:contentDescription="Equalizer" />
+
+                <ImageButton
+                    android:id="@+id/npMore"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_more"
+                    android:tint="@color/text_secondary"
+                    android:contentDescription="More" />
             </LinearLayout>
 
-            <!-- Shortcuts row -->
+            <!-- Lyrics preview card: the current line, the next few, and a way in -->
+            <LinearLayout
+                android:id="@+id/npLyricsCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="@drawable/bg_library_card"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:paddingTop="14dp"
+                android:paddingBottom="14dp">
+
+                <TextView
+                    android:id="@+id/npLyricsCaption"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Lyrics preview"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:letterSpacing="0.02" />
+
+                <TextView
+                    android:id="@+id/npLyricLine"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingTop="12dp"
+                    android:textColor="@color/text_primary"
+                    android:textSize="19sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:lineSpacingExtra="4dp"
+                    android:maxLines="2"
+                    android:ellipsize="end" />
+
+                <TextView
+                    android:id="@+id/npLyricNext"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingTop="6dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="16sp"
+                    android:lineSpacingExtra="4dp"
+                    android:maxLines="3"
+                    android:ellipsize="end" />
+
+                <Button
+                    android:id="@+id/npShowLyrics"
+                    style="@style/Button.White"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="Show lyrics" />
+            </LinearLayout>
+
+            <!-- Related: more from this artist, more from this album -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:paddingTop="14dp">
+                android:orientation="vertical"
+                android:paddingTop="20dp">
 
-                <Button
-                    android:id="@+id/npQueue"
-                    style="@style/Button.NpShortcut"
-                    android:layout_width="0dp"
+                <TextView
+                    android:id="@+id/npRelatedTitle"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:drawableStart="@drawable/ic_queue"
-                    android:text="Queue" />
+                    android:textColor="@color/text_primary"
+                    android:textSize="17sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:ellipsize="end" />
 
-                <Button
-                    android:id="@+id/npLyrics"
-                    style="@style/Button.NpShortcut"
-                    android:layout_width="0dp"
+                <LinearLayout
+                    android:id="@+id/npRelatedRow"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginStart="8dp"
-                    android:drawableStart="@drawable/ic_square_stop"
-                    android:text="Lyrics" />
-
-                <Button
-                    android:id="@+id/npEqualizer"
-                    style="@style/Button.NpShortcut"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginStart="8dp"
-                    android:drawableStart="@drawable/ic_equalizer"
-                    android:text="EQ" />
+                    android:orientation="horizontal"
+                    android:paddingTop="12dp" />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
 
-    <!-- Pinned bottom bar: the reference keeps transport reachable at all times. -->
+    <!-- Pinned mini bar under the lyrics sheet: the reference keeps transport
+         reachable while the sheet scrolls over the player. -->
     <LinearLayout
         android:id="@+id/npBottomBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
+        android:visibility="gone"
         android:orientation="vertical"
         android:paddingStart="16dp"
         android:paddingEnd="12dp"

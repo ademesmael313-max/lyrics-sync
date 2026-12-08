@@ -52,7 +52,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private lateinit var barSeek: SeekBar
     private lateinit var barPlay: ImageButton
     private lateinit var repeatButton: ImageButton
-    private lateinit var vinyl: com.lyricssync.app.ui.VinylView
+    private lateinit var preview: com.lyricssync.app.ui.LyricsPreview
+    private lateinit var originCaption: TextView
 
     /** Set once, after the entrance animation, so the sheet is not touched mid-rise. */
     private var mood: com.lyricssync.app.mood.MoodShell? = null
@@ -72,6 +73,14 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         bind()
         Theme.apply(this)
         render(forceArt = true)
+        // Populate the preview and the related shelf on first open; later updates
+        // arrive through onTrackChanged.
+        current()?.let { track ->
+            preview.load(track)
+            // The library query is a MediaStore scan, so it waits for the first
+            // frame: the player must draw before the shelf is filled in.
+            window.decorView.postDelayed({ showRelatedFor(track) }, 260L)
+        }
     }
 
     private fun bind() {
@@ -96,10 +105,12 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         barSeek = findViewById(R.id.npBarSeek)
         barPlay = findViewById(R.id.npBarPlay)
         repeatButton = findViewById(R.id.npRepeat)
-        vinyl = findViewById(R.id.npVinyl)
+        originCaption = findViewById(R.id.npOriginCaption)
         styleBar()
 
         // Glass lyric pill on the artwork plus a large tap target on the cover.
+        preview = com.lyricssync.app.ui.LyricsPreview(this)
+        preview.attach { openLyrics() }
         findViewById<View>(R.id.npLyricPill).setOnClickListener { openLyrics() }
         findViewById<View>(R.id.npLyricPill).setOnLongClickListener {
             startActivity(Intent(this, LyricsActivity::class.java).putExtra(LyricsActivity.EXTRA_FIND, true))
@@ -124,7 +135,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
         findViewById<View>(R.id.npCollapse).setOnClickListener { finish() }
         findViewById<View>(R.id.npOverflow).setOnClickListener { current()?.let { showOptions(it) } }
-        vinyl.setOnClickListener { current()?.let { showCoverActions(it) } }
         findViewById<View>(R.id.npArt).setOnClickListener { current()?.let { showCoverActions(it) } }
         findViewById<View>(R.id.npArt).setOnLongClickListener {
             openLyrics()
@@ -193,14 +203,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             renderLike()
         }
         findViewById<View>(R.id.npQueue).setOnClickListener { QueueSheet.show(this, player) }
-        findViewById<View>(R.id.npLyrics).setOnClickListener {
-            startActivity(Intent(this, LyricsActivity::class.java))
-        }
-        findViewById<View>(R.id.npLyrics).setOnLongClickListener {
-            startActivity(Intent(this, LyricsActivity::class.java).putExtra(LyricsActivity.EXTRA_FIND, true))
-            true
-        }
-        findViewById<View>(R.id.npEqualizer).setOnClickListener { Equalizer.show(this) }
 
         seek.listener = object : com.lyricssync.app.ui.HeatmapSeekBar.OnSeekListener {
             override fun onStartTracking() {
@@ -227,7 +229,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             if (width <= 0) return@post
             artFrame.layoutParams.height = width
             artFrame.requestLayout()
-            art.setImageDrawable(art.drawable)
         }
     }
 
@@ -251,6 +252,16 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     }
 
     private fun current(): Track? = player.current()
+
+    /** Fills the related shelf off the critical path. */
+    private fun showRelatedFor(track: Track) {
+        if (isFinishing) return
+        preview.showRelated(
+            track,
+            findViewById(R.id.npRelatedRow),
+            findViewById(R.id.npRelatedTitle)
+        ) { pick -> player.playTrack(pick, from = listOf(pick), origin = "Related") }
+    }
 
     /** Long-press/tap on the artwork offers to replace it for the whole album. */
     /**
@@ -303,7 +314,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         }
         val photoUri = store.photo(track.uri)
         if (photoUri != null) {
-            vinyl.setOnLongClickListener {
+            // The memory photo lives on the cover now: a long-press opens it.
+            art.setOnLongClickListener {
                 runCatching {
                     startActivity(
                         android.content.Intent(android.content.Intent.ACTION_VIEW)
@@ -404,15 +416,24 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             duration.text = "--:--"
             barSeek.max = 1
             barSeek.progress = 0
-            vinyl.setArt(null)
             Motion.breathe(artFrame, false)
+            preview.load(null)
             return
         }
         Motion.swapText(title, prefs.displayTitle(track.uri, track.title))
         Motion.swapText(artist, prefs.displayArtist(track.uri, track.subtitle))
         Motion.swapText(album, track.album)
         album.visibility = if (prefs.showAlbumLine) View.VISIBLE else View.GONE
-        origin.text = player.queue.origin.ifBlank { "Playing now" }.uppercase()
+        // "Playing from playlist" above the queue name, like the reference.
+        val originName = player.queue.origin.ifBlank { "Your library" }
+        originCaption.text = when {
+            originName.startsWith("Playlist", true) -> "Playing from playlist"
+            originName.startsWith("Album", true) -> "Playing from album"
+            originName.startsWith("Artist", true) -> "Playing from artist"
+            originName.equals("Shuffle", true) -> "Playing from shuffle"
+            else -> "Playing from"
+        }
+        origin.text = originName
         // Memory count for this track, appended once the origin label exists.
         syncMemories(track)
         playButton.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
@@ -422,8 +443,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         shuffle.setColorFilter(if (player.queue.shuffleEnabled) colors.accent else colors.textSecondary)
         renderRepeat()
         renderLike()
-        // The platter follows playback: spinning while playing, coasting down when paused.
-        vinyl.setImmediate(player.isPlaying)
+
         // A barely visible breath on the cover keeps the screen alive while the
         // song plays; it stops the moment playback does.
         Motion.breathe(artFrame, player.isPlaying)
@@ -436,7 +456,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
                 art.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(110L).start()
                 art.postDelayed({
                     art.setImageBitmap(bitmap)
-                    vinyl.setArt(bitmap)
                     art.animate().alpha(if (bitmap == null) 0f else 1f)
                         .scaleX(1f).scaleY(1f).setDuration(240L).start()
                 }, 90L)
@@ -498,6 +517,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
     private fun updateProgress() {
         mood?.tick()
+        preview.update(player.positionMs, player.isPlaying)
         val total = player.durationMs
         if (!scrubbing) {
             val pos = player.positionMs
@@ -519,6 +539,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
     override fun onTrackChanged(track: Track?) {
         render(forceArt = true)
+        preview.load(track)
+        if (track != null) window.decorView.postDelayed({ showRelatedFor(track) }, 260L)
         mood?.attach()
         val uri = track?.uri
         if (uri != null) seek.setHeat(heatmap.buckets(uri)) else seek.setHeat(IntArray(0))
@@ -532,7 +554,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         barPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         Motion.pop(playButton, 1.08f)
         Motion.breathe(artFrame, playing)
-        if (playing) vinyl.start() else vinyl.pause()
     }
 
     override fun onProgress(positionMs: Long, durationMs: Long) = updateProgress()
