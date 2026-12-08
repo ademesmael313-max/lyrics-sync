@@ -75,9 +75,12 @@ class LyricsWidgetProvider : AppWidgetProvider() {
             val file = MediaRepository.siblingLrc(track.folder)
             val text = file?.let { runCatching { it.readText() }.getOrNull() } ?: return null
             val lines: List<LyricLine> = Lrc.parse(text).sorted().lines
-            val index = Lrc.indexAt(lines, positionMs)
-            if (index < 0) return lines.firstOrNull()?.text
-            return lines.getOrNull(index)?.text
+            // Plain lyrics get estimated timings, so the widget's line advances
+            // with the song rather than staying on the first one.
+            val prepared = com.lyricssync.app.lrc.LyricsSync.prepare(lines, track.durationMs)
+            val index = Lrc.indexAt(prepared.lines, positionMs)
+            if (index < 0) return prepared.lines.firstOrNull()?.text
+            return prepared.lines.getOrNull(index)?.text
         }
 
         private fun activity(context: Context, target: Class<*>): PendingIntent =

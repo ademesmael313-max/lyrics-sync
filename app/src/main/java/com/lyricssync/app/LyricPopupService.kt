@@ -25,6 +25,7 @@ import android.widget.Toast
 import com.lyricssync.app.lrc.Lrc
 import com.lyricssync.app.lrc.LyricLine
 import com.lyricssync.app.lrc.LyricsFinder
+import com.lyricssync.app.lrc.LyricsSync
 import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.media.Track
 import com.lyricssync.app.player.PlayerController
@@ -330,18 +331,29 @@ class LyricPopupService : Service(), PlayerController.Listener {
         fetchOnline(track)
     }
 
-    /** Local `.lrc` beside the audio first, then the app's saved copy. */
+    /**
+     * Local `.lrc` beside the audio first, then the app's saved copy, then the
+     * bundled demo text. Plain lyrics are given estimated timings so the card
+     * still rolls with the song instead of freezing on the first line.
+     */
     private fun loadLocal(track: Track): Pair<List<LyricLine>, String> {
-        MediaRepository.siblingLrc(track.folder)?.let { file ->
-            val parsed = runCatching { Lrc.parse(file.readText()).sorted().lines }.getOrNull()
-            if (!parsed.isNullOrEmpty()) return parsed to "synced"
+        val loaded: Pair<List<LyricLine>, String> = run {
+            MediaRepository.siblingLrc(track.folder)?.let { file ->
+                val parsed = runCatching { Lrc.parse(file.readText()).sorted().lines }.getOrNull()
+                if (!parsed.isNullOrEmpty()) return@run parsed to "synced"
+            }
+            val stored = LyricsStore.library(filesDir).song(idFor(track))
+            if (stored != null && stored.lrc.isNotBlank()) {
+                return@run Lrc.parse(stored.lrc).sorted().lines to stored.source
+            }
+            com.lyricssync.app.demo.DemoLyrics.forTrack(track)?.let { demo ->
+                return@run Lrc.parse(demo).sorted().lines to "demo lyrics"
+            }
+            emptyList<LyricLine>() to ""
         }
-        val stored = LyricsStore.library(filesDir).song(idFor(track))
-        val source = stored?.source.orEmpty()
-        if (stored != null && stored.lrc.isNotBlank()) {
-            return Lrc.parse(stored.lrc).sorted().lines to source
-        }
-        return emptyList<LyricLine>() to ""
+        val duration = player.durationMs.takeIf { it > 0L } ?: track.durationMs
+        val prepared = LyricsSync.prepare(loaded.first, duration, prefs.estimateTiming)
+        return prepared.lines to LyricsSync.label(loaded.second, prepared)
     }
 
     private fun idFor(track: Track): String = "track-" + track.uri.hashCode().toUInt().toString(16)

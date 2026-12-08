@@ -19,6 +19,7 @@ import com.lyricssync.app.lrc.Lrc
 import com.lyricssync.app.lrc.LrcDocument
 import com.lyricssync.app.lrc.LyricLine
 import com.lyricssync.app.lrc.LyricsFinder
+import com.lyricssync.app.lrc.LyricsSync
 import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.player.PlayerController
 import com.lyricssync.app.storage.Prefs
@@ -54,6 +55,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     private var editing = false
     private var source = ""
     private var fetching = false
+
+    /** True while [lines] carry estimated times, so they are never written to a user's own `.lrc`. */
+    private var timingsEstimated = false
     private var backdropKey: String? = null
     private var firstBackdrop = true
 
@@ -238,19 +242,32 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     /**
      * Lyrics come from a sibling .lrc, the app's store (which also caches online
-     * results), or an empty sheet. The second value is the provenance label.
+     * results), the bundled demo text, or an empty sheet. Whatever comes back is
+     * made playhead-ready first, and the second value is the provenance label.
      */
     private fun loadLyrics(track: com.lyricssync.app.media.Track): Pair<List<LyricLine>, String> {
         val stored = store.song(idFor(track))
-        MediaRepository.siblingLrc(track.folder)?.let { file ->
-            val parsed = runCatching { Lrc.parse(file.readText()).sorted().lines }.getOrNull()
-            if (!parsed.isNullOrEmpty()) return parsed to "local .lrc"
+        val loaded: Pair<List<LyricLine>, String> = run {
+            MediaRepository.siblingLrc(track.folder)?.let { file ->
+                val parsed = runCatching { Lrc.parse(file.readText()).sorted().lines }.getOrNull()
+                if (!parsed.isNullOrEmpty()) return@run parsed to "local .lrc"
+            }
+            if (stored != null && stored.lrc.isNotBlank()) {
+                return@run Lrc.parse(stored.lrc).sorted().lines to stored.source
+            }
+            com.lyricssync.app.demo.DemoLyrics.forTrack(track)?.let { demo ->
+                return@run Lrc.parse(demo).sorted().lines to "demo lyrics"
+            }
+            emptyList<LyricLine>() to ""
         }
-        if (stored != null && stored.lrc.isNotBlank()) {
-            return Lrc.parse(stored.lrc).sorted().lines to stored.source
-        }
-        return emptyList<LyricLine>() to ""
+        val prepared = LyricsSync.prepare(loaded.first, durationFor(track), prefs.estimateTiming)
+        timingsEstimated = prepared.estimated
+        return prepared.lines to LyricsSync.label(loaded.second, prepared)
     }
+
+    /** Song length for timing estimates: the live player first, then the library row. */
+    private fun durationFor(track: com.lyricssync.app.media.Track?): Long =
+        player.durationMs.takeIf { it > 0L } ?: (track?.durationMs ?: 0L)
 
     // ----------------------------------------------------------------- online
 
@@ -397,6 +414,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                         }
                         lines = parsed
                         source = found.source
+                        timingsEstimated = false
                         syncView.setLines(lines)
                         activeIndex = Lrc.indexAt(lines, player.positionMs)
                         syncView.jumpTo(activeIndex)
@@ -508,7 +526,11 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                     toast("Add at least one line")
                     return@setOnClickListener
                 }
-                lines = parsed
+                // Pasted plain lines are synced here too, so the sheet moves
+                // straight away instead of waiting for a manual stamp.
+                val prepared = LyricsSync.prepare(parsed, durationFor(track), prefs.estimateTiming)
+                timingsEstimated = prepared.estimated
+                lines = prepared.lines
                 syncView.setLines(lines)
                 saveAll()
                 renderCounts(track ?: return@setOnClickListener)
@@ -552,8 +574,10 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                 )
             )
 
+        // Estimated timings stay in the app's own store: a real `.lrc` the user
+        // wrote (or downloaded) must not be overwritten with guesses.
         val neighbour = siblingPath(track.folder)
-        if (neighbour != null) {
+        if (neighbour != null && !timingsEstimated) {
             runCatching { neighborFile(neighbour).writeText(text) }
         }
         if (!quiet) toast("Lyrics saved")
@@ -608,10 +632,17 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                     toast("Could not read that file")
                     return
                 }
-                lines = Lrc.parse(text).sorted().lines
+                val current = player.current()
+                val prepared = LyricsSync.prepare(
+                    Lrc.parse(text).sorted().lines,
+                    durationFor(current),
+                    prefs.estimateTiming
+                )
+                timingsEstimated = prepared.estimated
+                lines = prepared.lines
                 syncView.setLines(lines)
                 saveAll()
-                player.current()?.let { renderCounts(it) }
+                current?.let { renderCounts(it) }
                 toast("Imported ${lines.size} lines")
             }
             REQ_EXPORT -> {

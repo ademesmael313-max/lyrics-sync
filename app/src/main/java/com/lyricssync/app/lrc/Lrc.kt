@@ -147,6 +147,60 @@ object Lrc {
     fun shift(lines: List<LyricLine>, deltaMs: Long): List<LyricLine> =
         lines.map { if (it.isTimed) it.copy(startMs = (it.startMs + deltaMs).coerceAtLeast(0L)) else it }
 
+    /**
+     * Fills in the lines that have no timestamp so plain lyrics still follow the
+     * music. Stamped lines keep their stamp; each run of unstamped lines is
+     * spread between the stamps on either side (the intro and outro bounds for
+     * the first and last blocks), sharing the time by character count so a long
+     * line gets proportionally longer to sing than a short one.
+     *
+     * Returns the input unchanged when the list is too short, the length is
+     * unusable, or every line is already stamped.
+     */
+    fun autoTimed(lines: List<LyricLine>, durationMs: Long): List<LyricLine> {
+        if (lines.size < 2 || durationMs < 5_000L) return lines
+        if (lines.all { it.isTimed }) return lines
+
+        val stamps = LongArray(lines.size) { if (lines[it].isTimed) lines[it].startMs else -1L }
+        // Keep only a strictly increasing run of real stamps: a malformed file
+        // must not drag a whole block of lyrics backwards.
+        var previous = -1L
+        for (index in stamps.indices) {
+            if (stamps[index] < 0L) continue
+            if (stamps[index] <= previous) stamps[index] = -1L else previous = stamps[index]
+        }
+
+        val weights = lines.map { line -> line.text.count { !it.isWhitespace() }.coerceAtLeast(1) }
+        val intro = (durationMs * 0.04).toLong()
+        val outro = (durationMs * 0.97).toLong()
+
+        var index = 0
+        while (index < stamps.size) {
+            if (stamps[index] >= 0L) {
+                index++
+                continue
+            }
+            var end = index
+            while (end < stamps.size && stamps[end] < 0L) end++
+            val from = if (index == 0) intro else stamps[index - 1]
+            val to = (if (end < stamps.size) stamps[end] else outro)
+                .coerceAtLeast(from + MIN_AUTO_GAP)
+            val block = (index until end).sumOf { weights[it] }.coerceAtLeast(1)
+            var carried = 0
+            for (slot in index until end) {
+                // Each line starts in the middle of its own slice, so a single
+                // line between two stamps never lands exactly on either one.
+                stamps[slot] = from + (to - from) * (2L * carried + weights[slot]) / (2L * block)
+                carried += weights[slot]
+            }
+            index = end
+        }
+
+        return lines.mapIndexed { i, line ->
+            if (line.isTimed) line else line.copy(startMs = stamps[i])
+        }
+    }
+
     /** Splits pasted text into draft lines, dropping blank ones. */
     fun drafts(text: String): List<LyricLine> =
         text.split('\n')
@@ -155,6 +209,9 @@ object Lrc {
             .map { LyricLine(-1L, it) }
 
     fun withOffset(lines: List<LyricLine>, offsetMs: Long): List<LyricLine> = shift(lines, offsetMs)
+
+    /** Smallest gap between two estimated lines, so a run never collapses. */
+    private const val MIN_AUTO_GAP = 400L
 
     private fun toMillis(minutes: String, seconds: String, fraction: String): Long {
         val mm = minutes.toLongOrNull() ?: 0L

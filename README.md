@@ -81,6 +81,19 @@ timestamp is reached, the same way the lyrics view works with a hand-written `.l
 If a source only has plain text, the lines are spread evenly across the song length (6 % intro, 90 %
 body) and the sheet labels them **"estimated timing"** instead of pretending they are synced.
 
+## Plain lyrics still sync
+
+A pasted sheet, a plain-text online result or a half-stamped `.lrc` has no per-line times of its own, so
+it used to sit on the first line forever. `lrc/LyricsSync` now fills the missing stamps in before the
+sheet is shown: real timestamps are always kept, and each run of untimed lines is spread between the
+stamps on either side (intro and outro bounds for the first and last blocks), sharing the time by
+character count so a long line gets longer to sing than a short one (`Lrc.autoTimed`).
+
+Nothing is written to disk — the estimate is recomputed from the song length on every load — and the
+sheet's source label says **auto sync** so an estimate is never mistaken for a real `.lrc`. The floating
+card and the home-screen widget use the same helper, and the three bundled demo songs ship with lyrics,
+so a fresh install shows the sheet moving before any library permission is granted.
+
 ## Floating lyric card (Musixmatch style)
 
 *Floating lyrics* in the lyric sheet (long-press the lyric button on Now Playing too, or Settings →
