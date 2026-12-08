@@ -104,6 +104,9 @@ class PlaybackService : Service(), PlayerController.Listener {
     override fun onDestroy() {
         runCatching { unregisterReceiver(noisyReceiver) }
         player.removeListener(this)
+        // Without this, closing the app left the MediaPlayer running with no
+        // notification and no way to stop the audio.
+        if (player.isPlaying) player.pause()
         session.isActive = false
         session.release()
         haptics.release()
@@ -271,6 +274,9 @@ class PlaybackService : Service(), PlayerController.Listener {
     private fun publish() {
         publishMetadata()
         publishState()
+        // Nothing to show yet: do not post a permanent "Nothing playing" card
+        // just because the service started.
+        if (player.current() == null && !player.isPlaying) return
         val notification = buildNotification()
         runCatching {
             val manager = getSystemService(NotificationManager::class.java)

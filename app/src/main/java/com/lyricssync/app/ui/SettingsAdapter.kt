@@ -118,6 +118,8 @@ class SettingsAdapter(
         chevron.setColorFilter(colors.textSecondary)
         icon.setColorFilter(colors.textSecondary)
 
+        // Press feedback matches the cards and chips elsewhere on the screen.
+        Theme.pressable(view, 0.985f)
         // Reset everything, then show only what this row uses.
         icon.visibility = View.GONE
         subtitle.visibility = View.GONE

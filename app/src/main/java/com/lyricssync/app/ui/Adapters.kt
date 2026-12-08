@@ -59,16 +59,18 @@ object TrackRow {
         val art = view.findViewById<ImageView>(R.id.trackArt)
         art.clipToOutline = true
         art.background = Theme.rounded(Theme.colors(view.context).surfaceAlt, 12f * view.resources.displayMetrics.density)
-        val cached = cache[Artwork.key(track, 160)]
-        if (cached != null || cache.containsKey(Artwork.key(track, 160))) {
-            art.setImageBitmap(cached)
+        val artKey = Artwork.key(track, 160)
+        // Claim the row before any async load: a callback that lands after the
+        // list has recycled this view must not paint the previous song's cover.
+        view.tag = track.id
+        if (cache.containsKey(artKey)) {
+            art.setImageBitmap(cache[artKey])
         } else {
             art.setImageDrawable(null)
             Artwork.load(view.context, track, 160) { bitmap ->
-                cache[Artwork.key(track, 160)] = bitmap
+                cache[artKey] = bitmap
                 if (view.tag == track.id) art.setImageBitmap(bitmap)
             }
-            view.tag = track.id
         }
     }
 
@@ -161,20 +163,23 @@ class EntryAdapter(
         view.findViewById<TextView>(R.id.trackTitle).setTextColor(RowColors.textPrimary(view))
         view.findViewById<TextView>(R.id.trackSubtitle).text = entry.subtitle
         view.findViewById<TextView>(R.id.trackDuration).text = entry.count.toString()
+        view.findViewById<TextView>(R.id.trackDuration).setTextColor(RowColors.textSecondary(view))
         view.findViewById<TextView>(R.id.trackBadge).visibility = View.GONE
         val art = view.findViewById<ImageView>(R.id.trackArt)
         art.clipToOutline = true
         art.background = Theme.rounded(Theme.colors(view.context).surfaceAlt, 12f * view.resources.displayMetrics.density)
         val track = entry.artTrack
         if (track != null) {
-            val cached = artCache[Artwork.key(track, 160)]
-            art.setImageBitmap(cached)
-            if (cached == null && !artCache.containsKey(Artwork.key(track, 160))) {
+            val artKey = Artwork.key(track, 160)
+            view.tag = track.id
+            if (artCache.containsKey(artKey)) {
+                art.setImageBitmap(artCache[artKey])
+            } else {
+                art.setImageDrawable(null)
                 Artwork.load(view.context, track, 160) { bitmap ->
-                    artCache[Artwork.key(track, 160)] = bitmap
+                    artCache[artKey] = bitmap
                     if (view.tag == track.id) art.setImageBitmap(bitmap)
                 }
-                view.tag = track.id
             }
         } else {
             art.setImageResource(entry.iconRes)

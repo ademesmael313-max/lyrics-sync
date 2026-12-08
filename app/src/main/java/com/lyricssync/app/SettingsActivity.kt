@@ -404,7 +404,7 @@ class SettingsActivity : Activity() {
     private fun playbackRows(): List<SettingRow> = listOf(
         SettingRow.Section("Timers"),
         SettingRow.Entry("Sleep timer", sleepLabel(), R.drawable.ic_timer) {
-            SleepSheet.show(this, com.lyricssync.app.player.SleepTimer { }, prefs)
+            SleepSheet.show(this, com.lyricssync.app.player.PlayerController.get(this).sleepTimer, prefs)
         },
         SettingRow.Section("Resume"),
         SettingRow.Toggle(
@@ -446,11 +446,11 @@ class SettingsActivity : Activity() {
         },
         SettingRow.Section("About"),
         SettingRow.Note(
-            "Lyrics Sync Player 2.3\n" +
+            "Lyrics Sync Player $versionName\n" +
                 "No ads · no accounts. Works fully offline; online artwork and online lyrics are opt-in.\n" +
                 "Queue, playlists, lyrics and covers live on this device."
         ),
-        SettingRow.Info("Version", "2.3.0")
+        SettingRow.Info("Version", versionName)
     )
 
     // ---------------------------------------------------------------- helpers
@@ -492,11 +492,9 @@ class SettingsActivity : Activity() {
 
     private fun nudgeIndex(): Int = listOf(10, 50, 100, 250).indexOf(prefs.nudgeMs).coerceAtLeast(0)
 
-    private fun sleepLabel(): String = when {
-        prefs.sleepMinutes > 0 -> "${prefs.sleepMinutes} min"
-        prefs.sleepSongs > 0 -> "${prefs.sleepSongs} songs"
-        else -> "Off"
-    }
+    /** Live state of the shared timer, not the last value that was saved. */
+    private fun sleepLabel(): String =
+        com.lyricssync.app.player.PlayerController.get(this).sleepTimer.statusText()
 
     private fun canDrawOverlays(): Boolean =
         android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M ||
@@ -512,6 +510,12 @@ class SettingsActivity : Activity() {
             )
         }
     }
+
+    /** Read from the manifest so the About page cannot drift from the build. */
+    private val versionName: String
+        get() = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull() ?: "3.6.0"
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 

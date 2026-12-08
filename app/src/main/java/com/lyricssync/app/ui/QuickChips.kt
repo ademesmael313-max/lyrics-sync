@@ -40,6 +40,7 @@ object QuickChips {
                     background = Theme.rounded(colors.surfaceAlt, 999f, colors.divider)
                     isClickable = true
                     setOnClickListener { action() }
+                    Theme.pressable(this, 0.94f)
                 }
                 val params = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 params.marginEnd = dp(activity, 8)

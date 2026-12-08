@@ -72,9 +72,23 @@ object EqEngine {
     val curveCopy: FloatArray
         get() = curve.copyOf()
 
+    /**
+     * Extra level the bass/surround effects add on top of the curve, in dB.
+     * BassBoost is a low shelf of up to ~9 dB at full strength and the
+     * virtualizer widens with a couple of dB of gain, so a guard that only
+     * looked at the curve said "safe" while the chain was already past 0 dB.
+     */
+    private val effectBoostDb: Float
+        get() {
+            if (!eqEnabled || bypassed) return 0f
+            val bass = bassAmount / 1000f * 9f
+            val widen = if (mono) 0f else surroundAmount / 1000f * 3f
+            return bass + widen
+        }
+
     /** Loudest point of the chain, in dB, so the UI can warn about clipping. */
     val peakDb: Float
-        get() = curve.max() + preampDb
+        get() = curve.max() + preampDb + effectBoostDb
 
     private fun prefs(): Prefs? = appContext?.let { Prefs(it) }
 
@@ -180,13 +194,23 @@ object EqEngine {
     fun setBass(amount: Int) {
         bassAmount = amount.coerceIn(0, 1000)
         prefs()?.eqBass = bassAmount
+        trimHeadroomIfEnabled()
         applyAll()
     }
 
     fun setSurround(amount: Int) {
         surroundAmount = amount.coerceIn(0, 1000)
         prefs()?.eqSurround = surroundAmount
+        trimHeadroomIfEnabled()
         applyAll()
+    }
+
+    /** Auto headroom has to follow the knobs too, not just the curve. */
+    private fun trimHeadroomIfEnabled() {
+        val store = prefs() ?: return
+        if (!store.eqAutoHeadroom) return
+        preampDb = autoHeadroomDb().coerceIn(-12f, 6f)
+        store.eqPreamp = preampDb
     }
 
     /**
@@ -200,8 +224,8 @@ object EqEngine {
         applyAll()
     }
 
-    /** Trims the preamp so the loudest band sits at 0 dB instead of clipping. */
-    fun autoHeadroomDb(): Float = -max(0f, curve.max())
+    /** Trims the preamp so the loudest point of the whole chain sits at 0 dB. */
+    fun autoHeadroomDb(): Float = -max(0f, curve.max() + effectBoostDb)
 
     fun applyAutoHeadroom() {
         setPreamp(autoHeadroomDb())

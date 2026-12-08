@@ -28,6 +28,7 @@ import com.lyricssync.app.player.PlayerController
 import com.lyricssync.app.storage.Prefs
 import com.lyricssync.app.ui.EqBandSlider
 import com.lyricssync.app.ui.EqKnob
+import com.lyricssync.app.ui.Motion
 import com.lyricssync.app.ui.Theme
 import java.util.Locale
 import kotlin.math.abs
@@ -88,6 +89,9 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
     /** Guards listener callbacks while the UI is being written from the engine. */
     private var syncing = false
 
+    /** Which page the Bands/Room switch is showing, for the slide direction. */
+    private var pageIndex = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         player = PlayerController.get(this)
@@ -99,6 +103,9 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
         Theme.apply(this)
         bindSession()
         Theme.enter(this, findViewById(android.R.id.content), riseDp = 6f)
+        // The towers rise to the saved curve once, so the screen assembles
+        // itself instead of appearing fully drawn.
+        findViewById<View>(android.R.id.content).post { animateBands(List(EqEngine.BANDS.size) { 0f }) }
     }
 
     override fun onDestroy() {
@@ -133,6 +140,7 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
         )
         root.addView(pages, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(tabBar())
+        roomPage.visibility = View.GONE
         showPage(0)
         return root
     }
@@ -282,7 +290,10 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
         label(labelText, 13f, colors.textSecondary).apply {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(9), dp(16), dp(9))
-            setOnClickListener { onClick() }
+            setOnClickListener { view ->
+                Motion.pop(view, 1.06f)
+                onClick()
+            }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -386,10 +397,32 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
             enableSwitch.isChecked = true
         }
         exitBypass()
+        // Remember where the thumbs are so the new curve is eased in from there.
+        val before = bandSliders.map { it.valueDb }
         EqEngine.setCurve(curve)
         if (prefs.eqAutoHeadroom) EqEngine.applyAutoHeadroom()
         syncCurveUi()
+        animateBands(before)
         buildChips()
+    }
+
+    /**
+     * Eases each band from [from] to the engine's current curve, staggered from
+     * left to right so a preset change reads as a sweep across the spectrum.
+     */
+    private fun animateBands(from: List<Float>) {
+        val curve = EqEngine.curveCopy
+        bandSliders.forEachIndexed { index, slider ->
+            val target = curve.getOrElse(index) { 0f }
+            val start = from.getOrElse(index) { 0f }
+            if (start == target) {
+                slider.valueDb = target
+                return@forEachIndexed
+            }
+            Motion.countTo(start, target, 320L + index * 24L, startDelayMs = index * 26L) { value ->
+                slider.valueDb = value
+            }
+        }
     }
 
     // --------------------------------------------------------------- room page
@@ -414,6 +447,9 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
             if (!syncing) {
                 EqEngine.setBass((value * 1000).roundToInt())
                 if (!EqEngine.enabled) enableSwitch.isChecked = true
+                // Bass adds level, so the headroom trim and the clip warning move with it.
+                if (prefs.eqAutoHeadroom) refreshPreampUi()
+                refreshClip()
             }
         }
 
@@ -430,6 +466,8 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
             if (!syncing) {
                 EqEngine.setSurround((value * 1000).roundToInt())
                 if (!EqEngine.enabled) enableSwitch.isChecked = true
+                if (prefs.eqAutoHeadroom) refreshPreampUi()
+                refreshClip()
             }
         }
 
@@ -532,7 +570,6 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
                 balanceValue.text = balanceLabel(0.5f)
             }
             refreshSegments(stereoMono, if (mono) 1 else 0)
-            surroundValue.text = "${(EqEngine.surround / 10f).roundToInt()}%"
         }
 
         val channelRow = LinearLayout(this).apply {
@@ -749,25 +786,53 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
 
     private fun refreshClip() {
         val peak = EqEngine.peakDb
-        if (EqEngine.enabled && !EqEngine.isBypassed && peak > 0.4f) {
-            clipBadge.visibility = View.VISIBLE
+        val clipping = EqEngine.enabled && !EqEngine.isBypassed && peak > 0.4f
+        if (clipping) {
             clipBadge.text = "Peak ${formatDb(peak)} dB \u00b7 turn on Auto headroom or lower the preamp"
-        } else {
-            clipBadge.visibility = View.GONE
         }
+        Motion.fade(clipBadge, clipping)
     }
 
+    /** Cross-fades the two pages, sliding in from the side the user came from. */
     private fun showPage(index: Int) {
         if (!::bandsPage.isInitialized) return
-        bandsPage.visibility = if (index == 0) View.VISIBLE else View.GONE
-        roomPage.visibility = if (index == 1) View.VISIBLE else View.GONE
+        val next = if (index == 0) bandsPage else roomPage
+        val previous = if (index == 0) roomPage else bandsPage
         paintTab(tabBands, index == 0)
         paintTab(tabRoom, index == 1)
+        if (index == pageIndex) {
+            next.visibility = View.VISIBLE
+            return
+        }
+        val density = resources.displayMetrics.density
+        val direction = if (index > pageIndex) 1f else -1f
+        pageIndex = index
+        previous.animate().cancel()
+        previous.animate()
+            .alpha(0f)
+            .translationX(-26f * density * direction)
+            .setDuration(130L)
+            .withEndAction {
+                previous.visibility = View.GONE
+                previous.alpha = 1f
+                previous.translationX = 0f
+            }
+            .start()
+        next.animate().cancel()
+        next.visibility = View.VISIBLE
+        next.alpha = 0f
+        next.translationX = 26f * density * direction
+        Motion.slideIn(next, 26f * density * direction, durationMs = 240L)
     }
 
     private fun paintTab(tab: TextView, selected: Boolean) {
         val colour = if (selected) colors.accent else colors.textSecondary
         tab.setTextColor(colour)
+        tab.background = if (selected) {
+            Theme.rounded(colors.accentDim, dp(16).toFloat())
+        } else {
+            null
+        }
         runCatching { tab.setCompoundDrawableTintList(ColorStateList.valueOf(colour)) }
     }
 

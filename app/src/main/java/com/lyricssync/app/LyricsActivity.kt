@@ -154,6 +154,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
      * photo; long-pressing replaces or clears it.
      */
     private fun bindMemoryChip() {
+        // Called from renderControls() (every track change): only build it once,
+        // otherwise a new chip is added to the root on every song.
+        if (memoryChip != null) return
         val root = findViewById<android.view.ViewGroup>(R.id.syncRootLayout)
         val chip = com.lyricssync.app.ui.MemoryChip(this)
         chip.visibility = View.GONE
@@ -250,9 +253,18 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         backdrop.visibility = if (on) View.VISIBLE else View.GONE
         badge.visibility = if (on) View.VISIBLE else View.GONE
         legend.visibility = if (on) View.VISIBLE else View.GONE
-        if (!on) return
         // The mood layer replaces the static wash; two washes would fight.
-        findViewById<View>(R.id.syncWash).alpha = 0.35f
+        findViewById<View>(R.id.syncWash).alpha = if (on) 0.35f else 1f
+        if (!on) {
+            // Switching the engine off must stop its ticker, and the wash has to
+            // come back to full strength.
+            mood?.release()
+            mood = null
+            return
+        }
+        // renderControls() calls this on every track change: reuse the running
+        // shell instead of stacking a new ticking engine each time.
+        if (mood != null) return
         mood = com.lyricssync.app.mood.MoodShell(this, prefs, backdrop, syncView, badge, legend).also {
             it.start()
         }
@@ -485,7 +497,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                 "Edit lyrics" to { editFullSheet() },
                 "Find lyrics online" to { fetchOnline(manual = true) },
                 "Sleep timer" to {
-                    com.lyricssync.app.ui.SleepSheet.show(this, com.lyricssync.app.player.SleepTimer { player.pause() }, prefs)
+                    com.lyricssync.app.ui.SleepSheet.show(this, player.sleepTimer, prefs)
                 },
                 "Equalizer" to { com.lyricssync.app.ui.Equalizer.show(this) }
             )

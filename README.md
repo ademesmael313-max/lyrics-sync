@@ -295,6 +295,7 @@ app/src/main/java/com/lyricssync/app/
   ui/LibraryScreens.kt       list scaffolding and grouping (albums/artists/folders)
   ui/Sheets.kt               queue and sleep bottom sheets
   EqualizerActivity.kt       full-screen equalizer: bands, presets and tone controls
+  ui/Motion.kt               shared motion vocabulary: entrances, press pops, breathing, eased bars
   player/EqEngine.kt         ten ISO bands mapped to device bands, persisted effects
   ui/Theme.kt                runtime dark/black/light theming
   ui/TrackSheet.kt           per-song menu (play next, queue, playlist, bookmark, info)

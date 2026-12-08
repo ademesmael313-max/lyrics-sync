@@ -15,12 +15,12 @@ import com.lyricssync.app.media.Track
 import com.lyricssync.app.player.PlayerController
 import com.lyricssync.app.player.PlaybackService
 import com.lyricssync.app.player.RepeatMode
-import com.lyricssync.app.player.SleepTimer
 import com.lyricssync.app.storage.Prefs
 import com.lyricssync.app.ui.Artwork
 import com.lyricssync.app.ui.ArtworkSheet
 import com.lyricssync.app.ui.ColorPalette
 import com.lyricssync.app.ui.Equalizer
+import com.lyricssync.app.ui.Motion
 import com.lyricssync.app.ui.QueueSheet
 import com.lyricssync.app.ui.Theme
 import com.lyricssync.app.ui.TrackSheet
@@ -97,6 +97,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         barPlay = findViewById(R.id.npBarPlay)
         repeatButton = findViewById(R.id.npRepeat)
         vinyl = findViewById(R.id.npVinyl)
+        styleBar()
 
         // Glass lyric pill on the artwork plus a large tap target on the cover.
         findViewById<View>(R.id.npLyricPill).setOnClickListener { openLyrics() }
@@ -163,6 +164,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         shuffle.setOnClickListener {
             val on = player.toggleShuffle()
             toast(if (on) "Shuffle on" else "Shuffle off")
+            Motion.pop(shuffle, 1.15f)
+            shuffle.setColorFilter(if (on) colors.accent else colors.textSecondary)
         }
         // Repeat lives in the action row next to shuffle, like the reference.
         findViewById<View>(R.id.npRepeat).setOnLongClickListener {
@@ -186,6 +189,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             val track = current() ?: return@setOnClickListener
             val added = prefs.toggleBookmark(track)
             toast(if (added) "Bookmarked" else "Bookmark removed")
+            Motion.pop(like, 1.22f)
             renderLike()
         }
         findViewById<View>(R.id.npQueue).setOnClickListener { QueueSheet.show(this, player) }
@@ -225,6 +229,25 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             artFrame.requestLayout()
             art.setImageDrawable(art.drawable)
         }
+    }
+
+    /**
+     * Themes the pinned bottom bar. Its colours used to be baked into the layout
+     * (near-black panel, cream seek), which looked broken on the light theme and
+     * made the titles invisible there.
+     */
+    private fun styleBar() {
+        val bar = findViewById<View>(R.id.npBottomBar)
+        val radius = 20f * resources.displayMetrics.density
+        bar.background = Theme.roundedTop(colors.surface, radius, colors.divider)
+        bar.elevation = 12f * resources.displayMetrics.density
+        barTitle.setTextColor(colors.textPrimary)
+        barArtist.setTextColor(colors.textSecondary)
+        val tint = android.content.res.ColorStateList.valueOf(colors.accent)
+        barSeek.progressTintList = tint
+        barSeek.thumbTintList = tint
+        barSeek.progressBackgroundTintList =
+            android.content.res.ColorStateList.valueOf(Theme.withAlpha(colors.textPrimary, 0x30))
     }
 
     private fun current(): Track? = player.current()
@@ -359,22 +382,35 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
 
     private fun showOptions(track: Track) {
-        val sleep = SleepTimer { player.pause() }
-        TrackSheet.show(this, track, player, sleep)
+        TrackSheet.show(this, track, player, player.sleepTimer)
     }
 
     private fun render(forceArt: Boolean = false) {
         val track = current()
         if (track == null) {
-            title.text = "Nothing playing"
-            artist.text = "Pick a song from your library"
+            // Reset everything: the seek bar, platter and bar used to keep the
+            // last song's state after the queue was cleared.
+            Motion.swapText(title, "Nothing playing")
+            Motion.swapText(artist, "Pick a song from your library")
             album.text = ""
             playButton.setImageResource(R.drawable.ic_play)
+            barPlay.setImageResource(R.drawable.ic_play)
+            barTitle.text = title.text
+            barArtist.text = artist.text
+            seek.durationMs = 0
+            seek.setProgress(0)
+            seek.setHeat(IntArray(0))
+            position.text = Lrc.clock(0)
+            duration.text = "--:--"
+            barSeek.max = 1
+            barSeek.progress = 0
+            vinyl.setArt(null)
+            Motion.breathe(artFrame, false)
             return
         }
-        title.text = prefs.displayTitle(track.uri, track.title)
-        artist.text = prefs.displayArtist(track.uri, track.subtitle)
-        album.text = track.album
+        Motion.swapText(title, prefs.displayTitle(track.uri, track.title))
+        Motion.swapText(artist, prefs.displayArtist(track.uri, track.subtitle))
+        Motion.swapText(album, track.album)
         album.visibility = if (prefs.showAlbumLine) View.VISIBLE else View.GONE
         origin.text = player.queue.origin.ifBlank { "Playing now" }.uppercase()
         // Memory count for this track, appended once the origin label exists.
@@ -388,6 +424,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         renderLike()
         // The platter follows playback: spinning while playing, coasting down when paused.
         vinyl.setImmediate(player.isPlaying)
+        // A barely visible breath on the cover keeps the screen alive while the
+        // song plays; it stops the moment playback does.
+        Motion.breathe(artFrame, player.isPlaying)
 
         val key = Artwork.key(track, 1024)
         if (forceArt || key != lastTrackKey) {
@@ -491,6 +530,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     override fun onStateChanged(playing: Boolean) {
         playButton.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         barPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        Motion.pop(playButton, 1.08f)
+        Motion.breathe(artFrame, playing)
         if (playing) vinyl.start() else vinyl.pause()
     }
 
@@ -510,10 +551,13 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         super.onResume()
         colors = Theme.colors(this)
         Theme.apply(this)
+        styleBar()
         render(forceArt = false)
     }
 
     override fun onDestroy() {
+        // Stop the endless animations so a closed screen is not redrawn forever.
+        Motion.stop(artFrame)
         super.onDestroy()
         player.removeListener(this)
     }

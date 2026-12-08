@@ -95,11 +95,6 @@ class ListScreen(context: Context) : FrameLayout(context) {
         visibility = View.GONE
     }
 
-    private val footer = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(8), dp(16), dp(24))
-    }
-
     init {
         addView(listView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(emptyView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
@@ -108,12 +103,14 @@ class ListScreen(context: Context) : FrameLayout(context) {
 
     fun showEmpty(message: String) {
         emptyView.text = message
-        emptyView.visibility = View.VISIBLE
         listView.visibility = View.GONE
+        if (emptyView.visibility != View.VISIBLE) {
+            Motion.fade(emptyView, true)
+        }
     }
 
     fun hideEmpty() {
-        emptyView.visibility = View.GONE
+        if (emptyView.visibility == View.VISIBLE) Motion.fade(emptyView, false)
         listView.visibility = View.VISIBLE
     }
 

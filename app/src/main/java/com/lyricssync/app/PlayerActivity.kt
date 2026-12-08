@@ -36,6 +36,7 @@ import com.lyricssync.app.ui.EntryAdapter
 import com.lyricssync.app.ui.Grouping
 import com.lyricssync.app.ui.Headers
 import com.lyricssync.app.ui.ListScreen
+import com.lyricssync.app.ui.Motion
 import com.lyricssync.app.ui.Equalizer
 import com.lyricssync.app.ui.QueueAdapter
 import com.lyricssync.app.ui.SleepSheet
@@ -99,8 +100,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         prefs = Prefs(this)
         media = MediaRepository(this)
         player = PlayerController.get(this)
-        sleep = SleepTimer { player.pause(); toast("Sleep timer finished") }
-        player.onTrackFinished = { sleep.onSongFinished() }
+        // The player owns the timer, so one armed from Settings is the same one
+        // that counts songs down here.
+        sleep = player.sleepTimer
         player.addListener(this)
 
         colors = Theme.colors(this)
@@ -136,6 +138,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }
         findViewById<View>(R.id.miniInfo).setOnClickListener { openNowPlaying() }
         findViewById<View>(R.id.miniArt).setOnClickListener { openNowPlaying() }
+        // The whole card presses in slightly, so the mini player feels attached
+        // to the list it sits on rather than painted over it.
+        (miniPlayer as ViewGroup).getChildAt(0)?.let { Theme.pressable(it, 0.985f) }
         miniPlay.setOnClickListener {
             ensureService()
             player.toggle()
@@ -155,6 +160,42 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                     else -> false
                 }
             }
+        }
+    }
+
+    /**
+     * Paints one slot of the bottom row: tint, a soft accent pill behind the
+     * active tab and a short bounce on the icon that was just chosen.
+     */
+    private fun paintNav(entry: Tab, selected: Boolean) {
+        val tint = if (selected) colors.accent else colors.textSecondary
+        val icon = findViewById<ImageView>(entry.iconId)
+        val label = findViewById<TextView>(entry.labelId)
+        val slot = findViewById<View>(entry.navId)
+        icon.setColorFilter(tint)
+        label.setTextColor(tint)
+        label.alpha = if (selected) 1f else 0.85f
+        slot.background = if (selected) {
+            Theme.rounded(colors.accentDim, 18f * resources.displayMetrics.density)
+        } else {
+            android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
+        }
+        icon.animate().cancel()
+        if (selected) {
+            icon.scaleX = 1f
+            icon.scaleY = 1f
+            icon.animate()
+                .scaleX(1.16f)
+                .scaleY(1.16f)
+                .setDuration(150L)
+                .setInterpolator(android.view.animation.OvershootInterpolator(2.6f))
+                .withEndAction {
+                    icon.animate().scaleX(1.05f).scaleY(1.05f).setDuration(220L)
+                        .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+                }
+                .start()
+        } else {
+            icon.animate().scaleX(1f).scaleY(1f).setDuration(160L).start()
         }
     }
 
@@ -180,15 +221,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     private fun selectTab(value: Tab) {
         tab = value
-        Tab.entries.forEach { entry ->
-            val selected = entry == value
-            val tint = if (selected) colors.accent else colors.textSecondary
-            findViewById<ImageView>(entry.iconId).setColorFilter(tint)
-            findViewById<TextView>(entry.labelId).setTextColor(tint)
-        }
-        Tab.SEARCH.let { findViewById<ImageView>(it.iconId).setColorFilter(colors.textSecondary) }
-        Tab.MORE.let { findViewById<ImageView>(it.iconId).setColorFilter(colors.textSecondary) }
-        titleView.text = filter?.first ?: value.label
+        Tab.entries.forEach { entry -> paintNav(entry, entry == value) }
+        Motion.swapText(titleView, filter?.first ?: value.label)
         when (value) {
             Tab.SONGS -> showSongs()
             Tab.QUEUE -> showQueueTab()
@@ -209,7 +243,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
      * thread: a large library plus WAV synthesis would otherwise block the UI.
      */
     private fun refreshLibrary(rescan: Boolean, firstRun: Boolean = false) {
-        if (loadingLibrary) return
+        if (loadingLibrary || isFinishing) return
         loadingLibrary = true
         if (tracks.isEmpty()) subtitleView.text = "Loading library…"
         worker.execute {
@@ -576,8 +610,10 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         currentScreen = screen
         host.removeAllViews()
         host.addView(screen)
-        // Fade + rise each time a tab or filter swaps the content.
+        // Fade + rise each time a tab or filter swaps the content, then let the
+        // first screenful of rows cascade in behind it.
         Theme.enter(this, screen, riseDp = 10f)
+        Motion.revealList(screen.listView)
     }
 
     // ------------------------------------------------------------- playback
@@ -769,7 +805,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             miniProgress.progress = 0
             return
         }
-        miniProgress.progress = ((positionMs * 1000) / durationMs).toInt().coerceIn(0, 1000)
+        Motion.smoothProgress(miniProgress, ((positionMs * 1000) / durationMs).toInt().coerceIn(0, 1000))
         rememberPositionThrottled(positionMs)
         // Count a play once the track has actually advanced (3 s in), so skipped
         // songs do not inflate the "Most played" list.
@@ -803,7 +839,10 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private fun renderMiniPlayer() {
         val track = player.current()
         if (track == null) {
+            miniPlayer.animate().cancel()
+            miniPlayer.alpha = 0f
             miniPlayer.visibility = View.GONE
+            miniProgress.progress = 0
             return
         }
         if (miniPlayer.visibility != View.VISIBLE) {

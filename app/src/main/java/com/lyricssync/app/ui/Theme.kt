@@ -108,9 +108,15 @@ object Theme {
 
     /** Recolours standard containers by id/tag so layouts stay declarative. */
     private fun tint(view: View, colors: Colors) {
-        when (view.id) {
-            R.id.bottomBar, R.id.miniPlayer -> view.background = rounded(colors.surface, 0f)
-            R.id.bottomBar -> view.background = rounded(colors.surface, 0f)
+        if (view.id == R.id.bottomBar) {
+            // Docked bar: lifted surface with a rounded top edge, so the list
+            // visibly scrolls underneath it instead of stopping at a hard line.
+            view.background = roundedTop(
+                colors.surface,
+                18f * view.resources.displayMetrics.density,
+                colors.divider
+            )
+            view.elevation = 10f * view.resources.displayMetrics.density
         }
         when (view.tag) {
             "card" -> view.background = rounded(colors.surface, dp(view, 20f), colors.divider)
@@ -132,6 +138,14 @@ object Theme {
         GradientDrawable().apply {
             setColor(color)
             cornerRadius = radius
+            if (strokeColor != null) setStroke(1, strokeColor)
+        }
+
+    /** Card/badge with only the top corners rounded, for bars docked at the bottom. */
+    fun roundedTop(color: Int, radius: Float, strokeColor: Int? = null): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
             if (strokeColor != null) setStroke(1, strokeColor)
         }
 

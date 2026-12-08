@@ -369,7 +369,6 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         android:orientation="vertical"
-        android:background="#14110F"
         android:paddingStart="16dp"
         android:paddingEnd="12dp"
         android:paddingTop="8dp"
@@ -436,14 +435,5 @@
                 android:tint="@color/text_primary"
                 android:contentDescription="Play or pause" />
         </LinearLayout>
-
-        <SeekBar
-            android:id="@+id/npBarSeekWide"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:visibility="gone"
-            android:progressTint="#E7E2D8"
-            android:thumbTint="#E7E2D8"
-            android:progressBackgroundTint="#4DFFFFFF" />
     </LinearLayout>
 </FrameLayout>

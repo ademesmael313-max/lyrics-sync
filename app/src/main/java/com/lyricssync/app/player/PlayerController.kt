@@ -46,6 +46,13 @@ class PlayerController(private val context: Context) {
 
     val queue = Queue()
 
+    /**
+     * One sleep timer for the whole app. It used to be created per screen, so a
+     * timer armed from Settings was a different object with an empty callback
+     * and never paused anything.
+     */
+    val sleepTimer = SleepTimer { pause() }
+
     var isPlaying: Boolean = false
         private set
 
@@ -332,6 +339,12 @@ class PlayerController(private val context: Context) {
 
     private fun onCompleted() {
         onTrackFinished?.invoke()
+        // A song-count sleep timer that expires on this track must not be undone
+        // by the automatic advance to the next song.
+        if (sleepTimer.onSongFinished()) {
+            stopAtEnd()
+            return
+        }
         val index = queue.nextIndex(auto = true)
         if (index == null) {
             stopAtEnd()
