@@ -30,6 +30,7 @@ import com.lyricssync.app.ui.Artwork
 class PlaybackService : Service(), PlayerController.Listener {
 
     private lateinit var player: PlayerController
+    private lateinit var prefs: com.lyricssync.app.storage.Prefs
     private lateinit var session: MediaSession
     private var artwork: Bitmap? = null
 
@@ -44,6 +45,7 @@ class PlaybackService : Service(), PlayerController.Listener {
     override fun onCreate() {
         super.onCreate()
         player = PlayerController.get(this)
+        prefs = com.lyricssync.app.storage.Prefs(this)
         player.addListener(this)
         session = MediaSession(this, "LyricsSync").apply {
             setCallback(object : MediaSession.Callback() {
@@ -104,6 +106,8 @@ class PlaybackService : Service(), PlayerController.Listener {
         player.removeListener(this)
         session.isActive = false
         session.release()
+        haptics.release()
+        dj.release()
         super.onDestroy()
     }
 
@@ -111,7 +115,25 @@ class PlaybackService : Service(), PlayerController.Listener {
 
     private var lastWidgetRefresh = 0L
 
+    /** Kick-drum haptics, owned by the service so it follows playback. */
+    private val haptics by lazy { com.lyricssync.app.haptics.HapticBassEngine(this) }
+
+    /** Replay counters behind the heatmap seekbar. */
+    private val replay by lazy {
+        com.lyricssync.app.player.ReplayRecorder(com.lyricssync.app.player.ReplayHeatmap(this))
+    }
+
+    /** DJ filter sweep between tracks. */
+    private val dj by lazy {
+        com.lyricssync.app.player.DjCrossfade(onVolume = { multiplier ->
+            // The sweep asks for a *multiplier*; the user's own level stays the base.
+            player.setVolume(prefs.volume * multiplier)
+        })
+    }
+
     override fun onTrackChanged(track: Track?) {
+        // Most-replayed heat: keyed by song URI, recorded wherever listening happens.
+        replay.onTrack(track?.uri, player.durationMs)
         refreshWidget()
         artwork = null
         publish()
@@ -119,12 +141,44 @@ class PlaybackService : Service(), PlayerController.Listener {
 
     override fun onStateChanged(playing: Boolean) {
         refreshWidget()
-        if (playing) startForegroundCompat()
+        if (playing) {
+            startForegroundCompat()
+            if (prefs.hapticBass) {
+                haptics.intensity = prefs.hapticIntensity
+                haptics.start(player.audioSessionId)
+            }
+        } else {
+            // Release the analyser the moment playback stops: no capture thread,
+            // no battery drain while paused.
+            haptics.stop()
+            dj.cancel(resetFirst = true)
+        }
         publish()
+    }
+
+    override fun onAudioSession(sessionId: Int) {
+        // Effects belong to one session; a new track means a new one.
+        dj.onSessionChanged(sessionId)
+        if (prefs.hapticBass && player.isPlaying) {
+            haptics.intensity = prefs.hapticIntensity
+            haptics.start(sessionId)
+        }
     }
 
     override fun onProgress(positionMs: Long, durationMs: Long) {
         publishState()
+        if (player.isPlaying) replay.onPosition(positionMs, android.os.SystemClock.elapsedRealtime())
+        // DJ filter sweep: only near the end of a track that will hand over.
+        dj.enabled = prefs.djCrossfade
+        if (player.isPlaying) {
+            dj.onProgress(
+                positionMs = positionMs,
+                durationMs = durationMs,
+                sessionId = player.audioSessionId,
+                autoplay = player.queue.size > 1 || player.queue.repeatMode != com.lyricssync.app.player.RepeatMode.ONE,
+                listener = null
+            )
+        }
         // The widget only needs the current line, so five seconds is plenty.
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastWidgetRefresh > 5_000L) {

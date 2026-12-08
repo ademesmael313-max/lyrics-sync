@@ -98,6 +98,73 @@ Both features are opt-in, disclosed in-app, and can be switched off at any time.
 anything except the song title, artist and length during a lyrics lookup, and the album/artist/album
 names during an artwork lookup.
 
+## Haptic bass engine
+
+Settings → Audio → **Haptic bass engine** turns kick drums into motor pulses:
+
+- `Visualizer` attached to the player's own `audioSessionId` at max capture rate;
+- `haptics/BassAnalysis` is pure JVM maths: only the **20–120 Hz** bins count, and a hit needs the
+  band energy above a **dynamic threshold** (slow average × 1.35 with a 0.06 floor), a **rise** over
+  the recent floor (×1.18) and **no hit in the last 110 ms** — so a sustained sub-bass note or a
+  steady 808 does not buzz, only the transient does;
+- a second gate compares *new* energy in the bass band against the rest of the spectrum (a kick puts
+  most of its rise low, a hat or speech does not), which keeps vocals from triggering the motor;
+- API 31+ uses `VibrationEffect.startComposition()` with `PRIMITIVE_THUD` + a short `PRIMITIVE_CLICK`;
+  API 26–30 falls back to a 28 ms `createOneShot` with a scaled amplitude. Strength scales with how far
+  above the threshold the kick was, times the **Haptic intensity** slider;
+- the visualizer is released the moment playback pauses or stops, and on service destroy — no capture
+  thread survives a pause. It needs **RECORD_AUDIO** (Android counts `Visualizer` as capture even
+  though it only reads this app's output) and **VIBRATE**; declining both switches it back off.
+
+## Most replayed seekbar
+
+`ui/HeatmapSeekBar` replaces the Now Playing scrubber with a YouTube-style heatmap:
+
+- 100 buckets per song, one hit per second of forward playback — and **an extra hit whenever the
+  playhead jumps backwards**, so the part you keep replaying grows fastest;
+- the bars are drawn on a canvas above the rail: translucent grey for the rest of the song, an accent
+  glow on the hottest bucket, a diamond marker and **tap the marker to snap to that climax**;
+- the thumb springs up while dragging and a floating timestamp pill follows the finger (clamped to the
+  view, so it never clips at the edges);
+- history is stored **locally** per song URI, capped at 400 songs — recorded by `PlaybackService` so it
+  counts listens from the widget and the floating card too, not just this screen.
+
+`ReplayHeatmap` keeps its 100 counters in `SharedPreferences` as a JSON array. The requested Room table
+was not possible in this build (the project resolves no dependencies at all), so the storage is a plain
+preference file — same data, one file per device, no migration needed.
+
+## Lyric quote studio
+
+Long-press a lyric line in the full sheet to **start a selection** (up to **4 lines** — tap to toggle,
+the bar counts them), then **Make card**:
+
+- `quote/QuoteCardRenderer` paints a **9:16** card at any resolution from the same code, so the
+  270×480 preview and the export cannot drift. Every dimension is a fraction of the canvas, which is
+  why the 1080×1920 export has nothing cropped;
+- three styles: **Glass** (blurred cover, frosted panel, hairline border), **Vinyl** (record, grooves,
+  cover as the label, warm paper panel with dark ink) and **Mesh** (three radial blooms of the cover's
+  palette);
+- font-size slider (60–160 %), left or centred alignment, optional progress rule, album art, artist,
+  title and a `LYRICS SYNC` watermark;
+- **Share card** renders at 1080×1920, writes a PNG to `cache/quotes` and hands it to the system share
+  sheet through the app's own `QuoteFileProvider` (`com.lyricssync.app.quotes`, read-only, path-safe).
+
+Type is platform `sans-serif` bold: no font files are bundled and none can be fetched in this build, so
+Montserrat / Plus Jakarta are approximated rather than embedded.
+
+## DJ filter crossfade
+
+Settings → Audio → **Filter crossfade**. In the **last 7 seconds** of a track that will hand over,
+`player/DjCrossfade` attaches an `Equalizer` to the *current* audio session and sweeps the **60 Hz** and
+**230 Hz** bands down to **−15 dB** (mid band at 55 % depth, `progress²` easing), so the outgoing track
+loses its bass and thins out; the last second also trims the player's volume to 25 %.
+
+At the drop the bands are **restored to the levels they had before the sweep** and the effect is
+disabled and released, so the next track starts with a flat EQ and full bass — the drop lands as a drop
+rather than a continuation. The sweep runs on the main looper and every audio-effect call is wrapped: a
+device that refuses a band degrades to the volume trim instead of throwing, and a session change
+flattens and releases the old equalizer before a new one is created, so two effects never fight.
+
 ## Project layout
 
 ```
@@ -123,6 +190,14 @@ app/src/main/java/com/lyricssync/app/
   player/Queue.kt            order, repeat/shuffle, insert/remove
   player/PlaybackService.kt  foreground service, MediaSession, notification, lockscreen
   player/SleepTimer.kt       minutes / song-count timers
+  player/ReplayHeatmap.kt    most-replayed buckets (SharedPreferences JSON) + recorder
+  player/DjCrossfade.kt      last-7-seconds EQ sweep with a clean drop
+  haptics/BassAnalysis.kt    pure-JVM bass-band energy, spectral flux/share, peak detector
+  haptics/HapticBassEngine.kt  Visualizer → thump, primitives on API 31+, one-shot below
+  quote/QuoteCardRenderer.kt 9:16 story card painter (glass / vinyl / mesh)
+  quote/QuoteStudioSheet.kt  selection sheet: preview, styles, size, alignment, share
+  quote/QuoteFileProvider.kt read-only cache/quotes provider for ACTION_SEND
+  ui/HeatmapSeekBar.kt       canvas heatmap scrubber with a tappable climax marker
   storage/Prefs.kt           theme, queue restore, playlists, bookmarks, sleep settings
   ui/Adapters.kt             track / entry / queue list adapters
   ui/Artwork.kt              album art decoding + palette extraction
@@ -152,12 +227,16 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-3.4.0-debug.apk
+adb install -r apk/lyrics-sync-3.5.0-debug.apk
 ```
 
-Built from this source tree (aapt2 → D8 → apksigner, v1+v2 signed with a throwaway debug key) and
+Built from this source tree (aapt2 → D8 → apksigner, v2+v3 signed with a throwaway debug key) and
 verified with `apksigner verify` and `aapt2 dump badging`. For distribution, build a release with
 your own keystore.
+
+`tools/sandbox-build.sh` is the exact Gradle-free recipe used for that APK: aapt2 → Kotlin 2.5 →
+D8 → `zip` → apksigner, with `R.java` turned into an `R` object so no `javac` is needed. It exists so
+the build is reproducible without an SDK; day to day, `./gradlew assembleDebug` is still the way.
 
 ## Now Playing
 
@@ -243,6 +322,10 @@ Info opens a full metadata sheet, not a six-line alert:
 The same sheet opens from Now Playing's ⓘ, from a long-press on any song, and from "Song info".
 
 ## Lyric sheet
+
+**Long-press a line** starts a quote selection (1–4 lines, tap to add or remove) and a floating bar
+appears with *Clear* and *Make card* — see **Lyric quote studio** above. Re-stamping a line still lives
+on the **Stamp line** button, so the long-press was free to change job.
 
 The sheet used to end in **five stacked rows of full-width buttons** fighting the lyric for space. It is
 now one frosted panel at the foot of the screen holding everything:

@@ -37,7 +37,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private lateinit var title: TextView
     private lateinit var artist: TextView
     private lateinit var album: TextView
-    private lateinit var seek: SeekBar
+    private lateinit var seek: com.lyricssync.app.ui.HeatmapSeekBar
+    private lateinit var heatmap: com.lyricssync.app.player.ReplayHeatmap
     private lateinit var position: TextView
     private lateinit var duration: TextView
     private lateinit var playButton: ImageButton
@@ -54,6 +55,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private lateinit var vinyl: com.lyricssync.app.ui.VinylView
 
     private var scrubbing = false
+    private var lastHeatRefresh = 0L
     private var lastTrackKey: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,6 +77,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         artist = findViewById(R.id.npArtist)
         album = findViewById(R.id.npAlbum)
         seek = findViewById(R.id.npSeek)
+        heatmap = com.lyricssync.app.player.ReplayHeatmap(this)
+        seek.setColors(Theme.colors(this).accent, 0x66FFFFFF, 0x33FFFFFF)
         position = findViewById(R.id.npPosition)
         duration = findViewById(R.id.npDuration)
         playButton = findViewById(R.id.npPlay)
@@ -133,7 +137,10 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         }
         barSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                if (fromUser) seek.progress = value
+                if (fromUser) {
+                    seek.setProgress(value.toLong())
+                    seek.invalidate()
+                }
             }
 
             override fun onStartTrackingTouch(bar: SeekBar) { scrubbing = true }
@@ -185,18 +192,22 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         }
         findViewById<View>(R.id.npEqualizer).setOnClickListener { Equalizer.show(this) }
 
-        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                if (fromUser) position.text = Lrc.clock(value.toLong())
+        seek.listener = object : com.lyricssync.app.ui.HeatmapSeekBar.OnSeekListener {
+            override fun onStartTracking() {
+                scrubbing = true
             }
 
-            override fun onStartTrackingTouch(bar: SeekBar) { scrubbing = true }
+            override fun onProgressChanged(progressMs: Long, fromUser: Boolean) {
+                if (fromUser) position.text = Lrc.clock(progressMs)
+            }
 
-            override fun onStopTrackingTouch(bar: SeekBar) {
+            override fun onStopTracking(progressMs: Long) {
                 scrubbing = false
-                player.seekTo(bar.progress.toLong())
+                player.seekTo(progressMs)
+                // The service records the jump; reload the bars so the peak is fresh.
+                current()?.uri?.let { seek.setHeat(heatmap.buckets(it)) }
             }
-        })
+        }
 
         // Artwork is a plain square the width of the content column. It used to be
         // clamped to half the screen height, which letterboxed the cover and left
@@ -377,17 +388,32 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
     private fun updateProgress() {
         val total = player.durationMs
-        seek.max = total.toInt().coerceAtLeast(1)
         if (!scrubbing) {
-            seek.progress = player.positionMs.toInt()
-            position.text = Lrc.clock(player.positionMs)
+            val pos = player.positionMs
+            seek.durationMs = total
+            seek.setProgress(pos)
+            seek.invalidate()
+            position.text = Lrc.clock(pos)
+            // The service records replay hits; pick them up a few times a minute.
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastHeatRefresh > 3_000L) {
+                lastHeatRefresh = now
+                current()?.uri?.let { seek.setHeat(heatmap.buckets(it)) }
+            }
         }
         duration.text = if (total > 0) Lrc.clock(total) else "--:--"
         barSeek.max = total.toInt().coerceAtLeast(1)
         if (!scrubbing) barSeek.progress = player.positionMs.toInt()
     }
 
-    override fun onTrackChanged(track: Track?) = render(forceArt = true)
+    override fun onTrackChanged(track: Track?) {
+        render(forceArt = true)
+        val uri = track?.uri
+        if (uri != null) seek.setHeat(heatmap.buckets(uri)) else seek.setHeat(IntArray(0))
+        seek.durationMs = player.durationMs
+        seek.setProgress(0)
+        seek.dismissPill()
+    }
 
     override fun onStateChanged(playing: Boolean) {
         playButton.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)

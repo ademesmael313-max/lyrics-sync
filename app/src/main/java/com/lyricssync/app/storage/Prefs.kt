@@ -141,6 +141,21 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(KEY_PAUSE_UNPLUG, true)
         set(value) = prefs.edit().putBoolean(KEY_PAUSE_UNPLUG, value).apply()
 
+    /** Pulse the motor with kick drums (Haptic bass engine). */
+    var hapticBass: Boolean
+        get() = prefs.getBoolean("haptic_bass", false)
+        set(value) = prefs.edit().putBoolean("haptic_bass", value).apply()
+
+    /** Motor strength for the haptic bass engine, 0..1. */
+    var hapticIntensity: Float
+        get() = prefs.getFloat("haptic_intensity", 0.7f)
+        set(value) = prefs.edit().putFloat("haptic_intensity", value.coerceIn(0f, 1f)).apply()
+
+    /** DJ filter sweep over the last 7 seconds of a track. */
+    var djCrossfade: Boolean
+        get() = prefs.getBoolean("dj_crossfade", false)
+        set(value) = prefs.edit().putBoolean("dj_crossfade", value).apply()
+
     /** Lower the volume while another app is speaking. */
     var duckAudio: Boolean
         get() = prefs.getBoolean(KEY_DUCK, true)

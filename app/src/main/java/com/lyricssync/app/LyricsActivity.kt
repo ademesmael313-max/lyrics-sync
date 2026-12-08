@@ -89,6 +89,35 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         if (intent?.getBooleanExtra(EXTRA_EDIT, false) == true) editFullSheet()
     }
 
+    /** Shows/hides the floating bar that turns a selection into a story card. */
+    private fun renderQuoteBar(indexes: List<Int>) {
+        val bar = findViewById<View>(R.id.quoteBar) ?: return
+        val count = findViewById<TextView>(R.id.quoteCount)
+        if (indexes.isEmpty()) {
+            bar.animate().alpha(0f).translationY(24f * resources.displayMetrics.density)
+                .setDuration(160L)
+                .withEndAction { bar.visibility = View.GONE }
+                .start()
+            return
+        }
+        count.text = if (indexes.size == 1) "1 line selected" else "${indexes.size} lines selected"
+        if (bar.visibility != View.VISIBLE) {
+            bar.visibility = View.VISIBLE
+            bar.alpha = 0f
+            bar.translationY = 24f * resources.displayMetrics.density
+            bar.animate().alpha(1f).translationY(0f).setDuration(200L).start()
+        }
+        bar.findViewById<View>(R.id.quoteClear).setOnClickListener { syncView.clearSelection() }
+        bar.findViewById<View>(R.id.quoteCreate).setOnClickListener {
+            val texts = syncView.selectedTexts()
+            if (texts.isEmpty()) {
+                toast("Pick at least one lyric line")
+            } else {
+                com.lyricssync.app.quote.QuoteStudioSheet.show(this, texts, player.current())
+            }
+        }
+    }
+
     private fun bind() {
         syncView = findViewById(R.id.syncView)
         titleView = findViewById(R.id.syncTitle)
@@ -165,6 +194,10 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                 syncView.jumpTo(Lrc.indexAt(lines, timeMs))
             }
         }
+        // Long-press now starts a quote selection (1–4 lines) instead of
+        // re-stamping: the stamp button covers that job, the card does not.
+        syncView.accentColor = Theme.colors(this).accent
+        syncView.onSelectionChanged = { indexes -> renderQuoteBar(indexes) }
         syncView.onLineLongPressed = press@ { index ->
             val line = lines.getOrNull(index) ?: return@press
             if (!line.isTimed) {

@@ -47,6 +47,22 @@ class SpotifyLyricsView @JvmOverloads constructor(
     /** Long-press on a row (the editor uses this to re-stamp a line). */
     var onLineLongPressed: ((Int) -> Unit)? = null
 
+    /** Fired whenever the selected set changes (indices, in tap order). */
+    var onSelectionChanged: ((List<Int>) -> Unit)? = null
+
+    /** Long-press starts quote selection instead of the timing editor. */
+    var quoteSelection = true
+
+    /** Accent used for the selection highlight. */
+    var accentColor: Int = 0xFFE8547C.toInt()
+
+    /** Up to four lines can go into one story card. */
+    private val selection = ArrayList<Int>()
+
+    val selectionIndexes: List<Int> get() = selection.toList()
+
+    val isSelecting: Boolean get() = selection.isNotEmpty()
+
     private var lines: List<LyricLine> = emptyList()
     private var activeIndex = -1
     private var playheadMs = 0L
@@ -77,6 +93,11 @@ class SpotifyLyricsView @JvmOverloads constructor(
         textAlign = Paint.Align.LEFT
         color = 0x60FFFFFF
     }
+
+    private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x2EFFFFFF
+    }
+    private val highlightRulePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     /** Type scale from preferences (0.86 / 1 / 1.18). */
     var scale = 1f
@@ -113,13 +134,31 @@ class SpotifyLyricsView @JvmOverloads constructor(
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             val index = indexAtScreenY(e.y)
             val line = lines.getOrNull(index) ?: return true
+            // While selecting, a tap toggles the row instead of seeking.
+            if (isSelecting) {
+                toggleSelection(index)
+                return true
+            }
             onSeekTo?.invoke(line.startMs)
             return true
         }
 
         override fun onLongPress(e: MotionEvent) {
             val index = indexAtScreenY(e.y)
-            if (index in lines.indices) onLineLongPressed?.invoke(index)
+            if (index !in lines.indices) return
+            if (quoteSelection && lines[index].text.isNotBlank()) {
+                if (isSelecting) {
+                    toggleSelection(index)
+                } else {
+                    selection.clear()
+                    selection.add(index)
+                    notifySelection()
+                }
+                performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                invalidate()
+                return
+            }
+            onLineLongPressed?.invoke(index)
         }
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
@@ -145,6 +184,8 @@ class SpotifyLyricsView @JvmOverloads constructor(
     /** Replaces the lyric list. Resets animation state and re-centres. */
     fun setLines(newLines: List<LyricLine>) {
         lines = newLines
+        selection.clear()
+        onSelectionChanged?.invoke(emptyList())
         rowAnim = FloatArray(newLines.size)
         rowVelocity = FloatArray(newLines.size)
         activeIndex = -1
@@ -170,6 +211,46 @@ class SpotifyLyricsView @JvmOverloads constructor(
         }
         if (needsFrames()) ensureFrames()
     }
+
+    /** Enters selection mode with [index] already picked. */
+    fun startSelection(index: Int) {
+        selection.clear()
+        if (index in lines.indices) selection.add(index)
+        notifySelection()
+        invalidate()
+    }
+
+    /** Leaves selection mode. */
+    fun clearSelection() {
+        if (selection.isEmpty()) return
+        selection.clear()
+        notifySelection()
+        invalidate()
+    }
+
+    /** Toggles [index], refusing to grow past the 4-line card limit. */
+    fun toggleSelection(index: Int) {
+        if (index !in lines.indices) return
+        if (selection.contains(index)) {
+            selection.remove(index)
+        } else {
+            if (selection.size >= MAX_QUOTE_LINES) {
+                performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                return
+            }
+            selection.add(index)
+            // Keep the picks in lyric order regardless of tap order.
+            selection.sort()
+        }
+        notifySelection()
+        invalidate()
+    }
+
+    /** Text of the picked rows, in lyric order, blank lines dropped. */
+    fun selectedTexts(): List<String> =
+        selection.sorted().mapNotNull { lines.getOrNull(it)?.text?.trim() }.filter { it.isNotEmpty() }
+
+    private fun notifySelection() = onSelectionChanged?.invoke(selection.toList())
 
     /** Jumps the sheet to [index] without animating (used after a seek). */
     fun jumpTo(index: Int) {
@@ -391,6 +472,8 @@ class SpotifyLyricsView @JvmOverloads constructor(
             drawEmpty(canvas)
             return
         }
+        highlightPaint.color = Theme.withAlpha(accentColor, 0x33)
+        highlightRulePaint.color = accentColor
         val centre = height / 2f
         val left = dp(HORIZONTAL_PADDING_DP)
         val available = width - left * 2f
@@ -412,6 +495,21 @@ class SpotifyLyricsView @JvmOverloads constructor(
             // Cross-fade colour: idle #60FFFFFF → active #FFFFFF via the spring value.
             val alpha = ((0x60 + (0xFF - 0x60) * anim) * dim).roundToInt().coerceIn(0, 255)
             paint.color = (alpha shl 24) or 0x00FFFFFF
+
+            // Quote selection: accent wash + left rule behind the picked rows.
+            if (selection.contains(index)) {
+                val box = android.graphics.RectF(
+                    left - dp(8f),
+                    top + dp(2f),
+                    width - left + dp(8f),
+                    bottom - dp(2f)
+                )
+                canvas.drawRoundRect(box, dp(14f), dp(14f), highlightPaint)
+                canvas.drawRoundRect(
+                    android.graphics.RectF(box.left, box.top, box.left + dp(3f), box.bottom),
+                    dp(2f), dp(2f), highlightRulePaint
+                )
+            }
 
             val rows = rowWrapped.getOrElse(index) { listOf(lines[index].text) }
             val lineHeight = size * LINE_SPACING
@@ -494,6 +592,9 @@ class SpotifyLyricsView @JvmOverloads constructor(
     }
 
     private companion object {
+        /** A story card holds at most four lines. */
+        const val MAX_QUOTE_LINES = 4
+
         const val HORIZONTAL_PADDING_DP = 26f
         const val ROW_GAP_DP = 14f
         const val LINE_SPACING = 1.22f

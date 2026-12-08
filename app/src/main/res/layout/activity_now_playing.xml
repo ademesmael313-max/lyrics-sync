@@ -232,14 +232,13 @@
             </LinearLayout>
 
             <!-- Seek -->
-            <SeekBar
+            <!-- Most-replayed heatmap: heights are local replay frequency,
+                 the glowing bar is the song's climax and is tappable. -->
+            <com.lyricssync.app.ui.HeatmapSeekBar
                 android:id="@+id/npSeek"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:progressTint="@color/accent"
-                android:thumbTint="@color/accent"
-                android:progressBackgroundTint="@color/text_secondary" />
+                android:layout_height="56dp"
+                android:layout_marginTop="10dp" />
 
             <LinearLayout
                 android:layout_width="match_parent"

@@ -10,6 +10,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- Haptic bass engine: the Visualizer capture API requires RECORD_AUDIO even
+         though it only reads this app's own output. The motor needs VIBRATE. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Floating lyric card: drawn over other apps, only after the user allows it. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Only used by the opt-in online artwork and online lyrics lookups (both off by default). -->
@@ -56,6 +61,13 @@
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Hand-written provider: this app has no AndroidX dependency -->
+        <provider
+            android:name=".quote.QuoteFileProvider"
+            android:authorities="com.lyricssync.app.quotes"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <activity
             android:name=".ui.HelpActivity"
