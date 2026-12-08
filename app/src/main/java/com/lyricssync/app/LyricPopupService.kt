@@ -69,6 +69,8 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private var closing = false
     private var minContentHeight = 0
     private lateinit var bubbleView: ImageView
+    private lateinit var menuView: View
+    private lateinit var menuRows: android.widget.LinearLayout
     private var bubbleDownX = 0f
     private var bubbleDownY = 0f
     private var bubbleMoved = false
@@ -147,6 +149,8 @@ class LyricPopupService : Service(), PlayerController.Listener {
         titleView = card.findViewById(R.id.popupTitle)
         artistView = card.findViewById(R.id.popupArtist)
         spinner = card.findViewById(R.id.popupProgress)
+        menuView = cardRoot.findViewById(R.id.popupMenu)
+        menuRows = cardRoot.findViewById(R.id.popupMenuRows)
         linesView.wordByWord = prefs.lyricWordByWord
         linesView.scale = prefs.lyricScale
         cardRoot.findViewById<ImageButton>(R.id.popupClose).setOnClickListener { closeWithAnimation() }
@@ -156,8 +160,13 @@ class LyricPopupService : Service(), PlayerController.Listener {
         // Musixmatch gestures: tap the words (or the header) to expand into the full
         // sheet, drag the card down past a threshold to minimise to a bubble.
         linesView.setOnClickListener {
-            // While faded to a watermark, the first tap brings the card back.
-            if (!restoreIfDimmed()) openLyrics()
+            // An open menu swallows the first tap; then a faded card restores; then
+            // a plain tap opens the sheet.
+            if (menuView.visibility == View.VISIBLE) {
+                hideMenu()
+            } else if (!restoreIfDimmed()) {
+                openLyrics()
+            }
         }
 
         // The bubble under the card is 56 dp plus an 8 dp gap plus 4 dp of margin.
@@ -505,40 +514,67 @@ class LyricPopupService : Service(), PlayerController.Listener {
     }
 
     /** Overflow menu of the card: everything the sheet offers, without leaving. */
+    /**
+     * The ⋮ menu, drawn **inside the overlay card**.
+     *
+     * This used to be an `AlertDialog` built on the Service context, which can never
+     * find a window token — the dialog either throws `BadTokenException` or silently
+     * never appears, so the button read as dead. A menu row that lives in the same
+     * window as the card always works.
+     */
     private fun showMore() {
         val level = com.lyricssync.app.ui.CardTransparency.label(prefs.cardTransparency)
-        val items = arrayOf(
-            "Floating card",
-            "Lyrics options",
-            "See-through: $level",
-            "Fade while playing: " + (if (prefs.cardAutoFade) "on" else "off"),
-            "Queue",
-            "Favourite",
-            "Edit lyrics",
-            "Find lyrics",
-            "Close card"
+        showMenu(
+            "Lyric card",
+            listOf(
+                "Open the lyric sheet" to { openLyrics(); hideMenu() },
+                "Text options" to { showTextOptions() },
+                "See-through: $level" to { cycleTransparency() },
+                "Fade while playing: " + (if (prefs.cardAutoFade) "on" else "off") to {
+                    toggleAutoFade()
+                },
+                "Favourite" to { toggleFavourite(); hideMenu() },
+                "Find lyrics again" to { refreshLyrics(manual = true); hideMenu() },
+                "Close the card" to { hideMenu(); closeWithAnimation() }
+            )
         )
-        runCatching {
-            android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
-                .setTitle("Lyric card")
-                .setItems(items) { _, index ->
-                    when (index) {
-                        0 -> openLyrics()
-                        1 -> showTextOptions()
-                        2 -> cycleTransparency()
-                        3 -> toggleAutoFade()
-                        4 -> {
-                            openLyrics()
-                            Toast.makeText(this, "Queue is on the Now Playing screen", Toast.LENGTH_SHORT).show()
-                        }
-                        5 -> toggleFavourite()
-                        6 -> openLyrics()
-                        7 -> refreshLyrics(manual = true)
-                        8 -> closeWithAnimation()
-                    }
-                }
-                .show()
+    }
+
+    /** Builds and shows the in-card menu with [rows]; a back row closes it. */
+    private fun showMenu(title: String, rows: List<Pair<String, () -> Unit>>) {
+        val colors = com.lyricssync.app.ui.Theme.colors(this)
+        menuRows.removeAllViews()
+        menuRows.addView(android.widget.TextView(this).apply {
+            text = title
+            setTextColor(colors.textSecondary)
+            textSize = 12f
+            letterSpacing = 0.08f
+            setPadding(dp(12), dp(6), dp(12), dp(10))
+        })
+        rows.forEach { (label, action) ->
+            menuRows.addView(android.widget.TextView(this).apply {
+                text = label
+                setTextColor(colors.textPrimary)
+                textSize = 15f
+                setPadding(dp(14), dp(13), dp(14), dp(13))
+                background = com.lyricssync.app.ui.Theme.rounded(0x1FFFFFFF, dp(14).toFloat())
+                isClickable = true
+                setOnClickListener { runCatching { action() } }
+            }, android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(6) })
         }
+        menuView.visibility = View.VISIBLE
+        menuView.alpha = 0f
+        menuView.animate().alpha(1f).setDuration(140L).start()
+    }
+
+    private fun hideMenu() {
+        if (!::menuView.isInitialized || menuView.visibility != View.VISIBLE) return
+        menuView.animate().alpha(0f).setDuration(120L)
+            .withEndAction { menuView.visibility = View.GONE }
+            .start()
     }
 
     private fun toggleFavourite() {
@@ -559,49 +595,35 @@ class LyricPopupService : Service(), PlayerController.Listener {
         Toast.makeText(this, "Lyric text: $label", Toast.LENGTH_SHORT).show()
     }
 
-    /** Quick text options: word-by-word, font size and close. */
+    /** Quick text options, also inside the card: word-by-word, size, transparency. */
     private fun showTextOptions() {
-        val options = arrayOf(
-            (if (prefs.lyricWordByWord) "✓ " else "") + "Word by word",
-            "Font: " + listOf("Small", "Normal", "Large").getOrElse(prefs.lyricFontStep) { "Normal" } + " (tap to change)",
-            "See-through: " + com.lyricssync.app.ui.CardTransparency.label(prefs.cardTransparency) +
-                " (tap to change)",
-            "Fade while playing: " + (if (prefs.cardAutoFade) "on" else "off"),
-            "Open full lyric options",
-            "Close card"
+        val font = listOf("Small", "Normal", "Large").getOrElse(prefs.lyricFontStep) { "Normal" }
+        val level = com.lyricssync.app.ui.CardTransparency.label(prefs.cardTransparency)
+        showMenu(
+            "Text options",
+            listOf(
+                (if (prefs.lyricWordByWord) "✓ " else "") + "Word by word" to {
+                    prefs.lyricWordByWord = !prefs.lyricWordByWord
+                    linesView.wordByWord = prefs.lyricWordByWord
+                    showTextOptions()
+                },
+                "Font: $font" to {
+                    prefs.lyricFontStep = (prefs.lyricFontStep + 1) % 3
+                    linesView.scale = prefs.lyricScale
+                    showTextOptions()
+                },
+                "See-through: $level" to {
+                    cycleTransparency()
+                    showTextOptions()
+                },
+                "Fade while playing: " + (if (prefs.cardAutoFade) "on" else "off") to {
+                    toggleAutoFade()
+                    showTextOptions()
+                },
+                "Full lyric options" to { openLyrics(); hideMenu() },
+                "Close the card" to { hideMenu(); closeWithAnimation() }
+            )
         )
-        runCatching {
-            android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
-                .setTitle("Text options")
-                .setItems(options) { _, index ->
-                    when (index) {
-                        0 -> {
-                            prefs.lyricWordByWord = !prefs.lyricWordByWord
-                            linesView.wordByWord = prefs.lyricWordByWord
-                            showTextOptions()
-                        }
-                        1 -> {
-                            prefs.lyricFontStep = (prefs.lyricFontStep + 1) % 3
-                            linesView.scale = prefs.lyricScale
-                            showTextOptions()
-                        }
-                        2 -> {
-                            cycleTransparency()
-                            showTextOptions()
-                        }
-                        3 -> {
-                            toggleAutoFade()
-                            showTextOptions()
-                        }
-                        4 -> {
-                            openLyrics()
-                            stopSelf()
-                        }
-                        5 -> closeWithAnimation()
-                    }
-                }
-                .show()
-        }
     }
 
     /** Steps Solid → Clear → Ghost → Solid, with a toast naming the new level. */
@@ -641,6 +663,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
      */
     private fun minimise() {
         if (minimised) return
+        hideMenu()
         minimised = true
         val metrics = resources.displayMetrics
         val bubble = dp(BUBBLE_DP)
@@ -721,6 +744,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
      */
     private fun closeWithAnimation() {
         if (closing) return
+        hideMenu()
         closing = true
         runCatching {
             cardRoot.animate()
