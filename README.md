@@ -294,6 +294,7 @@ app/src/main/java/com/lyricssync/app/
   quote/QuoteFileProvider.kt read-only cache/quotes provider for ACTION_SEND
   ui/HeatmapSeekBar.kt       canvas heatmap scrubber with a tappable climax marker
   ui/CardTransparency.kt     see-through card: fill levels, scrim behind the text
+  ui/LyricsPreview.kt        the player's lyric card + related shelf
   ui/MemoryChip.kt           "played here before" pill + feathered memory photo
   mood/MoodEngine.kt         audio + artwork mood detection, smoothed and debounced
   mood/MoodBackdrop.kt       breathing gradient, blooms and mood particles
@@ -331,7 +332,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-3.6.1-debug.apk
+adb install -r apk/lyrics-sync-3.7.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v2+v3 signed with a throwaway debug key) and
@@ -344,16 +345,50 @@ the build is reproducible without an SDK; day to day, `./gradlew assembleDebug` 
 
 ## Now Playing
 
-Built to the reference player:
+Redesigned as a streaming player: one scroll column, a bigger cover, and the
+controls grouped the way Spotify lays them out.
 
-- header collapse chevron · **queue capsule** (`Songs`) · overflow
-- **spinning vinyl record** (`ui/VinylView`) — the cover sits on the label and the whole disc turns while
-  playing; the tonearm drops onto the groove and lifts when paused
-- centred title / artist / album
-- one action row of dark rounded squares: favourite · info · ＋ · ⋮ —— then **repeat** (off/queue/song) and shuffle
-- seek with `0:39 · 3:37` underneath, transport with a 76 dp cream circle play button, volume left, EQ right
-- shortcut row: `Queue` · `Lyrics` · `EQ`
-- a **pinned bottom bar** (small cover, title, seek, play) so transport stays reachable while the list scrolls
+- header: collapse chevron · **"Playing from playlist" over the queue name** ·
+  overflow. The queue name is now a two-line label instead of an all-caps capsule.
+- a **full-width square cover** (was a spinning record with a 1×1 cover), with the
+  glass ★ lyric chip on its lower-left corner. Long-press the cover for its
+  replace menu; if the track has a memory photo, a long-press opens that instead.
+- **title left, actions right**: title / artist / album on the left, ♡ and ＋ on the
+  right — the reference's shape, not a centred block with a row of square buttons.
+- a plain seek line with `0:13` · `3:44` under it, then one transport row:
+  shuffle · previous · **76 dp light play button** · next · repeat.
+- one quiet **icon row**: queue · info ⋯ volume · EQ · ⋮
+- a **Lyrics preview card**: current line in medium weight, the next three in grey,
+  and a white `Show lyrics` capsule. If the song has no lyrics the card offers
+  `Add lyrics` instead of going blank. Lines resolve exactly like the sheet
+  (sibling `.lrc` → app store → demo), are read off the main thread, and the card
+  blanks on a track change so the previous song's words never linger.
+- a **related shelf**: up to four covers from the same album, then the same artist,
+  titled *More from …*. Tapping one plays it.
+- The pinned mini bar is kept for the lyrics sheet but hidden on this screen: it
+  duplicated the transport directly above it.
+
+## Music player and lyrics preview
+
+The two screens people actually live in, brought to the streaming-player idiom.
+
+**Player** — cover-led rather than control-led: a square sleeve with real margins,
+titles on the left with ♡/＋ beside them, one slim seek line, a five-button
+transport, and the album palette washing the background. No stacked shortcut row of
+full-width buttons, no dark rounded squares competing with the artwork.
+
+**Lyrics preview** (`ui/LyricsPreview`) — the card under the transport that shows
+where you are in the song without leaving the player:
+
+- the sung line is `sans-serif-medium` white, the next three lines grey beneath it;
+- it updates on the progress tick but only touches the views when the line
+  actually changes, and it keeps its own `Lrc.indexAt` lookup;
+- a generation counter drops late background loads, so switching songs quickly can
+  never paint the wrong lyrics;
+- `Show lyrics` opens the full sheet; with no lyrics it becomes `Add lyrics`.
+
+**Related** — same album first, then the same artist, as cover tiles. Built with
+plain views because it is at most four tiles that never scroll horizontally.
 
 ## Three-line popup lyric
 
@@ -370,44 +405,40 @@ dragged anywhere and tapped to spring the card back. Tapping the words still exp
 
 ## Spotify-style lyrics
 
-`ui/SpotifyLyricsView` replaces the karaoke canvas with a measured row list:
+`ui/SpotifyLyricsView` is a measured row list, not a karaoke canvas:
 
-- **Typography** — 30 sp sans-serif; the active line is pure `#FFFFFF` **bold and scaled 1.055×**, inactive
-  lines are `#60FFFFFF` normal weight and fade further with distance from the centre.
-- **Spring, not tween** — every row has its own position/velocity integrated per frame
-  (k = 190, c = 22), so a line grows into place with a slight settle. The colour cross-fade rides the same
-  spring value, so weight and brightness change together.
-- **Index** — binary search over `startMs` once per progress tick; the row springs are re-targeted only
-  when the active index actually changes.
-- **Auto-scroll** — a critically damped spring (k = 120, c = 24) glides the active row to the vertical
-  centre and never overshoots a line.
-- **Touch** — drag or flick takes over instantly (`requestDisallowInterceptTouchEvent`), row taps call
-  `onSeekTo(startMs)`, long-press still opens the line editor, and **3.2 s after release** the sheet
-  springs back to the active line.
-- Rows are measured at the *active* size so the surrounding lines never shuffle when one grows, and long
-  unbroken words are broken rather than clipped.
+- **Typography** — 30 sp sans-serif; the active line is pure `#FFFFFF` **bold and
+  scaled 1.055×**, inactive lines are `#60FFFFFF` at normal weight and dim further
+  with distance from the centre. Mood filtering can tint the active line.
+- **Spring, not tween** — every row integrates its own position and velocity per
+  frame (k = 190, c = 22), so a line grows into place with a slight settle, and the
+  colour cross-fade rides the same spring value.
+- **Instrumental marks** — an empty line is an instrumental beat, drawn as three
+  dots that **fill as the music passes them**, with a slow shimmer on the dot
+  currently playing. This is the cue that stops the sheet looking frozen during a
+  break. The frame loop stays awake while a dot is lit.
+- **"Lyrics start in 0:07"** — while a song runs before its first line and the
+  intro is longer than 4 s, a small capsule at the top says so and counts down.
+- **Index / auto-scroll / touch** — binary search over `startMs` per tick, a
+  critically damped spring (k = 120, c = 24) glides the active row to centre and
+  never overshoots, drag or flick takes over instantly, a row tap seeks to its
+  start, and 3.2 s after release the sheet springs back to the active line.
 
-`ui/AmbientBackdrop` is the background: the cover is downscaled to 96 px, blurred through a **16 px
-offscreen buffer** and stretched back with filtering (milliseconds, once per track), washed over a
-three-stop gradient of the dominant colour plus two radial blooms, with a 0.55 s cross-fade between
-tracks. A 28 % scrim keeps the type legible over bright artwork.
+The header is now what the reference shows: a chevron-down, the cover, the title
+with `Artist · source` under it (with `/N timed` appended only when the timing is
+incomplete), and an overflow. The mood legend still lives under those two lines.
+
+The foot of the sheet is a plain **seek line, two clocks, and a five-button
+transport** on the background itself — the frosted panel is gone. The timing tools
+(`-10s` · Stamp · `+10s`) and Import/Floating moved behind a **Sync** chip, so the
+lyric stays the only thing competing for attention.
 
 ## Vinyl record
 
-`ui/VinylView` is a single custom `View` that draws a record (grooves, specular sheen, edge ring, artwork
-on the label, spindle) plus a tonearm, and owns its own physics:
-
-| Behaviour | Implementation |
-|---|---|
-| Continuous rotation | 33⅓ rpm ≈ 3.49 rad/s, spun by elapsed time — never a fixed per-frame step, so 60 Hz and 120 Hz panels turn at the same speed |
-| Inertia on pause | angular velocity decays with a first-order friction term (~1.5 s coast) and snaps to zero below 0.015 rad/s |
-| Motor spool-up | accelerating from rest uses a faster constant (2.6/s) than coasting, so play feels like a motor catching |
-| Tonearm | underdamped spring to engage (settles with a small overshoot), stiffer and critically damped to park, so it lifts smoothly |
-| Frame rate | `postInvalidateOnAnimation` (vsync-aligned), drawn on the hardware layer, with **all** geometry, clip paths and shaders cached — shaders rebuild only when the arm actually moves |
-| No leaks | the frame runnable is removed in `onDetachedFromWindow` and on hidden/backgrounded windows; the loop stops as soon as the platter is idle and the arm is at rest, so an idle screen costs nothing |
-
-`setImmediate(playing)` restores the state on screen entry (a track change should not visibly rewind the
-platter); `start()` / `pause()` run the real animation from `onStateChanged`.
+`ui/VinylView` still exists — it is what the floating card and the widget draw —
+but Now Playing now shows a plain square sleeve instead of the spinning platter.
+The reason is in the reference: a streaming player leads with the artwork, and a
+record that occupies the whole cover competes with the palette wash.
 
 ## Song info
 
@@ -427,23 +458,22 @@ The same sheet opens from Now Playing's ⓘ, from a long-press on any song, and 
 
 ## Lyric sheet
 
-**Long-press a line** starts a quote selection (1–4 lines, tap to add or remove) and a floating bar
-appears with *Clear* and *Make card* — see **Lyric quote studio** above. Re-stamping a line still lives
-on the **Stamp line** button, so the long-press was free to change job.
+**Long-press a line** starts a quote selection (1–4 lines, tap to add or remove);
+a floating bar offers *Clear*, *Share* and *Edit* — see **One-tap lyric stories**.
 
-The sheet used to end in **five stacked rows of full-width buttons** fighting the lyric for space. It is
-now one frosted panel at the foot of the screen holding everything:
+The sheet is laid out like a streaming lyric screen rather than a debugging tool:
 
-- seek + `0:15` / `4:16` (was `0:15.584` / `4:16.810` — a debug clock)
-- transport: shuffle · previous · 60 dp cream play · next · repeat
-- timing row: `-10s` · **Stamp line** (the one emphasised control) · `+10s`
-- actions in a horizontal scroller so they never wrap: Edit lyrics · Find lyrics · Float · Import .lrc
-
-The lyric itself is the hero: 24 sp on the active line falling smoothly to 18 / 15.5 / 14 sp, the fade
-now distance-based rather than a hard step, and a **soft accent pill under the active line that pulses**
-with the song. The stray progress rail drawn at the top of the canvas is gone (the seek bar already
-shows position), the header's source label sits in a quiet pill, and the panel rises in after the lyric
-so the screen settles instead of appearing all at once.
+- **header** — chevron-down · cover · title with `Artist · local .lrc` beneath ·
+  overflow menu (this is where word-by-word, font size, floating card and the rest
+  now live), with the mood legend under the title.
+- **the lyric** — full width, the active row bold and bright, the rows above and
+  below fading with distance. Instrumental stretches show filling dots.
+- **the foot** — a slim seek line, `0:13` · `3:44`, then shuffle · previous ·
+  68 dp play · next · repeat, all directly on the artwork wash. A quiet row of
+  chips underneath: **Sync**, **Edit**, **Find lyrics**, and **Float**.
+- **Sync** folds open the timing tools (`-10s` · **Stamp line** · `+10s`) plus
+  Import `.lrc` and Floating. Collapsed by default, because stamping is a task you
+  enter on purpose, not a permanent row of buttons on a listening screen.
 
 ## Glass menu and motion
 

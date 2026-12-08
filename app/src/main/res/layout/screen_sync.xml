@@ -37,31 +37,31 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Header -->
+        <!-- Header: back · cover · title and artist · overflow -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:paddingTop="10dp"
-            android:paddingBottom="2dp">
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="6dp">
 
             <ImageButton
                 android:id="@+id/btnBack"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@drawable/ic_back"
+                android:src="@drawable/ic_chevron_down"
                 android:tint="@color/text_primary"
                 android:contentDescription="Back" />
 
             <ImageView
                 android:id="@+id/syncArt"
-                android:layout_width="46dp"
-                android:layout_height="46dp"
-                android:layout_marginStart="2dp"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="4dp"
                 android:scaleType="centerCrop"
                 android:background="@drawable/bg_art_placeholder"
                 android:contentDescription="Album art" />
@@ -72,32 +72,27 @@
                 android:layout_weight="1"
                 android:orientation="vertical"
                 android:paddingStart="12dp"
-                android:paddingEnd="6dp">
+                android:paddingEnd="8dp">
 
                 <TextView
                     android:id="@+id/syncTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:textColor="@color/text_primary"
-                    android:textSize="18sp"
+                    android:textSize="15sp"
                     android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
                     android:ellipsize="end"
                     android:text="@string/sync_title" />
 
+                <!-- Artist, then provenance in the same line of small grey text -->
                 <TextView
                     android:id="@+id/syncSubtitle"
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="3dp"
-                    android:background="@drawable/bg_sync_chip"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp"
-                    android:paddingTop="2dp"
-                    android:paddingBottom="2dp"
+                    android:layout_marginTop="1dp"
                     android:textColor="@color/text_secondary"
-                    android:textSize="11sp"
-                    android:letterSpacing="0.04"
+                    android:textSize="12sp"
                     android:maxLines="1"
                     android:ellipsize="end" />
 
@@ -116,18 +111,10 @@
                 android:layout_width="42dp"
                 android:layout_height="42dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@drawable/ic_translate"
+                android:src="@drawable/ic_more"
                 android:tint="@color/text_primary"
                 android:contentDescription="Lyrics options" />
 
-            <ImageButton
-                android:id="@+id/btnFloating"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@drawable/ic_lyrics"
-                android:tint="@color/text_secondary"
-                android:contentDescription="Floating lyrics" />
         </LinearLayout>
 
         <!-- The lyric -->
@@ -135,21 +122,20 @@
             android:id="@+id/syncView"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:paddingBottom="8dp" />
 
-        <!-- Frosted control panel -->
+        <!-- Transport, pinned to the foot: a plain seek row, the clocks, one
+             row of controls, then a quiet line of sheet actions. No panel: the
+             lyrics are the surface, the controls just sit on it. -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:layout_marginStart="12dp"
-            android:layout_marginEnd="12dp"
-            android:layout_marginBottom="12dp"
-            android:background="@drawable/bg_sync_panel"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
-            android:paddingTop="10dp"
-            android:paddingBottom="12dp">
+            android:paddingStart="22dp"
+            android:paddingEnd="22dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="14dp">
 
             <SeekBar
                 android:id="@+id/seekBar"
@@ -157,7 +143,7 @@
                 android:layout_height="wrap_content"
                 android:progressTint="@color/text_primary"
                 android:thumbTint="@color/text_primary"
-                android:progressBackgroundTint="#4DFFFFFF" />
+                android:progressBackgroundTint="#40FFFFFF" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -171,7 +157,6 @@
                     android:layout_weight="1"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"
-                    android:fontFamily="monospace"
                     android:text="0:00" />
 
                 <TextView
@@ -182,23 +167,24 @@
                     android:gravity="end"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"
-                    android:fontFamily="monospace"
                     android:text="0:00" />
             </LinearLayout>
 
-            <!-- Transport -->
+            <!-- shuffle · prev · play · next · repeat -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
-                android:paddingTop="4dp">
+                android:paddingTop="6dp">
 
                 <ImageButton
                     android:id="@+id/btnShuffle"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_weight="1"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="10dp"
                     android:src="@drawable/ic_shuffle"
                     android:tint="@color/text_secondary"
                     android:contentDescription="Shuffle" />
@@ -206,50 +192,114 @@
                 <ImageButton
                     android:id="@+id/btnPrev"
                     android:layout_width="0dp"
-                    android:layout_height="52dp"
+                    android:layout_height="54dp"
                     android:layout_weight="1"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="13dp"
                     android:src="@drawable/ic_previous"
                     android:tint="@color/text_primary"
                     android:contentDescription="Previous" />
 
                 <ImageButton
                     android:id="@+id/btnPlay"
-                    android:layout_width="60dp"
-                    android:layout_height="60dp"
+                    android:layout_width="68dp"
+                    android:layout_height="68dp"
                     android:background="@drawable/bg_np_circle"
-                    android:padding="16dp"
+                    android:padding="20dp"
                     android:src="@drawable/ic_play"
-                    android:tint="#3A3B37"
+                    android:tint="#111114"
                     android:contentDescription="Play or pause" />
 
                 <ImageButton
                     android:id="@+id/btnNext"
                     android:layout_width="0dp"
-                    android:layout_height="52dp"
+                    android:layout_height="54dp"
                     android:layout_weight="1"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="13dp"
                     android:src="@drawable/ic_next"
                     android:tint="@color/text_primary"
                     android:contentDescription="Next" />
 
                 <ImageButton
                     android:id="@+id/btnRepeat"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_weight="1"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="10dp"
                     android:src="@drawable/ic_repeat"
                     android:tint="@color/text_secondary"
                     android:contentDescription="Repeat" />
             </LinearLayout>
 
-            <!-- Timing row: −step · Stamp · +step -->
+            <!-- Sheet actions: timing tools live behind "Sync", so the surface
+                 stays quiet; the rest are one quiet row of text buttons. -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
-                android:paddingTop="6dp">
+                android:paddingTop="10dp">
+
+                <Button
+                    android:id="@+id/btnSync"
+                    style="@style/Button.SyncChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:minHeight="36dp"
+                    android:text="Sync" />
+
+                <Button
+                    android:id="@+id/btnEditLyrics"
+                    style="@style/Button.SyncChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:minHeight="36dp"
+                    android:text="Edit" />
+
+                <Button
+                    android:id="@+id/btnFind"
+                    style="@style/Button.SyncChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:minHeight="36dp"
+                    android:text="@string/find_lyrics" />
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
+
+                <Button
+                    android:id="@+id/btnFloatingNow"
+                    style="@style/Button.SyncChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:minHeight="36dp"
+                    android:text="Float" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Timing tools, collapsed unless the user opens Sync. Kept in the tree
+             (not a dialog) so the ± nudges act while the song plays. -->
+        <LinearLayout
+            android:id="@+id/syncTimingPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone"
+            android:paddingStart="22dp"
+            android:paddingEnd="22dp"
+            android:paddingBottom="12dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
 
                 <Button
                     android:id="@+id/btnBack100"
@@ -264,7 +314,7 @@
                     style="@style/Button.SyncStamp"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1.25"
+                    android:layout_weight="1.4"
                     android:layout_marginStart="8dp"
                     android:layout_marginEnd="8dp"
                     android:text="@string/stamp_line" />
@@ -278,59 +328,39 @@
                     android:text="+10s" />
             </LinearLayout>
 
-            <!-- Actions: Edit · Find · Float · Import · Export -->
-            <HorizontalScrollView
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingTop="6dp"
-                android:scrollbars="none">
+                android:orientation="horizontal"
+                android:paddingTop="6dp">
 
-                <LinearLayout
-                    android:layout_width="wrap_content"
+                <Button
+                    android:id="@+id/btnImport"
+                    style="@style/Button.SyncChip"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal">
+                    android:layout_weight="1"
+                    android:text="@string/import_lrc" />
 
-                    <Button
-                        android:id="@+id/btnEditLyrics"
-                        style="@style/Button.SyncChip"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Edit lyrics" />
+                <Button
+                    android:id="@+id/btnExport"
+                    style="@style/Button.SyncChip"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:visibility="gone"
+                    android:text="@string/export_lrc" />
 
-                    <Button
-                        android:id="@+id/btnFind"
-                        style="@style/Button.SyncChip"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:text="@string/find_lyrics" />
-
-                    <Button
-                        android:id="@+id/btnPopup"
-                        style="@style/Button.SyncChip"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:text="Float" />
-
-                    <Button
-                        android:id="@+id/btnImport"
-                        style="@style/Button.SyncChip"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:text="@string/import_lrc" />
-
-                    <Button
-                        android:id="@+id/btnExport"
-                        style="@style/Button.SyncChip"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:visibility="gone"
-                        android:text="@string/export_lrc" />
-                </LinearLayout>
-            </HorizontalScrollView>
+                <Button
+                    android:id="@+id/btnPopup"
+                    style="@style/Button.SyncChip"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="Floating" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 
