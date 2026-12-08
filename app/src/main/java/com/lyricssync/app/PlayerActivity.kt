@@ -59,7 +59,14 @@ class PlayerActivity : Activity(), PlayerController.Listener {
      */
     enum class Tab(val label: String, val navId: Int, val iconId: Int, val labelId: Int) {
         QUEUE("Queue", R.id.tabQueue, R.id.tabQueueIcon, R.id.tabQueueLabel),
-        SONGS("Songs", R.id.tabNow, R.id.tabNowIcon, R.id.tabNowLabel),
+
+        /**
+         * The middle slot is **Now Playing**, not a song list: the reference puts
+         * the player itself there, and a tab labelled "Play" that opened a list was
+         * the single most misleading control in the app.
+         */
+        NOW("Play", R.id.tabNow, R.id.tabNowIcon, R.id.tabNowLabel),
+        SONGS("Songs", R.id.tabSongs, R.id.tabSongsIcon, R.id.tabSongsLabel),
         FOLDERS("Folders", R.id.tabFolders, R.id.tabFoldersIcon, R.id.tabFoldersLabel),
         ALBUMS("Albums", R.id.tabAlbums, R.id.tabAlbumsIcon, R.id.tabAlbumsLabel),
         ARTISTS("Artists", R.id.tabArtists, R.id.tabArtistsIcon, R.id.tabArtistsLabel),
@@ -68,8 +75,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         SEARCH("Search", R.id.tabSearch, R.id.tabSearchIcon, R.id.tabSearchLabel),
         MORE("More", R.id.tabMore, R.id.tabMoreIcon, R.id.tabMoreLabel);
 
-        /** Search and More never stay selected. */
-        val isTab: Boolean get() = this != SEARCH && this != MORE
+        /** Search and More never stay selected; Now Playing hands off to its screen. */
+        val isTab: Boolean get() = this != SEARCH && this != MORE && this != NOW
     }
 
     private lateinit var prefs: Prefs
@@ -137,6 +144,11 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             showMainMenu(findViewById(R.id.btnOverflow))
         }
         findViewById<View>(R.id.miniInfo).setOnClickListener { openNowPlaying() }
+        // Lyrics were reachable only through Now Playing; the bar has them now.
+        findViewById<View>(R.id.miniLyrics).setOnClickListener {
+            if (player.current() == null) toast("Play a song to see its lyrics")
+            else startActivity(Intent(this, LyricsActivity::class.java))
+        }
         findViewById<View>(R.id.miniArt).setOnClickListener { openNowPlaying() }
         // The whole card presses in slightly, so the mini player feels attached
         // to the list it sits on rather than painted over it.
@@ -202,6 +214,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     /** Search and More are actions; everything else swaps the list underneath. */
     private fun onNav(value: Tab) {
         when (value) {
+            // The reference's centre slot opens the player itself.
+            Tab.NOW -> openNowPlaying()
             Tab.SEARCH -> startActivity(Intent(this, SearchActivity::class.java))
             Tab.MORE -> showMainMenu(findViewById(R.id.btnOverflow))
             else -> {
@@ -224,6 +238,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         Tab.entries.forEach { entry -> paintNav(entry, entry == value) }
         Motion.swapText(titleView, filter?.first ?: value.label)
         when (value) {
+            Tab.NOW -> openNowPlaying()
             Tab.SONGS -> showSongs()
             Tab.QUEUE -> showQueueTab()
             Tab.ALBUMS -> showGroups(Tab.ALBUMS)
@@ -261,7 +276,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 }
                 if (filter == null || firstRun) {
                     when (tab) {
-                        Tab.SONGS -> showSongs()
+                        Tab.NOW, Tab.SONGS -> showSongs()
                         Tab.QUEUE -> showQueueTab()
                         Tab.ALBUMS, Tab.ARTISTS, Tab.FOLDERS, Tab.GENRES -> showGroups(tab)
                         Tab.PLAYLISTS -> showPlaylists()
@@ -382,6 +397,14 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             "A → Z" to { showSorted(list, "A → Z", Sort.TITLE) },
             "Most played" to { showMostPlayed(list) },
             "Recently played" to { showRecentlyPlayed() },
+            "Lyrics" to {
+                val now = player.current()
+                if (now == null) {
+                    toast("Play a song to see its lyrics")
+                } else {
+                    startActivity(Intent(this, LyricsActivity::class.java))
+                }
+            },
             "Favorites" to { showBookmarks() }
         ))
         screen.listView.addHeaderView(header, null, false)

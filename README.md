@@ -332,7 +332,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-3.7.0-debug.apk
+adb install -r apk/lyrics-sync-3.7.1-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v2+v3 signed with a throwaway debug key) and
@@ -509,20 +509,26 @@ that pushes the `×` off screen — height changes also clamp `y` so the bubble 
 
 ## Bottom row
 
-Nine slots, matching the reference player:
+Nine tabs in the reference order, with the middle slot doing what its label says:
 
-| Slot | Tap | Long-press |
-|---|---|---|
-| Queue | Queue tab (jump, remove, clear, save as playlist) | open the queue sheet over the current screen |
-| Play | All songs | open Now Playing |
-| Folder · Albums · Artists | grouped library lists | — |
-| Genres | genre groups derived from tags/folder names | — |
-| Playlists | playlists, Favorites, new playlist | — |
-| Search | full search screen | — |
-| More | the app menu (import, artwork, sleep, EQ, settings, rescan, stop) | — |
+| Slot | Tab | Opens |
+| --- | --- | --- |
+| 1 | Queue | the plays-in-waiting list |
+| 2 | **Play** | **Now Playing** — the player itself |
+| 3 | Folder | folders |
+| 4 | Songs | every song, with the filter pills |
+| 5–8 | Albums, Artists, Genres, Playlists | those groupings |
+| 9 | Search | search |
+| 10 | More | the overflow menu |
 
-Search and More are actions, so they never stay highlighted. The muted, single-row icons follow the
-reference: 24 dp glyphs, 9.5 sp labels, accent tint only on the active slot.
+The middle slot used to be labelled *Play* and open a song list. It now opens the
+player, which is what the icon and the word promise; the full song list moved to
+the **Songs** slot beside it, so nothing was lost. `Play` and `Songs` both hand off
+to another screen, so neither keeps a selected state.
+
+The **mini player** carries a lyrics button as well as play/pause and next, so the
+sheet is one tap away without going through the player. The filter pills on the
+Songs list also gained a *Lyrics* entry.
 
 ## Play statistics
 

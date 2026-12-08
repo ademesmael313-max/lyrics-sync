@@ -35,6 +35,8 @@
             android:paddingTop="2dp"
             android:textSize="9.5sp"
             android:textColor="@color/text_secondary"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:text="Queue" />
     </LinearLayout>
 
@@ -64,6 +66,8 @@
             android:paddingTop="2dp"
             android:textSize="9.5sp"
             android:textColor="@color/text_secondary"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:text="Play" />
     </LinearLayout>
 
@@ -93,7 +97,40 @@
             android:paddingTop="2dp"
             android:textSize="9.5sp"
             android:textColor="@color/text_secondary"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:text="Folder" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/tabSongs"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="?android:attr/selectableItemBackground"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
+
+        <ImageView
+            android:id="@+id/tabSongsIcon"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_music_note"
+            android:tint="@color/text_secondary"
+            android:contentDescription="Songs" />
+
+        <TextView
+            android:id="@+id/tabSongsLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingTop="2dp"
+            android:textSize="9.5sp"
+            android:textColor="@color/text_secondary"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:text="Songs" />
     </LinearLayout>
 
     <LinearLayout
@@ -122,6 +159,8 @@
             android:paddingTop="2dp"
             android:textSize="9.5sp"
             android:textColor="@color/text_secondary"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:text="Albums" />
     </LinearLayout>
 
@@ -151,6 +190,8 @@
             android:paddingTop="2dp"
             android:textSize="9.5sp"
             android:textColor="@color/text_secondary"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:text="Artists" />
     </LinearLayout>
 
@@ -180,6 +221,8 @@
             android:paddingTop="2dp"
             android:textSize="9.5sp"
             android:textColor="@color/text_secondary"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:text="Genres" />
     </LinearLayout>
 
@@ -209,6 +252,8 @@
             android:paddingTop="2dp"
             android:textSize="9.5sp"
             android:textColor="@color/text_secondary"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:text="Playlists" />
     </LinearLayout>
 
@@ -238,6 +283,8 @@
             android:paddingTop="2dp"
             android:textSize="9.5sp"
             android:textColor="@color/text_secondary"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:text="Search" />
     </LinearLayout>
 
@@ -267,6 +314,8 @@
             android:paddingTop="2dp"
             android:textSize="9.5sp"
             android:textColor="@color/text_secondary"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:text="More" />
     </LinearLayout>
 </LinearLayout>
