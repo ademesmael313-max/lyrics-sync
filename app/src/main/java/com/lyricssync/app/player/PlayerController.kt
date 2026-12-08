@@ -25,6 +25,9 @@ class PlayerController(private val context: Context) {
         fun onStateChanged(playing: Boolean) {}
         fun onProgress(positionMs: Long, durationMs: Long) {}
         fun onQueueChanged() {}
+
+        /** A new audio session exists (track change); effects must re-attach. */
+        fun onAudioSession(sessionId: Int) {}
     }
 
     private val handlers = ArrayList<Listener>()
@@ -281,6 +284,7 @@ class PlayerController(private val context: Context) {
         }
         player = mp
         audioSessionId = runCatching { mp.audioSessionId }.getOrDefault(0)
+        handlers.toList().forEach { runCatching { it.onAudioSession(audioSessionId) } }
         notifyTrack()
         notifyProgress()
         if (autoPlay) {

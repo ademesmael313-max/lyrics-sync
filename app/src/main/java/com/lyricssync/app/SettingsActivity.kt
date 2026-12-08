@@ -200,6 +200,42 @@ class SettingsActivity : Activity() {
             "Lower the volume while another app is speaking",
             prefs.duckAudio
         ) { prefs.duckAudio = it },
+        SettingRow.Section("Haptics"),
+        SettingRow.Toggle(
+            "Haptic bass engine",
+            "Pulse the motor with kick drums. Needs the microphone permission " +
+                "(Android's Visualizer counts as audio capture) and vibrate",
+            prefs.hapticBass
+        ) { on ->
+            prefs.hapticBass = on
+            if (on) {
+                val needed = arrayOf(
+                    android.Manifest.permission.RECORD_AUDIO,
+                    android.Manifest.permission.VIBRATE
+                ).filter {
+                    checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                }
+                if (needed.isNotEmpty()) requestPermissions(needed.toTypedArray(), REQ_HAPTICS)
+            }
+            render()
+        },
+        SettingRow.Slider(
+            title = "Haptic intensity",
+            value = (prefs.hapticIntensity * 10).toInt(),
+            max = 10,
+            label = { value -> if (value == 0) "Off" else "${value * 10}%" },
+            onChange = { value ->
+                prefs.hapticIntensity = value / 10f
+                render()
+            }
+        ),
+        SettingRow.Section("DJ transition"),
+        SettingRow.Toggle(
+            "Filter crossfade",
+            "In the last 7 seconds, cut the bass and sweep the highs down so the " +
+                "next track drops in clean",
+            prefs.djCrossfade
+        ) { prefs.djCrossfade = it },
         SettingRow.Section("Transport"),
         SettingRow.Value("Skip amount", "${prefs.skipSeconds} s", "Used by the -/+ buttons in the lyric sheet") {
             choose("Skip amount", listOf("5 s", "10 s", "15 s", "30 s"), skipIndex()) {
@@ -440,6 +476,23 @@ class SettingsActivity : Activity() {
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_HAPTICS) return
+        val granted = grantResults.isNotEmpty() &&
+            grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (!granted) {
+            // The engine needs both; leaving the switch on would look broken.
+            prefs.hapticBass = false
+            toast("Haptic bass needs the microphone and vibrate permissions")
+            render()
+        }
+    }
+
     companion object {
         const val EXTRA_PAGE = "page"
         const val PAGE_INTERFACE = "interface"
@@ -448,5 +501,8 @@ class SettingsActivity : Activity() {
         const val PAGE_LYRICS = "lyrics"
         const val PAGE_PLAYBACK = "playback"
         const val PAGE_ADVANCED = "advanced"
+
+        /** Request code for RECORD_AUDIO + VIBRATE (the haptic bass engine). */
+        private const val REQ_HAPTICS = 2002
     }
 }
