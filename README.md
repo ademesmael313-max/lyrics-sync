@@ -332,7 +332,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-3.7.2-debug.apk
+adb install -r apk/lyrics-sync-3.7.3-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v2+v3 signed with a throwaway debug key) and
@@ -581,6 +581,27 @@ type sizes and five backgrounds (Artwork wash plus four gradients), stored in `P
 Tapping the words opens the lyric sheet; tapping the title opens Now Playing. It refreshes every five
 seconds from the player listener (a widget cannot animate), and can be pinned from *Edit song info →
 Home screen widget…* on Android 8+.
+
+## Themes
+
+Three modes, chosen in **Settings → Interface → Theme**, which opens a picker of
+live swatches rather than a list of words — each card paints its own background,
+type and accent so you can see the choice before you make it.
+
+| Mode | Background | Cards |
+| --- | --- | --- |
+| Dark | `#0B0F14` | `#141A22` |
+| **Black (AMOLED)** | `#000000` | `#000000`, inputs `#0D0D10` |
+| Light | `#F4F5F8` | `#FFFFFF` |
+
+AMOLED mode is genuinely black, not near-black: the layout roots, the window
+behind them, the bottom bar and the list all sit on `#000000`.
+
+A theme change now reaches screens that are already open. `applyAndRecreate()`
+writes a revision into preferences, every activity registered with
+`Theme.watch(this)` repaints itself from the live palette, and then Settings
+rebuilds. Previously only the activity you were standing in changed — press back
+and the player reappeared in the old colours.
 
 ## Settings
 

@@ -72,6 +72,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         player.addListener(this)
         bind()
         Theme.apply(this)
+        Theme.watch(this)
         render(forceArt = true)
         // Populate the preview and the related shelf on first open; later updates
         // arrive through onTrackChanged.
