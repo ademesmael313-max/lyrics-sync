@@ -413,6 +413,34 @@ chrome.
   lifts the title; coming back mirrors it. The hierarchy is felt rather than
   inferred from the title text.
 
+## Your listening (the recap)
+
+Menu → **Your listening**. A page built entirely from what the app already recorded
+— play counts, the recently-played list, and each song's replay heatmap — because
+those three things were being collected and never shown back.
+
+- **Headline**: total plays, with the number rolling up from zero over 900 ms rather
+  than appearing.
+- **Most played artist**, summed across *all* their songs rather than the single
+  biggest track, plus what share of the library has ever been played.
+- **Most played**: the top five with hand-drawn bars (`BarView`) that grow from their
+  baseline on an overshoot, each 90 ms after the previous one.
+- **The line you replay**: the hottest 1% slice of the song you go back to most,
+  resolved to the actual lyric line playing at that moment. This is why it reads the
+  saved lyrics — a real line, never a placeholder.
+- **It refuses to fake anything.** Under 10 plays it says "not much to recap yet" and
+  tells you how many more instead of drawing empty charts. Plays of deleted files
+  count in the total (they happened) but cannot be named, so they stay out of the
+  lists. A song with no heat data has no "replay" card at all.
+- **Share as text** (`RecapText`), not an image: text survives every messaging app and
+  cannot drift out of sync with the screen the way a second layout would.
+- Motion: cards cascade in 70 ms apart like a receipt printing, and the whole thing
+  re-renders if you play something and come back.
+
+The ranking maths lives in `recap/RecapRanking.kt` with no Android types at all, so it
+is covered by `app/src/test/.../RecapTest.kt` — totals, artist sums, "most replayed is
+not most played", blank-artist handling and the empty-library divide-by-zero case.
+
 ## Lyrics for the next song, before you press next
 
 A lyric lookup is a network round trip, and it always used to happen at the worst

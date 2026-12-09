@@ -914,6 +914,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             "Equalizer" to R.drawable.ic_equalizer,
             "Sleep timer" to R.drawable.ic_sleep,
             "Scan library" to R.drawable.ic_rescan,
+            "Your listening" to R.drawable.ic_heat,
             "Album artwork" to R.drawable.ic_artwork,
             "Import audio" to R.drawable.ic_plus,
             "Settings" to R.drawable.ic_settings,
@@ -925,11 +926,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 0 -> Equalizer.show(this)
                 1 -> SleepSheet.show(this, sleep, prefs)
                 2 -> { refreshLibrary(rescan = true); toast("Scanning your library…") }
-                3 -> ArtworkSheet.show(this, tracks) { invalidateArt() }
-                4 -> launchImport()
-                5 -> startActivity(Intent(this, SettingsActivity::class.java))
-                6 -> startActivity(Intent(this, com.lyricssync.app.ui.HelpActivity::class.java))
-                7 -> {
+                3 -> startActivity(com.lyricssync.app.recap.RecapActivity.intent(this))
+                4 -> ArtworkSheet.show(this, tracks) { invalidateArt() }
+                5 -> launchImport()
+                6 -> startActivity(Intent(this, SettingsActivity::class.java))
+                7 -> startActivity(Intent(this, com.lyricssync.app.ui.HelpActivity::class.java))
+                8 -> {
                     player.pause()
                     PlaybackService.stop(this)
                     finish()
