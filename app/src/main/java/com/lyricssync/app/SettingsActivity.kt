@@ -300,6 +300,13 @@ class SettingsActivity : Activity() {
                 "next track drops in clean",
             prefs.djCrossfade
         ) { prefs.djCrossfade = it },
+        SettingRow.Section("Sleep timer"),
+        SettingRow.Toggle(
+            "Fade out before stopping",
+            "Ramp the last 12 seconds down instead of cutting the song off mid-line. " +
+                "When the lyrics are open the fade ends on a line, not in the middle of a word",
+            prefs.sleepFadeOut
+        ) { prefs.sleepFadeOut = it },
         SettingRow.Section("Transport"),
         SettingRow.Value("Skip amount", "${prefs.skipSeconds} s", "Used by the -/+ buttons in the lyric sheet") {
             choose("Skip amount", listOf("5 s", "10 s", "15 s", "30 s"), skipIndex()) {

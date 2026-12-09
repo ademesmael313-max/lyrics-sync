@@ -179,6 +179,11 @@ class Prefs(private val context: Context) {
         get() = prefs.getFloat(KEY_VOLUME, 1f)
         set(value) = prefs.edit().putFloat(KEY_VOLUME, value.coerceIn(0f, 1f)).apply()
 
+    /** Fade the last few seconds out when the sleep timer expires, instead of cutting. */
+    var sleepFadeOut: Boolean
+        get() = prefs.getBoolean("sleep_fade_out", true)
+        set(value) = prefs.edit().putBoolean("sleep_fade_out", value).apply()
+
     /** Pause instead of blasting the speaker when headphones are pulled out. */
     var pauseOnUnplug: Boolean
         get() = prefs.getBoolean(KEY_PAUSE_UNPLUG, true)

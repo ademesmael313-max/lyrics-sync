@@ -225,7 +225,14 @@ object SleepSheet {
         listOf(5, 10, 15, 30, 45, 60).forEach { minutes ->
             val chip = Sheets.pill(activity, "$minutes min", false) {
                 timer.startTimer(minutes) { left ->
-                    if (left > 0) refreshStatus("in ${(left / 60_000) + 1} min")
+                    // The label used to stop updating the moment the fade began, so a
+                    // sheet left open said "in 0 min" while the music was audibly
+                    // fading. The status now reports the fade in its own words.
+                    if (timer.isFading) {
+                        refreshStatus("fading out")
+                    } else if (left > 0) {
+                        refreshStatus("in ${(left / 60_000) + 1} min")
+                    }
                 }
                 prefs.sleepMinutes = minutes
                 prefs.sleepSongs = 0
