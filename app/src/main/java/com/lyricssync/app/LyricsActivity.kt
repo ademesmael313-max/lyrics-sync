@@ -147,6 +147,11 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         seedPlayhead()
         if (intent?.getBooleanExtra(EXTRA_FIND, false) == true) fetchOnline(manual = true)
         if (intent?.getBooleanExtra(EXTRA_EDIT, false) == true) editFullSheet()
+        // Arrived from a lyric search: jump to the line that matched, once the rows
+        // have been measured. Same retry idea as seedPlayhead(), for the same reason.
+        intent?.getIntExtra(EXTRA_HIGHLIGHT, -1)?.takeIf { it >= 0 }?.let { line ->
+            highlightLine(line, attempts = SEED_RETRIES)
+        }
     }
 
     /** Shows/hides the floating bar that turns a selection into a story card. */
@@ -1052,6 +1057,25 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         player.removeListener(this)
     }
 
+    /**
+     * Scrolls the lyric sheet to [index] and marks it, so arriving from a search
+     * lands on the remembered line rather than the top of the song.
+     *
+     * The view has no rows until it has been measured, and [syncView.jumpTo] leaves a
+     * pending request in that case — so this retries for a few frames instead of
+     * guessing at a delay.
+     */
+    private fun highlightLine(index: Int, attempts: Int) {
+        if (attempts <= 0) return
+        if (lines.isEmpty()) {
+            syncView.postDelayed({ highlightLine(index, attempts - 1) }, 40L)
+            return
+        }
+        val target = index.coerceIn(0, lines.lastIndex)
+        syncView.jumpTo(target)
+        syncView.flashLine(target)
+    }
+
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
     companion object {
@@ -1060,6 +1084,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
         /** Opened straight into the lyric editor (used by Song info → Edit tags). */
         const val EXTRA_EDIT = "edit_lyrics"
+
+        /** Lyric line to scroll to and flash, used by search-by-lyric. */
+        const val EXTRA_HIGHLIGHT = "highlight_line"
 
         /** How many frames to keep trying to seed the playhead before the rows exist. */
         private const val SEED_RETRIES = 6

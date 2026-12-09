@@ -48,7 +48,7 @@
                     android:tag="input"
                     android:paddingStart="14dp"
                     android:paddingEnd="44dp"
-                    android:hint="Songs, artists, albums, folders"
+                    android:hint="Songs, artists, or a line you remember"
                     android:textColorHint="@color/text_secondary"
                     android:textColor="@color/text_primary"
                     android:textSize="15sp"

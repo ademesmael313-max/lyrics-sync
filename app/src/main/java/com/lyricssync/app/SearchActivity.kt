@@ -1,6 +1,7 @@
 package com.lyricssync.app
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -15,6 +16,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.lyricssync.app.demo.DemoContent
 import com.lyricssync.app.media.MediaRepository
+import com.lyricssync.app.lrc.LyricIndex
+import com.lyricssync.app.lrc.LyricSearch
 import com.lyricssync.app.media.Track
 import com.lyricssync.app.player.PlayerController
 import com.lyricssync.app.player.PlaybackService
@@ -56,6 +59,14 @@ class SearchActivity : Activity() {
     private lateinit var input: EditText
     private lateinit var clear: View
 
+    private lateinit var lyricIndex: LyricIndex
+
+    /** Set while the results list is showing songs found by their lyrics. */
+    private var lyricHits: Map<String, LyricSearch.Hit> = emptyMap()
+
+    /** The banner above the results, present only in the two lyric-result states. */
+    private var banner: LinearLayout? = null
+
     private var library: List<Track> = emptyList()
     private var results: List<Track> = emptyList()
 
@@ -86,6 +97,21 @@ class SearchActivity : Activity() {
             .ifEmpty { DemoContent.ensureRendered(File(filesDir, "demo")) }
 
         adapter = TrackListAdapter(TrackRow.Subtitle.ARTIST_ALBUM, { track, index ->
+            // A song found by its lyrics opens the sheet at the matched line. That is
+            // the whole point of remembering the words: you want to see the line, not
+            // land at the top of the song.
+            val hit = lyricHits[track.uri]
+            if (hit != null) {
+                PlaybackService.start(this)
+                player.play(results, index, "Lyrics")
+                prefs.noteRecentQuery(lastQuery)
+                startActivity(
+                    Intent(this, LyricsActivity::class.java)
+                        .putExtra(LyricsActivity.EXTRA_HIGHLIGHT, hit.lineIndex)
+                )
+                finish()
+                return@TrackListAdapter
+            }
             // One tap plays and drops back to the player, like a search should.
             PlaybackService.start(this)
             player.play(results, index, "Search")
@@ -98,6 +124,7 @@ class SearchActivity : Activity() {
         adapter.updateNowPlaying(player.current()?.uri)
         list.adapter = adapter
         summary.text = "${library.size} songs indexed"
+        lyricIndex = LyricIndex(this)
 
         findViewById<View>(R.id.searchBack).setOnClickListener { finish() }
         clear.setOnClickListener {
@@ -231,6 +258,9 @@ class SearchActivity : Activity() {
         val text = raw.trim().lowercase(Locale.US)
         if (text == lastQuery) return
         lastQuery = text
+        clearBanner()
+        lyricHits = emptyMap()
+        adapter.showLyricLines(emptyMap())
         if (text.isBlank()) {
             results = emptyList()
             adapter.submit(emptyList())
@@ -246,29 +276,177 @@ class SearchActivity : Activity() {
         }
         Motion.fade(discover, false, 120L)
         val terms = text.split(' ').filter { it.isNotBlank() }
-        results = library.filter { track -> terms.all { track.searchKey.contains(it) } }
-        adapter.submit(results)
-        if (results.isEmpty()) {
+        val meta = library.filter { track -> terms.all { track.searchKey.contains(it) } }
+
+        // Lyrics are searched alongside the metadata, not after a failure. Someone
+        // typing "tumbling down" is not making a mistake with a song title; they are
+        // remembering the words. The index reads local files only, so this stays a
+        // search box and does not become network traffic.
+        showMetadataResults(meta, raw)
+        if (LyricSearch.isSearchable(raw)) searchLyrics(raw, meta)
+    }
+
+    /** Shows the metadata matches, if any, then leaves the row free for a banner. */
+    private fun showMetadataResults(meta: List<Track>, raw: String) {
+        results = meta
+        adapter.submit(meta)
+        if (meta.isEmpty()) {
             list.visibility = View.GONE
             showNoMatches(raw.trim())
         } else {
-            if (list.visibility != View.VISIBLE) {
-                list.visibility = View.VISIBLE
-                list.alpha = 0f
-                list.animate().alpha(1f).setDuration(180L).start()
+            showList()
+            val label = "${meta.size} match${if (meta.size == 1) "" else "es"} for \"${raw.trim()}\""
+            Motion.swapText(summary, label, durationMs = 90L)
+        }
+    }
+
+    private fun showList() {
+        if (list.visibility != View.VISIBLE) {
+            list.visibility = View.VISIBLE
+            list.alpha = 0f
+            list.animate().alpha(1f).setDuration(180L).start()
+        }
+        list.setSelection(0)
+        Motion.revealList(list, maxRows = 8, stepMs = 26L)
+    }
+
+    /**
+     * Runs the lyric index, then shows whichever of the two result sets is right:
+     * songs only, lyrics only, or both — in which case the metadata matches stay and
+     * the lyric matches sit under a tappable banner.
+     */
+    private fun searchLyrics(raw: String, metaMatches: List<Track>) {
+        val query = raw.trim()
+        lyricIndex.ensure(library) { sources ->
+            // A slower keystroke may have replaced the query while the disk was read.
+            if (!isFinishing && lastQuery == query.lowercase(Locale.US)) {
+                val hits = LyricSearch.search(sources, query)
+                if (hits.isNotEmpty()) applyLyricHits(hits, query, metaMatches)
             }
-            list.setSelection(0)
-            // Each narrowing of the query cascades the rows again, so the list
-            // reads as re-assembling rather than just changing its contents.
-            Motion.revealList(list, maxRows = 8, stepMs = 26L)
         }
-        // Count rolls over instead of snapping to the new number.
-        val label = if (results.isEmpty()) {
-            "No matches for \"${raw.trim()}\""
-        } else {
-            "${results.size} match${if (results.size == 1) "" else "es"} for \"${raw.trim()}\""
+    }
+
+    private fun applyLyricHits(
+        hits: List<LyricSearch.Hit>,
+        query: String,
+        metaMatches: List<Track>
+    ) {
+        val byUri = library.associateBy { it.uri }
+        val found = hits.mapNotNull { hit -> byUri[hit.trackKey]?.let { it to hit } }
+        if (found.isEmpty()) return
+        val hitByUri = found.associate { (track, hit) -> track.uri to hit }
+
+        if (metaMatches.isEmpty()) {
+            // Nothing by name, but the words are there: the lyric results *are* the
+            // results, showing the line that matched under each title.
+            lyricHits = hitByUri
+            results = found.map { it.first }
+            adapter.showLyricLines(found.associate { (track, hit) -> track.uri to LyricSearch.snippet(hit.line, query) })
+            adapter.submit(results)
+            showList()
+            Motion.fade(discover, false, 120L)
+            val label = "${found.size} song${if (found.size == 1) "" else "s"} by their lyrics"
+            Motion.swapText(summary, label, durationMs = 90L)
+            showBanner(
+                "Found in the lyrics",
+                "No title matches \"$query\" — these songs contain it",
+                null
+            )
+            return
         }
-        Motion.swapText(summary, label, durationMs = 90L)
+
+        // Both kinds matched: keep the named songs and offer the lyric ones below.
+        showBanner(
+            "${found.size} more song${if (found.size == 1) "" else "s"} contain \"$query\"",
+            "Tap to also search the lyrics",
+            found.size
+        ) {
+            lyricHits = hitByUri
+            results = found.map { it.first }
+            adapter.showLyricLines(found.associate { (track, hit) -> track.uri to LyricSearch.snippet(hit.line, query) })
+            adapter.submit(results)
+            showList()
+            Motion.swapText(summary, "${found.size} song${if (found.size == 1) "" else "s"} by their lyrics", durationMs = 90L)
+        }
+    }
+
+    /**
+     * The strip above the results.
+     *
+     * [onTap] null means it is a label, not a button: when the lyric results *are*
+     * what is being shown there is nothing to switch to, so it must not look
+     * pressable.
+     */
+    private fun showBanner(title: String, detail: String, count: Int?, onTap: (() -> Unit)? = null) {
+        banner?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        val colors = Theme.colors(this)
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+
+        val strip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = Theme.rounded(
+                Theme.withAlpha(colors.accent, if (onTap != null) 0x22 else 0x14),
+                14f * density,
+                Theme.withAlpha(colors.accent, 0x33)
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                val side = dp(16)
+                setMargins(side, dp(4), side, dp(8))
+            }
+        }
+        val text = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        text.addView(TextView(this).apply {
+            this.text = title
+            textSize = 13.5f
+            setTextColor(colors.textPrimary)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        })
+        text.addView(TextView(this).apply {
+            this.text = detail
+            textSize = 11.5f
+            setTextColor(colors.textSecondary)
+        })
+        strip.addView(text)
+        if (count != null) {
+            strip.addView(TextView(this).apply {
+                this.text = "\u266A"
+                textSize = 16f
+                setTextColor(colors.accent)
+            })
+        }
+        if (onTap != null) {
+            strip.isClickable = true
+            strip.setOnClickListener {
+                onTap()
+                Motion.pop(strip, 0.97f)
+                strip.animate().alpha(0.6f).setDuration(220L).start()
+            }
+            Theme.pressable(strip, 0.98f)
+        }
+        strip.alpha = 0f
+        strip.translationY = -8f * density
+        strip.animate().alpha(1f).translationY(0f).setDuration(220L).start()
+
+        // The banner lives directly under the summary line, above the list.
+        (summary.parent as? android.view.ViewGroup)?.let { parent ->
+            val at = parent.indexOfChild(summary) + 1
+            parent.addView(strip, at)
+        }
+        banner = strip
+    }
+
+    private fun clearBanner() {
+        banner?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        banner = null
     }
 
     /** Replaces the idle column with a no-matches message and the query echoed. */

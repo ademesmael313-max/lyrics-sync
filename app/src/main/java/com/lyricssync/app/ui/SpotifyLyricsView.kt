@@ -102,6 +102,13 @@ class SpotifyLyricsView @JvmOverloads constructor(
 
     private var lines: List<LyricLine> = emptyList()
     private var activeIndex = -1
+
+    /**
+     * Row briefly outlined to show *why* the sheet opened at this line — set when a
+     * lyric search lands here. Decays to nothing over [FLASH_MS].
+     */
+    private var flashIndex = -1
+    private var flashStart = 0L
     private var playheadMs = 0L
 
     /** True while the sheet is showing its "lyrics are late" cue. */
@@ -117,6 +124,9 @@ class SpotifyLyricsView @JvmOverloads constructor(
     private var rowWrapped = ArrayList<List<String>>()
 
     private val density = resources.displayMetrics.density
+
+    /** How long a search highlight stays visible. */
+    private val FLASH_MS = 1600f
     private fun dp(v: Float) = v * density
 
     // ------------------------------------------------------------------ paints
@@ -368,6 +378,21 @@ class SpotifyLyricsView @JvmOverloads constructor(
         invalidate()
     }
 
+    /**
+     * Outlines one row for a moment, then fades it.
+     *
+     * Used when the sheet opens from a lyric search: jumping to a line explains
+     * *where* you are, but not *why*, and a highlight answers that without a
+     * message. Re-draws itself until it has faded out.
+     */
+    fun flashLine(index: Int) {
+        if (index !in lines.indices) return
+        flashIndex = index
+        flashStart = android.os.SystemClock.uptimeMillis()
+        invalidate()
+        postDelayed({ if (flashIndex >= 0) invalidate() }, 60L)
+    }
+
     // ------------------------------------------------------------------ index
 
     /**
@@ -603,6 +628,30 @@ class SpotifyLyricsView @JvmOverloads constructor(
             val top = centre + scrollY + rowTop[index]
             val bottom = top + rowHeight[index]
             if (bottom < -dp(40f) || top > height + dp(40f)) continue
+
+            // The search highlight: a ring around the matched row, fading out.
+            if (index == flashIndex) {
+                val age = (android.os.SystemClock.uptimeMillis() - flashStart).toFloat()
+                val left01 = 1f - (age / FLASH_MS).coerceIn(0f, 1f)
+                if (left01 <= 0f) {
+                    flashIndex = -1
+                } else {
+                    val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = dp(1.5f)
+                        color = Theme.withAlpha(accentColor, (0xCC * left01).toInt())
+                    }
+                    val box = android.graphics.RectF(
+                        left - dp(8f),
+                        top - dp(4f),
+                        left + available + dp(8f),
+                        bottom + dp(4f)
+                    )
+                    canvas.drawRoundRect(box, dp(12f), dp(12f), ring)
+                    // Keep ticking while the ring is fading.
+                    postInvalidateDelayed(60L)
+                }
+            }
 
             // Fade by distance from the centre so the sheet has depth.
             val distance = abs((top + rowHeight[index] / 2f) - centre) / (height / 2f).coerceAtLeast(1f)

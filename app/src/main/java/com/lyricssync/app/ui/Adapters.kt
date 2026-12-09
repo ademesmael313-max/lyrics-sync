@@ -114,6 +114,19 @@ class TrackListAdapter(
 
     fun tracks(): List<Track> = items.toList()
 
+    /**
+     * Optional second line shown instead of the artist/album, keyed by track uri.
+     *
+     * Search-by-lyric uses this: the row should show *the line that matched*, since
+     * that is what the user remembered, not the album it happens to come from.
+     */
+    private var lyricLines: Map<String, String> = emptyMap()
+
+    fun showLyricLines(lines: Map<String, String>) {
+        lyricLines = lines
+        notifyDataSetChanged()
+    }
+
     override fun getCount(): Int = items.size
     override fun getItem(position: Int): Track = items[position]
     override fun getItemId(position: Int): Long = items[position].uri.hashCode().toLong()
@@ -122,6 +135,16 @@ class TrackListAdapter(
         val view = convertView ?: TrackRow.view(parent)
         val track = items[position]
         TrackRow.bind(view, track, subtitleMode, artCache, track.uri == playingUri)
+        view.findViewById<TextView>(R.id.trackSubtitle).typeface = null
+        lyricLines[track.uri]?.let { line ->
+            view.findViewById<TextView>(R.id.trackSubtitle).apply {
+                text = line
+                // Italic and slightly dimmed: it is a lyric, not metadata.
+                typeface = android.graphics.Typeface.create(
+                    "sans-serif", android.graphics.Typeface.ITALIC
+                )
+            }
+        }
         view.setOnClickListener { onTrack(track, position) }
         view.findViewById<ImageButton>(R.id.trackMore).setOnClickListener { onMore(track) }
         return view

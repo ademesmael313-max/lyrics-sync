@@ -441,6 +441,44 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Search by the words you remember (3.12.0)
+
+Search used to match a song's **title, artist, album and folder** — everything
+except the words of the song. That is the one thing this app is named after, and it
+was unreachable: if you remember *"and the walls kept tumbling down"* and not the
+title, there was nothing to type.
+
+The search box now takes a lyric line. Type words; if they are in a song's local
+lyrics, that song appears.
+
+- **It reads only files already on the device** — a `.lrc` beside the audio, or the
+  copy in the app's own store. Nothing is fetched, so the search box does not become
+  network traffic.
+- **The matched line is the subtitle** of each result, italicised, so you can see
+  *why* a song is there, and long lines are cut around the match rather than before
+  it.
+- **Tapping a result plays it and opens the lyric sheet at that exact line**, with a
+  ring briefly drawn around the row so the jump explains itself.
+- **Both kinds of result can appear.** Title matches stay on top; a strip under them
+  offers "3 more songs contain …" and switches to the lyric results. When only the
+  lyrics match, the strip is a label rather than a button, because there is nothing
+  to switch to.
+
+Matching (`lrc/LyricSearch.kt`) is pure Kotlin with no Android in it, so the rules
+are unit-tested rather than eyeballed:
+
+- case, punctuation **and accents** are folded, so `cafe` finds `café`;
+- apostrophes join words, so `dont stop` finds `Don't stop`;
+- a line matches if it contains the query, or contains every query word in order
+  with only a short gap between them — which is how `walls tumbling` finds
+  `the walls kept tumbling`;
+- the query must be at least **four** letters: three was tested and returned nearly
+  every song in the library, which reads as a broken search rather than a broad one;
+- one hit per song, so a repeated chorus does not fill the list with the same track.
+
+`LyricIndex` reads the files on a background thread and caches them; the first search
+pays for the disk read, later ones are instant. Nothing is scanned until you search.
+
 ## Volume reads as volume, and Info is back (3.11.7)
 
 Two things went wrong in the 3.11.4 tidy-up, and both were my fault.
