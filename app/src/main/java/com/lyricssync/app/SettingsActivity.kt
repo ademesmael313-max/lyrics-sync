@@ -15,6 +15,7 @@ import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.storage.Prefs
 import com.lyricssync.app.ui.ArtworkSheet
 import com.lyricssync.app.ui.Equalizer
+import com.lyricssync.app.ui.Motion
 import com.lyricssync.app.ui.SettingRow
 import com.lyricssync.app.ui.SettingsAdapter
 import com.lyricssync.app.ui.Sheets
@@ -35,6 +36,11 @@ class SettingsActivity : Activity() {
     private lateinit var list: ListView
     private lateinit var filter: EditText
     private lateinit var title: android.widget.TextView
+    private lateinit var sticky: com.lyricssync.app.ui.SectionStickyHeader
+    private var adapter: com.lyricssync.app.ui.SettingsAdapter? = null
+
+    /** Section label positions of the last render, fed to the sticky header. */
+    private var sectionIndex: List<Pair<String, Int>> = emptyList()
 
     /** null = the category list; otherwise the page being shown. */
     private var page: String? = null
@@ -48,6 +54,7 @@ class SettingsActivity : Activity() {
         Theme.watch(this)
 
         list = findViewById(R.id.setList)
+        sticky = findViewById(R.id.setSticky)
         filter = findViewById(R.id.setFilter)
         title = findViewById(R.id.setTitle)
 
@@ -68,12 +75,31 @@ class SettingsActivity : Activity() {
 
     // ---------------------------------------------------------------- pages
 
+    /**
+     * Switches to a page. Going deeper slides the new rows in from the right and
+     * lifts the title; coming back does the mirror, so the hierarchy is felt
+     * rather than inferred from the title.
+     */
     private fun open(target: String?) {
+        val deeper = target != null && page == null
+        val same = target == page
         page = target
-        title.text = target?.let { label(it) } ?: "Settings"
+        Motion.swapText(title, target?.let { label(it) } ?: "Settings", durationMs = 140L)
         filter.setText("")
         filter.visibility = View.GONE
         render()
+        if (same) return
+        val density = resources.displayMetrics.density
+        val travel = 22f * density
+        list.animate().cancel()
+        list.alpha = 0f
+        list.translationX = if (deeper) travel else -travel
+        list.animate()
+            .alpha(1f)
+            .translationX(0f)
+            .setDuration(230L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.7f))
+            .start()
     }
 
     private fun toggleFilter() {
@@ -99,7 +125,36 @@ class SettingsActivity : Activity() {
         } else {
             pageRows(page!!).filter { query.isEmpty() || it.matches(query) }
         }
-        list.adapter = SettingsAdapter(rows, colors)
+        // Where each section heading sits, so the floating label can follow them.
+        sectionIndex = rows.mapIndexedNotNull { index, row ->
+            if (row is SettingRow.Section) row.title to index else null
+        }
+        val next = SettingsAdapter(rows, colors)
+        adapter = next
+        list.adapter = next
+        sticky.visibility = View.VISIBLE
+        sticky.bind(
+            sectionIndex,
+            colors.accentAlt,
+            // A solid backdrop, not a scrim: rows scroll behind the label and a
+            // translucent bar would let two lines of text overlap.
+            colors.background
+        )
+        // Search re-renders on every keystroke; only a page change earns a cascade.
+        if (query.isEmpty()) next.revealVisible(list)
+        list.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: android.widget.AbsListView?, state: Int) = Unit
+            override fun onScroll(
+                view: android.widget.AbsListView?,
+                firstVisibleItem: Int,
+                visibleItemCount: Int,
+                totalItemCount: Int
+            ) {
+                sticky.sync(list)
+            }
+        })
+        // A fresh render resets the scroll, so the label has to be re-pinned.
+        list.post { sticky.sync(list) }
         list.setOnItemClickListener { _, _, position, _ ->
             val row = rows.getOrNull(position) ?: return@setOnItemClickListener
             when (row) {

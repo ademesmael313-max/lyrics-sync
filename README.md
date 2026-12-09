@@ -393,6 +393,26 @@ chrome.
 - Opening the screen rises the content in and then animates the towers and the
   curve up from flat, so the saved curve is *drawn* in front of you.
 
+## Settings motion
+
+- **Rows cascade on arrival.** Opening a page staggers its visible rows in, each
+  rising 10 dp and fading up 34 ms after the one above it, capped at 14 rows so a
+  long page still finishes fast. The memory of *what has already cascaded* is kept
+  per view (`WeakHashMap`), so typing in the settings search re-renders the list
+  without replaying the animation under your fingers.
+- **Sticky section labels** (`ui/SectionStickyHeader.kt`). A floating label rides
+  the top of the list naming the section you are inside. It stays hidden while the
+  real heading is still on screen, fades in when that heading scrolls under it, and
+  when the next section arrives the old label slides up and out while the new one
+  slides in from below — a swap, not a blink. It also *consumes* the next heading
+  mid-drag, so a section change is legible while you are still scrolling.
+- **Spring toggles.** Every switch squashes to 0.94 on touch-down and springs back
+  through `OvershootInterpolator(3.4f)` on release, so the state change is felt as
+  well as seen.
+- **Depth is animated.** Drilling into a page slides the rows in from the right and
+  lifts the title; coming back mirrors it. The hierarchy is felt rather than
+  inferred from the title text.
+
 ## Now Playing
 
 Redesigned as a streaming player: one scroll column, a bigger cover, and the
