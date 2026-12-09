@@ -82,7 +82,7 @@ class Prefs(private val context: Context) {
 
     /** Highlight the words of the current line as they are sung. */
     var lyricWordByWord: Boolean
-        get() = prefs.getBoolean(KEY_WORD_BY_WORD, false)
+        get() = prefs.getBoolean(KEY_WORD_BY_WORD, true)
         set(value) = prefs.edit().putBoolean(KEY_WORD_BY_WORD, value).apply()
 
     /** 0 = small, 1 = normal, 2 = large lyric type. */

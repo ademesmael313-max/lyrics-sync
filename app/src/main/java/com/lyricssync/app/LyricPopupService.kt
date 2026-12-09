@@ -48,6 +48,21 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private lateinit var windowManager: WindowManager
     private lateinit var card: View
     private lateinit var linesView: com.lyricssync.app.ui.PopupLyricsView
+    private lateinit var shell: com.lyricssync.app.ui.PopupCardShell
+    private lateinit var liveDot: com.lyricssync.app.ui.PulseDot
+
+    /** The card's accent: the cover's colour, so the overlay belongs to the song. */
+    private var accent = 0xFF7C5CFF.toInt()
+
+    /**
+     * Energy source for the bloom. The mood engine only exists where the living UI
+     * is switched on, so the card can own one quietly: no listener, no UI of its
+     * own, just the band energy the bloom needs.
+     */
+    private var moodEngine: com.lyricssync.app.mood.MoodEngine? = null
+
+    /** Which track the accent was derived from, so the cover loads once. */
+    private var lastAccentKey: String? = null
     private lateinit var titleView: TextView
     private lateinit var artistView: TextView
     private lateinit var spinner: ProgressBar
@@ -146,6 +161,8 @@ class LyricPopupService : Service(), PlayerController.Listener {
         cardRoot = LayoutInflater.from(this).inflate(R.layout.view_lyric_popup, null)
         card = cardRoot.findViewById(R.id.popupCard)
         linesView = card.findViewById(R.id.popupLines)
+        shell = cardRoot.findViewById(R.id.popupShell)
+        liveDot = cardRoot.findViewById(R.id.popupState)
         titleView = card.findViewById(R.id.popupTitle)
         artistView = card.findViewById(R.id.popupArtist)
         spinner = card.findViewById(R.id.popupProgress)
@@ -153,6 +170,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
         menuRows = cardRoot.findViewById(R.id.popupMenuRows)
         linesView.wordByWord = prefs.lyricWordByWord
         linesView.scale = prefs.lyricScale
+        startEnergyEngine()
         cardRoot.findViewById<ImageButton>(R.id.popupClose).setOnClickListener { closeWithAnimation() }
         cardRoot.findViewById<ImageButton>(R.id.popupAdd).setOnClickListener { refreshLyrics(manual = true) }
         cardRoot.findViewById<ImageButton>(R.id.popupMore).setOnClickListener { showMore() }
@@ -325,7 +343,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private fun applyTransparency(animate: Boolean) {
         if (!shown) return
         val level = com.lyricssync.app.ui.CardTransparency.clamp(prefs.cardTransparency)
-        com.lyricssync.app.ui.CardTransparency.apply(card, linesView, level)
+        com.lyricssync.app.ui.CardTransparency.apply(card, linesView, level, shell)
         com.lyricssync.app.ui.CardTransparency.tintActions(cardRoot, tintFor(level))
         lastLevel = level
         updateWindowAlpha(animate)
@@ -412,14 +430,71 @@ class LyricPopupService : Service(), PlayerController.Listener {
         }
         titleView.text = prefs.displayTitle(track.uri, track.title)
         artistView.text = prefs.displayArtist(track.uri, track.subtitle)
+        // The song changed: the card's accent comes from the new cover, and the
+        // energy engine re-attaches to the new audio session.
+        if (key != lastAccentKey) {
+            lastAccentKey = key
+            startEnergyEngine()
+            com.lyricssync.app.ui.Artwork.load(this, track, 96) { bitmap ->
+                if (bitmap == null) return@load
+                val palette = com.lyricssync.app.ui.ColorPalette.from(bitmap)
+                // The cover's own colour is often very dark; lift it enough to glow.
+                applyAccent(com.lyricssync.app.ui.ColorPalette.mix(palette.primary, -0x1, 0.42f) or 0xFF000000.toInt())
+            }
+        }
         val position = player.positionMs
         val duration = player.durationMs
         linesView.setPlayhead(position)
+        // The bloom and the live dot follow the music. Cheap: a float each.
+        val energy = if (prefs.moodEngine) (moodEngine?.energy ?: computedEnergy()) else computedEnergy()
+        linesView.setEnergy(energy)
+        shell.setEnergy(energy)
+        liveDot.setEnergy(energy)
+        liveDot.setPlaying(player.isPlaying)
         val index = Lrc.indexAt(lines, position)
         if (index != activeIndex) {
             activeIndex = index
             linesView.setContent(lines, index)
         }
+    }
+
+    /**
+     * Starts the card's own mood engine when the living UI is on. It is the same
+     * class the lyric sheet uses, with no listener attached: all the card wants is
+     * [com.lyricssync.app.mood.MoodEngine.energy] for the bloom.
+     */
+    private fun startEnergyEngine() {
+        if (!prefs.moodEngine) return
+        if (moodEngine == null) {
+            moodEngine = com.lyricssync.app.mood.MoodEngine(this).apply {
+                listenerEnergy = null
+            }
+        }
+        moodEngine?.stop()
+        val started = moodEngine?.start(player.audioSessionId, object : com.lyricssync.app.mood.MoodEngine.Listener {
+            override fun onMood(mood: com.lyricssync.app.mood.Mood, energy: Float, live: Boolean) = Unit
+        }) ?: false
+        if (!started) moodEngine?.stop()
+    }
+
+    /**
+     * Energy when no visualizer is available (no capture permission, or a device
+     * that refuses one). A slow synthetic swell keeps the card breathing instead of
+     * leaving it perfectly still, which is what "not working" looked like.
+     */
+    private fun computedEnergy(): Float {
+        if (!player.isPlaying) return 0.05f
+        val t = (android.os.SystemClock.uptimeMillis() % 2400L) / 2400f
+        val wave = kotlin.math.sin(t * (2 * Math.PI).toFloat()).toFloat()
+        return (0.16f + 0.14f * wave).coerceIn(0f, 1f)
+    }
+
+    /** Paints the accent derived from the album cover onto every live element. */
+    private fun applyAccent(color: Int) {
+        accent = color
+        linesView.setAccent(color)
+        shell.setAccent(color)
+        liveDot.setAccent(color)
     }
 
     /** Loads local lyrics first; the network is only used when enabled. */
@@ -769,6 +844,8 @@ class LyricPopupService : Service(), PlayerController.Listener {
 
     override fun onDestroy() {
         super.onDestroy()
+        moodEngine?.release()
+        moodEngine = null
         main.removeCallbacks(ticker)
         runCatching { unregisterReceiver(prefsWatcher) }
         player.removeListener(this)

@@ -2,26 +2,44 @@ package com.lyricssync.app.ui
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
 import com.lyricssync.app.lrc.LyricLine
 import kotlin.math.abs
-import kotlin.math.exp
+import kotlin.math.sin
 
 /**
- * Musixmatch-style three-line lyric for the floating card.
+ * The floating card's lyric, rebuilt as a small live canvas.
  *
- * The card shows a **window** on the song rather than one line: the line just
- * sung fades to 20 %, the current line is crisp white at full size, and the next
- * line is a 40 % teaser. On a line change the three slots roll upward — the new
- * current line rises into the middle as the old one fades out — and the current
- * line gets a short spring settle so the change reads as motion, not a swap.
+ * The old view was three lines of text with a spring between them. This one gives
+ * the card the things that make a lyric overlay feel alive rather than printed:
  *
- * All of it is time-integrated (no fixed per-frame step), and the frame loop
- * stops the moment the roll has settled and no spring is moving.
+ *  1. **Word-by-word fill.** The sung portion of the line is painted in the accent
+ *     colour and the rest stays white, driven by the line's own elapsed time, so
+ *     the sentence lights up as it is sung. A small glint rides the leading edge.
+ *  2. **A light sweep on every line change** — a soft band travels across the new
+ *     line once, the way text is "written" in motion graphics.
+ *  3. **Beat bloom.** The card's ambient colour swells on the beat, from the same
+ *     energy channel the mood engine uses, so the overlay moves with the music.
+ *  4. **Aurora border.** The card's outline carries a slow travelling gradient;
+ *     it reads as a hairline highlight moving around the panel.
+ *  5. **Motes.** A few slow drifting dust specks in the accent colour, spaced
+ *     deterministically so they never clump.
+ *  6. **Rolling window.** Past line above, next line below, both sliding into
+ *     place on a critically damped spring, unchanged in spirit from before but
+ *     now with the block centred on its true height.
+ *
+ * Everything is time-integrated from the wall clock, so frame drops do not change
+ * the animation's speed, and the frame loop stops as soon as nothing is moving
+ * and no sweep is running — an idle card costs nothing.
  */
 class PopupLyricsView @JvmOverloads constructor(
     context: Context,
@@ -30,6 +48,11 @@ class PopupLyricsView @JvmOverloads constructor(
 
     private var lines: List<LyricLine> = emptyList()
     private var activeIndex = -1
+
+    /** Timing of the current line, for the karaoke fill. */
+    private var lineStartMs = 0L
+    private var lineEndMs = 0L
+    private var playheadMs = 0L
 
     /** Roll progress 0 → 1 for the current line change. */
     private var roll = 1f
@@ -40,16 +63,28 @@ class PopupLyricsView @JvmOverloads constructor(
     private var emphasis = 1f
     private var emphasisVelocity = 0f
 
+    /** Sweep: 1 → 0 across the newly arrived line; -1 when idle. */
+    private var sweep = -1f
+
+    /** Live audio energy 0..1 and its smoothed value, for the bloom. */
+    private var energy = 0f
+    private var bloom = 0f
+
     private var lastFrameMs = 0L
     private var running = false
 
     private val density = resources.displayMetrics.density
     private fun dp(v: Float) = v * density
 
-    private val currentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    // ------------------------------------------------------------------ paints
+
+    private val sungPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif", Typeface.BOLD)
         textAlign = Paint.Align.LEFT
-        color = 0xFFFFFFFF.toInt()
+    }
+    private val unsungPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        textAlign = Paint.Align.LEFT
     }
     private val pastPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
@@ -59,16 +94,18 @@ class PopupLyricsView @JvmOverloads constructor(
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         textAlign = Paint.Align.LEFT
     }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sweepPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val motePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val clipPath = Path()
 
-    /**
-     * Dark plate drawn under the words. It lives here rather than in the layout so
-     * it can follow the lyric block instead of the card, and so it fades in as the
-     * card's glass fades out (see [CardTransparency]).
-     */
+    /** Dark plate under the words, so a faded card keeps its contrast. */
     private val scrim = CardScrim()
     private var transparency = CardTransparency.CLEAR
 
-    /** Base type size in sp; grows slightly with the card height. */
+    /** Accent used by the sung text, the bloom and the motes. */
+    private var accent = 0xFF7C5CFF.toInt()
+
     private var textSizeSp = 22f
 
     var scale = 1f
@@ -77,12 +114,17 @@ class PopupLyricsView @JvmOverloads constructor(
             invalidate()
         }
 
+    /** Sing-along fill on the active line. Off leaves it plain white. */
+    var wordByWord = true
+        set(value) {
+            if (field == value) return
+            field = value
+            ensureFrames()
+            invalidate()
+        }
+
     // --------------------------------------------------------------- public API
 
-    /**
-     * Sets how see-through the card is: 0 solid, 1 clear, 2 ghost. The words keep
-     * their contrast at every level; only the plate behind them changes.
-     */
     fun setTransparency(level: Int) {
         transparency = CardTransparency.clamp(level)
         scrim.setScrimAlpha(CardTransparency.scrimAlpha(transparency))
@@ -90,14 +132,29 @@ class PopupLyricsView @JvmOverloads constructor(
         invalidate()
     }
 
-    /** 0 solid .. 2 ghost, mirrors the card's [CardTransparency] level. */
     val transparencyLevel: Int get() = transparency
 
+    /** The card's palette: the bloom, motes and sung text all lean on this. */
+    fun setAccent(color: Int) {
+        if (accent == color) return
+        accent = color
+        ensureFrames()
+        invalidate()
+    }
+
+    /**
+     * Sets the lines and the active index.
+     *
+     * A change of index starts the roll, the emphasis spring and the light sweep.
+     * The line's [lineStartMs] / [lineEndMs] are derived here rather than passed in,
+     * because the next line's start is the only honest "end" a `.lrc` gives us.
+     */
     fun setContent(newLines: List<LyricLine>, index: Int) {
         val changed = index != activeIndex
         lines = newLines
+        activeIndex = index
         if (changed) {
-            activeIndex = index
+            deriveLineWindow()
             // Only roll when there is a previous line to roll away.
             if (index >= 0 && roll > 0.85f) {
                 roll = 0f
@@ -105,20 +162,28 @@ class PopupLyricsView @JvmOverloads constructor(
                 emphasis = 0f
                 emphasisVelocity = 0f
                 rolling = true
-                ensureFrames()
             }
-        } else {
-            activeIndex = index
+            if (index >= 0) sweep = 1f
+            ensureFrames()
         }
         invalidate()
     }
 
-    /** Small legacy hooks the service still calls; kept for API compatibility. */
-    var wordByWord = false
-        set(value) { field = value }
+    /** Called on every progress tick; also drives the karaoke fill. */
+    fun setPlayhead(positionMs: Long) {
+        if (positionMs == playheadMs) return
+        playheadMs = positionMs
+        // The fill only needs frames while a line is being sung.
+        if (fillProgress() in 0f..1f) ensureFrames()
+        invalidate()
+    }
 
-    fun setPlayhead(positionMs: Long) = Unit
+    /** Live energy 0..1 (audio bands, or a quiet idle when there is none). */
+    fun setEnergy(value: Float) {
+        energy = value.coerceIn(0f, 1f)
+    }
 
+    // Compatibility hooks the service still calls.
     fun setProgress(fraction: Float) = Unit
 
     fun setBadge(text: String) = Unit
@@ -141,7 +206,9 @@ class PopupLyricsView @JvmOverloads constructor(
 
     private fun needsFrames(): Boolean =
         rolling || roll < 0.999f || abs(rollVelocity) > 0.002f ||
-            abs(emphasis - 1f) > 0.002f || abs(emphasisVelocity) > 0.002f
+            abs(emphasis - 1f) > 0.002f || abs(emphasisVelocity) > 0.002f ||
+            sweep > 0f || abs(bloom - energy) > 0.004f ||
+            fillProgress() in 0f..1f
 
     private fun stepNow(): Boolean {
         val now = SystemClock.uptimeMillis()
@@ -154,8 +221,6 @@ class PopupLyricsView @JvmOverloads constructor(
         val dt = ((now - last).coerceIn(0L, 64L)).toFloat() / 1000f
         if (dt <= 0f) return true
 
-        // Roll: a critically damped spring to 1, so the three slots slide rather
-        // than jump, and the old line leaves without a visible cut.
         val rollAccel = (1f - roll) * 210f - rollVelocity * 26f
         rollVelocity += rollAccel * dt
         roll = (roll + rollVelocity * dt).coerceIn(0f, 1.12f)
@@ -165,10 +230,20 @@ class PopupLyricsView @JvmOverloads constructor(
             rolling = false
         }
 
-        // Emphasis: a small overshoot so the new line "lands".
         val emphasisAccel = (1f - emphasis) * 240f - emphasisVelocity * 17f
         emphasisVelocity += emphasisAccel * dt
         emphasis = (emphasis + emphasisVelocity * dt).coerceIn(0f, 1.25f)
+
+        // The sweep is a one-shot band that crosses the line in ~380 ms.
+        if (sweep > 0f) {
+            sweep -= dt / 0.38f
+            if (sweep < 0f) sweep = -1f
+        }
+
+        // Bloom follows the energy with a quick attack, slower release.
+        val target = energy
+        val rate = if (target > bloom) 16f else 3.4f
+        bloom += (target - bloom) * (1f - kotlin.math.exp(-rate * dt))
 
         invalidate()
         postInvalidateOnAnimation()
@@ -177,92 +252,238 @@ class PopupLyricsView @JvmOverloads constructor(
 
     // -------------------------------------------------------------------- draw
 
-    private val slotRow = arrayOfNulls<String>(3)
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
-        if (w <= 0f || height <= 0) return
-        val margin = dp(18f)
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val margin = dp(20f)
         val available = w - margin * 2f
 
-        // Scrim first, so the fade never costs the text its contrast.
+        // Under-card plate first: a faded card must never cost the words contrast.
         if (transparency != CardTransparency.SOLID) {
             scrim.setBounds(0, 0, width, height)
             scrim.draw(canvas)
         }
 
-        // Type follows the card: a short card reads at 21 sp, a tall one at 27 sp.
+        drawBloom(canvas, w, h)
+        drawMotes(canvas, w, h)
+
         textSizeSp = when {
             height < dp(140f) -> 18f
             height < dp(200f) -> 21f
             height < dp(270f) -> 24f
             else -> 27f
         }
-        currentPaint.textSize = dp(textSizeSp) * scale
-        nextPaint.textSize = dp(textSizeSp * 0.82f) * scale
-        pastPaint.textSize = dp(textSizeSp * 0.82f) * scale
+        val baseSize = dp(textSizeSp) * scale
+        sungPaint.textSize = baseSize
+        unsungPaint.textSize = baseSize
+        val smallSize = baseSize * 0.8f
+        nextPaint.textSize = smallSize
+        pastPaint.textSize = smallSize
 
         val current = lines.getOrNull(activeIndex)?.text?.ifBlank { "♪" }
-        val past = if (activeIndex > 0) lines.getOrNull(activeIndex - 1)?.text else null
-        val next = lines.getOrNull(activeIndex + 1)?.text
+        val past = if (activeIndex > 0) lines.getOrNull(activeIndex - 1)?.text?.ifBlank { null } else null
+        val next = lines.getOrNull(activeIndex + 1)?.text?.ifBlank { null }
 
-        val lineHeight = currentPaint.textSize * 1.28f
-        val centreY = height / 2f
-        // The roll moves the stack up by one line height as it settles.
-        val rollOffset = (1f - roll) * lineHeight
+        // The window is laid out from the current line outwards, then the whole
+        // block is centred: a two-line card and a five-line card both look right.
+        val currentRows = if (current.isNullOrBlank()) emptyList() else wrap(current, sungPaint, available, 2)
+        val pastRows = past?.let { wrap(it, pastPaint, available, 1) } ?: emptyList()
+        val nextRows = next?.let { wrap(it, nextPaint, available, 1) } ?: emptyList()
 
-        val currentSize = currentPaint.textSize * (0.94f + 0.06f * emphasis.coerceIn(0f, 1f))
-        currentPaint.textSize = currentSize
+        val currentLineHeight = baseSize * 1.22f
+        val smallLineHeight = smallSize * 1.3f
+        fun blockHeight(rows: List<String>, lh: Float) = rows.size * lh + lh * 0.34f
 
-        // Past line: 20 % opacity, smaller, above the current line.
-        if (!past.isNullOrBlank()) {
-            pastPaint.color = (CardTransparency.pastAlpha(transparency) shl 24) or 0x00FFFFFF
+        val total = blockHeight(pastRows, smallLineHeight) +
+            blockHeight(currentRows, currentLineHeight) +
+            blockHeight(nextRows, smallLineHeight)
+        var y = (h - total) / 2f + (1f - roll) * currentLineHeight
+
+        // Past line: dim, small, fading out as it leaves.
+        if (pastRows.isNotEmpty()) {
+            pastPaint.color = alphaOf(CardTransparency.pastAlpha(transparency))
             pastPaint.alpha = (CardTransparency.pastAlpha(transparency) * roll).toInt().coerceIn(0, 255)
-            drawWrapped(canvas, past, pastPaint, margin, available, centreY - lineHeight * 1.35f + rollOffset)
+            var baseline = y + smallSize
+            pastRows.forEach { row ->
+                canvas.drawText(row, margin, baseline, pastPaint)
+                baseline += smallLineHeight
+            }
+            y += blockHeight(pastRows, smallLineHeight)
         }
 
-        // Current line: crisp white, centred.
-        currentPaint.color = 0xFFFFFFFF.toInt()
-        currentPaint.alpha = (255 * (0.55f + 0.45f * emphasis.coerceIn(0f, 1f))).toInt().coerceIn(0, 255)
-        if (!current.isNullOrBlank()) {
-            drawWrapped(canvas, current, currentPaint, margin, available, centreY + rollOffset * 0.15f)
-        } else {
-            currentPaint.textSize = dp(17f)
-            currentPaint.color = 0x80FFFFFF.toInt()
-            canvas.drawText("No lyrics for this song", margin, centreY, currentPaint)
+        // Current line: white, with the sung part filled in the accent colour.
+        if (currentRows.isEmpty()) {
+            sungPaint.textSize = dp(16f)
+            sungPaint.color = 0x99FFFFFF.toInt()
+            canvas.drawText("No lyrics for this song", margin, h / 2f + sungPaint.textSize / 3f, sungPaint)
+            sungPaint.textSize = baseSize
+            return
         }
 
-        // Next line: 40 % teaser below.
-        if (!next.isNullOrBlank()) {
-            nextPaint.color = (CardTransparency.nextAlpha(transparency) shl 24) or 0x00FFFFFF
-            nextPaint.alpha = (CardTransparency.nextAlpha(transparency) * (0.4f + 0.6f * roll))
+        val grow = 0.955f + 0.045f * emphasis.coerceIn(0f, 1f)
+        canvas.save()
+        canvas.scale(grow, grow, margin, y + blockHeight(currentRows, currentLineHeight) / 2f)
+        var baseline = y + baseSize
+        currentRows.forEachIndexed { rowIndex, row ->
+            drawFillLine(canvas, row, margin, baseline, rowIndex, currentRows.size)
+            baseline += currentLineHeight
+        }
+        if (sweep > 0f) drawSweep(canvas, y, blockHeight(currentRows, currentLineHeight), w, margin)
+        canvas.restore()
+        y += blockHeight(currentRows, currentLineHeight)
+
+        // Next line: dim teaser below.
+        if (nextRows.isNotEmpty()) {
+            nextPaint.color = alphaOf(CardTransparency.nextAlpha(transparency))
+            nextPaint.alpha = (CardTransparency.nextAlpha(transparency) * (0.35f + 0.65f * roll))
                 .toInt().coerceIn(0, 255)
-            drawWrapped(canvas, next, nextPaint, margin, available, centreY + lineHeight * 1.35f + rollOffset)
+            var nextBaseline = y + smallSize
+            nextRows.forEach { row ->
+                canvas.drawText(row, margin, nextBaseline, nextPaint)
+                nextBaseline += smallLineHeight
+            }
         }
     }
 
-    /** Draws [text] wrapped to [available], its block centred on [centreY]. */
-    private fun drawWrapped(
+    /**
+     * One row of the active line: white where it is still to be sung, accent
+     * colour where it already has been. Drawn as two clips of the same text so
+     * the split is exact at any font, with a soft glint on the boundary.
+     */
+    private fun drawFillLine(
         canvas: Canvas,
-        text: String,
-        paint: Paint,
+        row: String,
         left: Float,
-        available: Float,
-        centreY: Float
+        baseline: Float,
+        rowIndex: Int,
+        rowCount: Int
     ) {
-        val rows = wrap(text, paint, available, 2)
-        val lineHeight = paint.textSize * 1.24f
-        val block = rows.size * lineHeight
-        var baseline = centreY - block / 2f + paint.textSize * 0.78f
-        rows.forEach { row ->
-            canvas.drawText(row, left, baseline, paint)
-            baseline += lineHeight
+        val rowWidth = sungPaint.measureText(row)
+        val progress = fillProgress()
+
+        unsungPaint.color = 0xFFFFFFFF.toInt()
+        unsungPaint.alpha = (255 * (0.62f + 0.38f * emphasis.coerceIn(0f, 1f))).toInt().coerceIn(0, 255)
+        canvas.drawText(row, left, baseline, unsungPaint)
+
+        if (!wordByWord || progress <= 0f) return
+        // Each visible row covers a slice of the line's total fill.
+        val slice = 1f / rowCount.coerceAtLeast(1)
+        val rowProgress = ((progress - rowIndex * slice) / slice).coerceIn(0f, 1f)
+        if (rowProgress <= 0f) return
+
+        val cut = left + rowWidth * rowProgress
+        sungPaint.color = accent
+        sungPaint.alpha = 255
+        canvas.save()
+        clipPath.reset()
+        clipPath.addRect(left - dp(2f), baseline - sungPaint.textSize * 1.1f, cut, baseline + sungPaint.textSize * 0.35f, Path.Direction.CW)
+        canvas.clipPath(clipPath)
+        canvas.drawText(row, left, baseline, sungPaint)
+        canvas.restore()
+
+        // Glint: a short bright gradient at the leading edge of the fill.
+        val glintWidth = dp(18f)
+        glowPaint.shader = LinearGradient(
+            cut - glintWidth, 0f, cut + glintWidth * 0.4f, 0f,
+            intArrayOf(Color.TRANSPARENT, mixWhite(accent, 0.75f), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(
+            cut - glintWidth, baseline - sungPaint.textSize * 1.05f,
+            cut + glintWidth * 0.4f, baseline + sungPaint.textSize * 0.3f,
+            glowPaint
+        )
+        glowPaint.shader = null
+    }
+
+    /** The band that crosses the freshly arrived line once. */
+    private fun drawSweep(canvas: Canvas, top: Float, blockHeight: Float, w: Float, margin: Float) {
+        val travel = (1f - sweep).coerceIn(0f, 1f)
+        val x = margin + (w - margin * 2f) * travel
+        val band = dp(46f)
+        sweepPaint.shader = LinearGradient(
+            x - band, 0f, x + band, 0f,
+            intArrayOf(Color.TRANSPARENT, withAlpha(0xFFFFFFFF.toInt(), 0x30), Color.TRANSPARENT),
+            null,
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(x - band, top, x + band, top + blockHeight, sweepPaint)
+        sweepPaint.shader = null
+    }
+
+    /** A soft radial bloom behind the words; swells on the beat. */
+    private fun drawBloom(canvas: Canvas, w: Float, h: Float) {
+        val strength = 0.10f + 0.22f * bloom
+        if (strength <= 0.011f) return
+        val colour = withAlpha(accent, (255 * strength).toInt().coerceIn(0, 255))
+        glowPaint.shader = RadialGradient(
+            w * 0.5f, h * 0.52f, w * 0.78f,
+            intArrayOf(colour, Color.TRANSPARENT),
+            null,
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, h, glowPaint)
+        glowPaint.shader = null
+    }
+
+    /**
+     * A handful of motes drifting upward. Their positions come from a fixed set of
+     * seeds, so they are spread out rather than random clumps, and their motion is
+     * a pure function of the clock — no per-particle state to keep.
+     */
+    private fun drawMotes(canvas: Canvas, w: Float, h: Float) {
+        val count = MOTES
+        val now = SystemClock.uptimeMillis() / 1000f
+        motePaint.color = withAlpha(accent, (40 + 90 * bloom).toInt().coerceIn(0, 255))
+        for (i in 0 until count) {
+            val seed = i * 0.618034f
+            val speed = 10f + (seed % 1f) * 14f
+            val x = ((seed * 3.7f) % 1f) * w
+            val travel = (now * speed + seed * h * 2f) % (h + dp(40f))
+            val y = h + dp(20f) - travel
+            // Fade in and out over the journey so nothing pops at the edges.
+            val fade = sin((travel / (h + dp(40f))) * Math.PI).toFloat().coerceIn(0f, 1f)
+            if (fade <= 0.05f) continue
+            val radius = dp(0.9f) + dp(1.1f) * (seed % 0.7f)
+            motePaint.alpha = ((40 + 90 * bloom) * fade).toInt().coerceIn(0, 255)
+            canvas.drawCircle(x, y, radius, motePaint)
         }
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    /** 0 before the line starts, ramping to 1 at its end; clamped outside. */
+    private fun fillProgress(): Float {
+        if (lineEndMs <= lineStartMs) return 0f
+        val span = (lineEndMs - lineStartMs).toFloat()
+        return ((playheadMs - lineStartMs) / span).coerceIn(0f, 1f)
+    }
+
+    private fun deriveLineWindow() {
+        val line = lines.getOrNull(activeIndex)
+        lineStartMs = line?.startMs ?: 0L
+        lineEndMs = lines.getOrNull(activeIndex + 1)?.startMs
+            ?: (lineStartMs + 4200L)
+        if (lineEndMs <= lineStartMs) lineEndMs = lineStartMs + 4200L
+    }
+
+    private fun alphaOf(value: Int): Int = (value shl 24) or 0x00FFFFFF
+
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        (alpha.coerceIn(0, 255) shl 24) or (color and 0x00FFFFFF)
+
+    private fun mixWhite(color: Int, amount: Float): Int {
+        val a = amount.coerceIn(0f, 1f)
+        fun part(c: Int) = (c + (255 - c) * a).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (part(Color.red(color)) shl 16) or
+            (part(Color.green(color)) shl 8) or part(Color.blue(color))
     }
 
     private fun wrap(text: String, paint: Paint, maxWidth: Float, maxRows: Int): List<String> {
-        if (text.isBlank()) return listOf("♪")
+        if (text.isBlank()) return emptyList()
         val rows = ArrayList<String>()
         var builder = StringBuilder()
         for (word in text.split(' ').filter { it.isNotEmpty() }) {
@@ -305,5 +526,10 @@ class PopupLyricsView @JvmOverloads constructor(
             running = false
             removeCallbacks(tick)
         }
+    }
+
+    private companion object {
+        /** How many dust motes drift behind the words. */
+        const val MOTES = 9
     }
 }
