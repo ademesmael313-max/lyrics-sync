@@ -282,7 +282,11 @@ class HeatmapSeekBar @JvmOverloads constructor(
                 dragging = true
                 parent?.requestDisallowInterceptTouchEvent(true)
                 listener?.onStartTracking()
-                animateThumb(1.25f)
+                // Lift off the track: the thumb grows, the halo widens and the
+                // whole bar rises slightly, so touching it feels like picking
+                // something up rather than clicking a line.
+                animateThumb(1.32f)
+                animate().translationY(-dp(1.5f)).setDuration(120L).start()
                 updateDrag(event.x, left, right)
                 return true
             }
@@ -298,6 +302,7 @@ class HeatmapSeekBar @JvmOverloads constructor(
                 }
                 dragging = false
                 animateThumb(1f)
+                animate().translationY(0f).setDuration(180L).start()
                 progressMs = dragProgressMs
                 listener?.onStopTracking(dragProgressMs)
                 return true

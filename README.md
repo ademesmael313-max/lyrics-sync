@@ -413,6 +413,24 @@ chrome.
   lifts the title; coming back mirrors it. The hierarchy is felt rather than
   inferred from the title text.
 
+## Now Playing motion
+
+- **The related shelf cascades.** It is filled from a MediaStore scan after the
+  first frame, so it arrives on its own beat: the heading fades up 8 dp, then each
+  cover rises 16 dp and settles with `OvershootInterpolator(1.4f)`, 70 ms after the
+  one before it. Left-to-right, like the shelf is being laid out by hand.
+- **Cover parallax.** The artwork is drawn 6% larger than its frame and drifts
+  against the scroll (`0.16 ×` the scroll distance, clamped so it never exposes the
+  frame), easing out of full opacity as it leaves — it reads as sitting *behind* the
+  text rather than on the same sheet.
+- **The cover can be tilted.** Dragging on the artwork shifts the image inside its
+  frame by up to ~3% like a lenticular card, and it springs back on release through
+  `OvershootInterpolator(1.6f)` so it settles instead of staying skewed.
+- **The seek thumb grows under your finger.** Touching the replay heatmap lifts the
+  whole bar 1.5 dp, springs the thumb from 1× to 1.32× and widens its halo; release
+  settles it back over 180 ms. (It already grew to 1.25×; this makes the touch
+  readable at a glance and matches the lift used elsewhere in the app.)
+
 ## Now Playing
 
 Redesigned as a streaming player: one scroll column, a bigger cover, and the
