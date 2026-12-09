@@ -126,7 +126,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         Theme.pressable(findViewById(R.id.npLike), 0.8f)
         Theme.pressable(findViewById(R.id.npRepeat), 0.8f)
         Theme.pressable(findViewById(R.id.npShuffleSmall), 0.8f)
-        listOf(R.id.npInfo, R.id.npAddQueue, R.id.npMore, R.id.npVolume, R.id.npEqualizerBtn)
+        listOf(R.id.npAddQueue, R.id.npMore, R.id.npVolume, R.id.npEqualizerBtn)
             .forEach { Theme.pressable(findViewById(it), 0.8f) }
         Theme.enter(this, findViewById(R.id.nowPlayingRoot), riseDp = 0f)
         // Artwork and titles rise in separately so the screen has depth.
@@ -187,9 +187,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             player.cycleRepeat()
             renderRepeat()
             true
-        }
-        findViewById<View>(R.id.npInfo).setOnClickListener {
-            current()?.let { showSongInfo(it) }
         }
         findViewById<View>(R.id.npAddQueue).setOnClickListener {
             current()?.let {
@@ -449,8 +446,28 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     }
 
 
+    /**
+     * The one menu for this screen. It replaces the pair of near-identical buttons
+     * that used to sit in the shortcut row (a round info glyph and a vertical-dots
+     * glyph, each opening a slightly different sheet), and it carries the two
+     * actions that lost their own buttons: song info and add-to-queue.
+     */
     private fun showOptions(track: Track) {
-        TrackSheet.show(this, track, player, player.sleepTimer)
+        val entries = listOf(
+            "Song info" to R.drawable.ic_info,
+            "Add to queue" to R.drawable.ic_plus,
+            "More actions" to R.drawable.ic_more
+        )
+        com.lyricssync.app.ui.GlassMenu.show(this, findViewById(R.id.npMore), null, entries) { index ->
+            when (index) {
+                0 -> showSongInfo(track)
+                1 -> {
+                    player.append(listOf(track))
+                    toast("Added to queue")
+                }
+                else -> TrackSheet.show(this, track, player, player.sleepTimer)
+            }
+        }
     }
 
     private fun render(forceArt: Boolean = false) {
