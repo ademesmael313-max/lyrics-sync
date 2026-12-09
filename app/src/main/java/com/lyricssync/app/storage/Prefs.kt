@@ -220,6 +220,30 @@ class Prefs(private val context: Context) {
         set(value) = prefs.edit().putInt(KEY_SKIP_SECONDS, value).apply()
 
     /** Milliseconds per tap of the line-nudge buttons. */
+    /**
+     * Per-song lyric offset, in milliseconds.
+     *
+     * A song whose lyrics are consistently half a second early stays wrong forever
+     * with only a global nudge: you re-correct it on every listen. This remembers the
+     * correction instead, keyed by URI. Positive means *delay* the lyrics (the line
+     * should appear later than the file says).
+     */
+    fun lyricOffset(uri: String): Long =
+        prefs.getLong("lyric_offset:${'$'}uri", 0L).coerceIn(-30_000L, 30_000L)
+
+    fun setLyricOffset(uri: String, offsetMs: Long) {
+        val clamped = offsetMs.coerceIn(-30_000L, 30_000L)
+        if (clamped == 0L) prefs.edit().remove("lyric_offset:${'$'}uri").apply()
+        else prefs.edit().putLong("lyric_offset:${'$'}uri", clamped).apply()
+    }
+
+    fun clearLyricOffset(uri: String) {
+        prefs.edit().remove("lyric_offset:${'$'}uri").apply()
+    }
+
+    /** True when this song has a remembered correction, for the UI to badge. */
+    fun hasLyricOffset(uri: String): Boolean = lyricOffset(uri) != 0L
+
     /** 0.5x – 2.0x. 1.0 is normal speed. */
     var playbackSpeed: Float
         get() = prefs.getFloat("playback_speed", 1f).coerceIn(0.5f, 2f)

@@ -413,6 +413,29 @@ chrome.
   lifts the title; coming back mirrors it. The hierarchy is felt rather than
   inferred from the title text.
 
+## Lyrics that remember their own timing
+
+A global nudge fixes one song and breaks the next. Every song whose timing is off
+is now corrected once and stays corrected.
+
+- **Per-song offset, stored by URI** (`Prefs.lyricOffset` / `setLyricOffset`), clamped
+  to ±30 s. Positive means *the lyrics appear later* than the file says.
+- **The ± buttons correct the lyrics, not the audio.** They used to `seek()` the
+  player, which moved the music under a sheet that stayed put — the opposite of what
+  "the timing is off" means. They now shift the offset by the lyric nudge step
+  (Settings → Lyrics, 10–250 ms), and the button labels say `+50 ms` instead of `+10s`.
+  **Long-press either one to clear the correction.**
+- **Applied at the clock, not by rewriting lines.** `LyricsActivity` binds
+  `syncView.clock = { smooth.advance() + songOffsetMs }`, so the highlight, the scroll
+  and the word-by-word fill all move together and survive reloading the same lyrics.
+  The value is mirrored into a field, so the per-frame lambda never touches
+  SharedPreferences.
+- **The floating lyric card uses the same offset**, so the sheet and the popup can
+  never disagree.
+- **It is always visible, never a mystery.** A corrected song shows
+  `· +500 ms` next to its source label, so a deliberately shifted sheet cannot look
+  like a bug — and the number itself tells you it is adjustable.
+
 ## Making the existing settings true
 
 A small release that added almost nothing to look at, because several controls

@@ -452,7 +452,10 @@ class LyricPopupService : Service(), PlayerController.Listener {
             refreshLyrics()
             return
         }
-        linesView.setPlayhead(position)
+        // Same per-song correction the lyrics sheet applies, so the floating card
+        // and the sheet never disagree about where a line starts.
+        val corrected = position + prefs.lyricOffset(player.current()?.uri ?: "")
+        linesView.setPlayhead(corrected)
         // The bloom and the live dot follow the music. Cheap: a float each.
         val energy = if (prefs.moodEngine) (moodEngine?.energy ?: computedEnergy()) else computedEnergy()
         linesView.setEnergy(energy)
