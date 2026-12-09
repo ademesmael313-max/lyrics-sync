@@ -441,6 +441,23 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## The mood badge stops drawing over the header (3.11.6)
+
+"Mood detected" was added to the root `FrameLayout` of Now Playing at
+`TOP|CENTER_HORIZONTAL` with a 26 dp top margin. That is the same band the header
+uses — the centred "Playing from / Songs" block — so the two wrote on top of each
+other, and the longer the origin name the worse the overlap.
+
+The badge is no longer an overlay. It is a row of the scrolling column, between the
+header and the artwork, right-aligned: the rows above and below lay themselves out
+around it, so it cannot collide with anything no matter how long either string is.
+The cover's top margin drops from 16 dp to 10 dp, so the badge occupies the gap
+rather than adding one.
+
+The lyric sheet had the identical bug in a different place: its badge floated at
+`top|end` with a 76 dp margin, landing on the first lyric line and, once the mood
+legend grew, on the header text too. It is a row of that column now as well.
+
 ## Swipe gestures that actually work (3.11.5)
 
 The mini player could not be swiped and Now Playing could not be dragged away —

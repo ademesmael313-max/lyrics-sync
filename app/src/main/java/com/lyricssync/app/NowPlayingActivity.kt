@@ -389,16 +389,12 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         layer.animate().alpha(1f).setDuration(520L).start()
         moodLayer = layer
 
-        val badge = com.lyricssync.app.mood.MoodBadge(this).apply {
-            visibility = android.view.View.GONE
-        }
-        val lp = android.widget.FrameLayout.LayoutParams(
-            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-            android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
-        )
-        lp.topMargin = (26 * resources.displayMetrics.density).toInt()
-        root.addView(badge, lp)
+        // The badge is part of the scrolling column (R.id.npMoodBadge in the
+        // layout), not a floating overlay. It used to be added to the root frame at
+        // TOP|CENTER_HORIZONTAL with a 26 dp top margin, which placed it directly
+        // over the header's "Playing from / Songs" block - the two drew on top of
+        // each other. In the flow it cannot collide with anything.
+        val badge = findViewById<com.lyricssync.app.mood.MoodBadge>(R.id.npMoodBadge)
         moodBadge = badge
 
         // Title colour follows the mood, so the screen reads as one surface.
