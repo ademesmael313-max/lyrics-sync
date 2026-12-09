@@ -106,11 +106,31 @@
 
             <!-- Artwork: a plain square cover. The record platter moved to the
                  floating card; a streaming player wants the sleeve. -->
+
+            <!--
+                "Mood detected" lives in the flow of the page, not floated over it.
+
+                It used to be added to the root FrameLayout at TOP|CENTER_HORIZONTAL
+                with a 26 dp top margin, which put it straight through this header -
+                the badge and the "Playing from / Songs" block drew over each other.
+                A pill in the column cannot collide with anything: the rows above and
+                below lay themselves out around it. Right-aligned, because it belongs
+                with the artwork below rather than with the centred origin label.
+            -->
+            <com.lyricssync.app.mood.MoodBadge
+                android:id="@+id/npMoodBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="end"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="2dp"
+                android:visibility="gone" />
+
             <FrameLayout
                 android:id="@+id/npArtFrame"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_marginTop="16dp">
+                android:layout_marginTop="10dp">
 
                 <ImageView
                     android:id="@+id/npArt"
