@@ -413,6 +413,34 @@ chrome.
   lifts the title; coming back mirrors it. The hierarchy is felt rather than
   inferred from the title text.
 
+## Lyrics open in step, and no play counter over the words
+
+Two fixes in 3.11.1.
+
+**The "Played here before ×N" pill is gone.** It was drawn under the active lyric
+line, and there was a second copy in the memory chip, so a play tally sat on top of
+the words you were trying to read. Both are removed. The lyric-memory *photo* — a
+picture pinned to a line, which is a memory rather than a statistic — is untouched.
+
+**Opening the lyrics now lands on the right line.** The sheet did not follow the
+music on entry, for three compounding reasons:
+
+1. `PlayheadSmoother` was never seeded. It started at 0 ms with `playing` false and
+   only learned the real position from the player's 250 ms progress tick — and a
+   **paused song never sends one**. Opened during playback, the sheet animated up
+   from the top of the song at normal speed until it caught up.
+2. `SpotifyLyricsView.jumpTo()` was called before the view had measured its rows, so
+   `rowTop` was empty and the jump did nothing.
+3. The seek bar drove the player without telling the smoother, so its interpolation
+   kept running from the old position until the next tick.
+
+Fixes: a new `PlayheadSmoother.sync(position, isPlaying)` sets both halves of the
+state, called from `seedPlayhead()` on open, on every track change and from the first
+tick — retrying for a few frames while the view measures itself. `jumpTo()` now
+records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
+`setPosition()` treats a reported position more than 700 ms from the drawn playhead as
+a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
+
 ## Your listening (the recap)
 
 Menu → **Your listening**. A page built entirely from what the app already recorded
