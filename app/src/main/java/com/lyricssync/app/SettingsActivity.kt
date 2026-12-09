@@ -45,6 +45,7 @@ class SettingsActivity : Activity() {
         prefs = Prefs(this)
         colors = Theme.colors(this)
         Theme.apply(this)
+        Theme.watch(this)
 
         list = findViewById(R.id.setList)
         filter = findViewById(R.id.setFilter)
@@ -155,10 +156,7 @@ class SettingsActivity : Activity() {
     private fun interfaceRows(): List<SettingRow> = listOf(
         SettingRow.Section("Appearance"),
         SettingRow.Value("Theme", themeName(prefs.themeMode), "Dark, pure black for AMOLED screens, or light") {
-            choose("Theme", listOf("Dark", "Black (AMOLED)", "Light"), prefs.themeMode) {
-                prefs.themeMode = it
-                applyAndRecreate()
-            }
+            showThemePicker()
         },
         SettingRow.Value("Accent colour", accentName(prefs.accent), "Used for highlights, buttons and the lyric playhead") {
             choose("Accent colour", listOf("Rose", "Teal", "Amber", "Violet"), prefs.accent) {
@@ -476,10 +474,87 @@ class SettingsActivity : Activity() {
 
     private fun applyAndRecreate() {
         colors = Theme.colors(this)
+        // Tell every other live screen first, then rebuild this one: a theme
+        // change used to need a full app restart, and screens underneath kept
+        // the old palette when you pressed back.
+        Theme.notifyChanged(this)
+        Theme.repaint(this)
         recreate()
     }
 
     private fun themeName(index: Int) = listOf("Dark", "Black (AMOLED)", "Light").getOrElse(index) { "Dark" }
+
+    /**
+     * The three theme modes, drawn as swatches rather than a list of words.
+     *
+     * A theme picker that only says "Black (AMOLED)" gives no clue what will
+     * change, and the old single-choice dialog gave none at all. Each card paints
+     * its own background, a card and two lines of type in that mode's palette.
+     */
+    private fun showThemePicker() {
+        val names = listOf("Dark", "Black (AMOLED)", "Light")
+        val modes = listOf(0, 1, 2)
+        com.lyricssync.app.ui.Sheets.show(this, themeSwatches(names, modes), 0.72f)
+    }
+
+    private fun themeSwatches(names: List<String>, modes: List<Int>): View {
+        val column = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(28))
+        }
+        column.addView(android.widget.TextView(this).apply {
+            text = "Theme"
+            textSize = 18f
+            setTextColor(colors.textPrimary)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        })
+        column.addView(android.widget.TextView(this).apply {
+            text = "Pure black turns unlit pixels off — best on an AMOLED panel"
+            textSize = 13f
+            setTextColor(colors.textSecondary)
+            setPadding(0, dp(4), 0, dp(16))
+        })
+        modes.forEachIndexed { index, mode ->
+            val saved = prefs.themeMode
+            prefs.themeMode = mode
+            val swatch = Theme.colors(this)
+            prefs.themeMode = saved
+            val selected = mode == saved
+            val card = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                background = Theme.rounded(
+                    swatch.background,
+                    dp(16).toFloat(),
+                    if (selected) swatch.accent else swatch.divider
+                )
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                isClickable = true
+                setOnClickListener {
+                    prefs.themeMode = mode
+                    applyAndRecreate()
+                }
+            }
+            card.addView(android.widget.TextView(this).apply {
+                text = names[index]
+                textSize = 15f
+                setTextColor(swatch.textPrimary)
+            })
+            card.addView(android.widget.TextView(this).apply {
+                text = if (selected) "Applied" else "Tap to apply"
+                textSize = 12f
+                setTextColor(if (selected) swatch.accent else swatch.textSecondary)
+                setPadding(0, dp(3), 0, 0)
+            })
+            if (index > 0) (card.layoutParams as? android.widget.LinearLayout.LayoutParams)?.topMargin = dp(10)
+            column.addView(card, android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { if (index > 0) topMargin = dp(10) })
+        }
+        return column
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     private fun accentName(index: Int) = listOf("Rose", "Teal", "Amber", "Violet").getOrElse(index) { "Rose" }
 

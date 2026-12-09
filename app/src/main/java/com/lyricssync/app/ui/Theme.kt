@@ -34,10 +34,12 @@ object Theme {
         val prefs = Prefs(context)
         val accent = accentColor(prefs.accent)
         return when (prefs.themeMode) {
+            // Pure black for AMOLED: the panel, the bars and the list all sit on
+            // #000000 so unlit pixels really are off, not a very dark grey.
             1 -> Colors(
                 background = Color.parseColor("#000000"),
-                surface = Color.parseColor("#0B0B0D"),
-                surfaceAlt = Color.parseColor("#16161A"),
+                surface = Color.parseColor("#000000"),
+                surfaceAlt = Color.parseColor("#0D0D10"),
                 accent = accent,
                 accentDim = withAlpha(accent, 0x33),
                 accentAlt = Color.parseColor("#4ADEC0"),
@@ -101,12 +103,86 @@ object Theme {
         }
         val root = activity.findViewById<View>(android.R.id.content)
         root?.setBackgroundColor(colors.background)
+        // Layout roots used to be painted with the static dark colour, which is
+        // why AMOLED mode stayed #0B0F14 instead of pure black. They are painted
+        // here now, from the live palette.
+        listOf(R.id.playerRoot, R.id.syncRootLayout, R.id.nowPlayingRoot).forEach { id ->
+            activity.findViewById<View>(id)?.setBackgroundColor(colors.background)
+        }
         tint(root ?: return, colors)
         val title = activity.findViewById<TextView>(R.id.screenTitle)
         title?.setTextColor(colors.textPrimary)
     }
 
-    /** Recolours standard containers by id/tag so layouts stay declarative. */
+    /**
+     * Re-applies the theme to a window that is already on screen.
+     *
+     * `recreate()` rebuilds the current activity, but the ones underneath it — the
+     * player list, a now playing screen still in the back stack — would keep the
+     * old palette and reappear in the wrong theme on back. Writing the shared
+     * preference tells every live activity to repaint itself instead.
+     */
+    fun notifyChanged(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putLong("theme_revision", System.currentTimeMillis()).apply()
+    }
+
+    private const val PREFS = "lyrics_sync"
+
+    /**
+     * Repaints an activity whenever the theme revision changes, so a switch made
+     * in Settings reaches screens that are already open — including the ones
+     * sitting under Settings in the back stack.
+     */
+    fun watch(activity: Activity) {
+        val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "theme_revision") {
+                activity.runOnUiThread { runCatching { repaint(activity) } }
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        // Keep the listener alive for the activity's lifetime; SharedPreferences
+        // only holds it weakly, which would let it be collected mid-session.
+        watchers[activity] = listener
+    }
+
+    private val watchers = java.util.WeakHashMap<Activity, android.content.SharedPreferences.OnSharedPreferenceChangeListener>()
+
+    /** Repaints an already-open screen with the current palette. */
+    fun repaint(activity: Activity) {
+        val colors = colors(activity)
+        apply(activity)
+        val root = activity.findViewById<View>(android.R.id.content) ?: return
+        tint(root, colors)
+        recolorText(root, colors)
+    }
+
+    /**
+     * The declarative ids do not cover every label (titles in a list header, the
+     * mini player, the clocks), so anything explicitly coloured by a screen is
+     * re-derived here. Views that set their colour from a palette — album art,
+     * artwork washes — are left alone.
+     */
+    private fun recolorText(view: View, colors: Colors) {
+        when {
+            view is android.widget.TextView && view.id == R.id.screenSubtitle ->
+                view.setTextColor(colors.textSecondary)
+            view.id == R.id.miniPlayer -> repaintMini(view, colors)
+            view is android.view.ViewGroup -> {
+                for (index in 0 until view.childCount) recolorText(view.getChildAt(index), colors)
+            }
+        }
+    }
+
+    private fun repaintMini(view: View, colors: Colors) {
+        val mini = view as android.view.ViewGroup
+        for (index in 0 until mini.childCount) {
+            val child = mini.getChildAt(index)
+            if (child is android.widget.TextView) child.setTextColor(colors.textPrimary)
+            if (child is android.widget.ImageButton) child.setColorFilter(colors.textPrimary)
+        }
+    }
     private fun tint(view: View, colors: Colors) {
         if (view.id == R.id.bottomBar) {
             // Docked bar: lifted surface with a rounded top edge, so the list
@@ -117,6 +193,14 @@ object Theme {
                 colors.divider
             )
             view.elevation = 10f * view.resources.displayMetrics.density
+        }
+        // Static drawables that baked the dark palette: repaint them from the
+        // live one, or AMOLED/Light keep showing #141A22 inputs.
+        when {
+            view.background is GradientDrawable &&
+                (view.id == R.id.setFilter || view.id == R.id.searchInput) -> {
+                view.background = rounded(colors.surfaceAlt, dp(view, 14f), colors.divider)
+            }
         }
         when (view.tag) {
             "card" -> view.background = rounded(colors.surface, dp(view, 20f), colors.divider)

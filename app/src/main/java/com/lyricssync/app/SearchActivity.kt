@@ -32,6 +32,7 @@ class SearchActivity : Activity() {
         setContentView(R.layout.activity_search)
         player = PlayerController.get(this)
         Theme.apply(this)
+        Theme.watch(this)
 
         val input = findViewById<EditText>(R.id.searchInput)
         val list = findViewById<ListView>(R.id.searchResults)

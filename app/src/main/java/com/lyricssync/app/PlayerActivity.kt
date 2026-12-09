@@ -120,6 +120,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         wireTabs()
         Theme.enter(this, findViewById(R.id.screenHost), delayMs = 40L)
         Theme.apply(this)
+        Theme.watch(this)
         restoreQueue()
         refreshLibrary(rescan = tracks.isEmpty(), firstRun = true)
         selectTab(Tab.SONGS)

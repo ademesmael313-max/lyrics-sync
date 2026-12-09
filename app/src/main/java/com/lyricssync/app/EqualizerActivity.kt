@@ -101,6 +101,7 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
         player.addListener(this)
         setContentView(buildRoot())
         Theme.apply(this)
+        Theme.watch(this)
         bindSession()
         Theme.enter(this, findViewById(android.R.id.content), riseDp = 6f)
         // The towers rise to the saved curve once, so the screen assembles
