@@ -63,8 +63,12 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private var lastHeatRefresh = 0L
     private var lastTrackKey: String? = null
 
+    /** True when this screen was reached by swiping the mini player up. */
+    private var openedBySwipe = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openedBySwipe = intent?.getBooleanExtra(EXTRA_SWIPED, false) == true
         setContentView(R.layout.activity_now_playing)
         player = PlayerController.get(this)
         prefs = Prefs(this)
@@ -645,9 +649,22 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    /**
+     * Leaving the player drops back towards the mini player it grew out of, so the
+     * swipe-up/down pair reads as one gesture in two directions. Only used when the
+     * screen was reached by swiping, not by a tap on the cover.
+     */
+    override fun finish() {
+        super.finish()
+        if (openedBySwipe) overridePendingTransition(R.anim.stay_put, R.anim.slide_down_out)
+    }
+
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
     companion object {
+        /** Set when the screen is opened by swiping the mini player up. */
+        const val EXTRA_SWIPED = "swiped"
+
         /** How much larger than its frame the cover is drawn, to allow a drift. */
         private const val PARALLAX_SCALE = 1.06f
 

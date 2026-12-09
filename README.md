@@ -413,6 +413,24 @@ chrome.
   lifts the title; coming back mirrors it. The hierarchy is felt rather than
   inferred from the title text.
 
+## Mini player gestures
+
+The bar at the bottom of the library is now a handle, not just a shortcut.
+
+- **Swipe up to expand.** The card follows your finger at 70% of the drag (a
+  rubber-band feel), grows by 2% and dims as it rises, then launches Now Playing
+  with a bottom-up transition (`R.anim.slide_up_in`). The threshold is 42 dp with a
+  vertical-dominance check (`|dy| > |dx| × 1.4`), so a horizontal flick still
+  belongs to whatever is underneath and taps still reach the buttons — a drag only
+  counts once it passes the touch slop.
+- **Swipe down to dismiss.** Past 34 dp the bar slides out; keep it under and it
+  springs back on `OvershootInterpolator(2.4f)`. Dismissal is per-song, not
+  permanent: the bar returns on the next track change (or on `onResume`), so it can
+  never be lost for good.
+- **Coming back matches going out.** When Now Playing was opened by a swipe, leaving
+  it plays `R.anim.slide_down_out`, so up-and-down read as one gesture in two
+  directions rather than a swipe and an unrelated back press.
+
 ## Now Playing motion
 
 - **The related shelf cascades.** It is filled from a MediaStore scan after the

@@ -45,6 +45,7 @@ import com.lyricssync.app.ui.TrackListAdapter
 import com.lyricssync.app.ui.TrackRow
 import com.lyricssync.app.ui.TrackSheet
 import java.io.File
+import kotlin.math.abs
 import java.util.Locale
 
 /**
@@ -96,6 +97,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private lateinit var miniSubtitle: TextView
     private lateinit var miniPlay: ImageButton
     private lateinit var miniProgress: android.widget.ProgressBar
+
+    /** Set by a swipe-down; cleared on the next track so the bar is recoverable. */
+    private var miniDismissed = false
     private lateinit var miniArt: ImageView
 
     private var tracks: List<Track> = emptyList()
@@ -160,6 +164,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         // The whole card presses in slightly, so the mini player feels attached
         // to the list it sits on rather than painted over it.
         (miniPlayer as ViewGroup).getChildAt(0)?.let { Theme.pressable(it, 0.985f) }
+        attachMiniPlayerGestures()
         miniPlay.setOnClickListener {
             ensureService()
             player.toggle()
@@ -708,11 +713,140 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         openNowPlaying()
     }
 
-    private fun openNowPlaying() {
+    /**
+     * Swipe gestures on the mini player card.
+     *
+     *  - **Up** expands to Now Playing, with a rubber-band follow so the drag is
+     *    visible before you commit. Threshold [MINI_SWIPE_UP_DP] and a vertical
+     *    dominance check, which lets the card sit inside a scrollable page without
+     *    stealing horizontal taps.
+     *  - **Down** dismisses the bar for this session (playback keeps going). It
+     *    slides out and leaves a small "show player bar again" affordance by way of
+     *    the next track change, so the bar is recoverable: it reappears when the
+     *    song changes, so nobody is stuck without it.
+     *
+     * Any tap still has to reach the buttons, so a drag only counts once it passes
+     * the touch slop; below that the event stream is left to the child views.
+     */
+    private fun attachMiniPlayerGestures() {
+        val density = resources.displayMetrics.density
+        val upThreshold = MINI_SWIPE_UP_DP * density
+        val downThreshold = MINI_SWIPE_DOWN_DP * density
+        val touchSlop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        var downY = 0f
+        var downX = 0f
+        var dragging = false
+        var claimed = false
+
+        val card = (miniPlayer as ViewGroup).getChildAt(0) ?: return
+        card.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downY = event.rawY
+                    downX = event.rawX
+                    dragging = false
+                    claimed = false
+                    miniPlayer.animate().cancel()
+                    false
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dy = event.rawY - downY
+                    val dx = event.rawX - downX
+                    if (!dragging && (abs(dy) > touchSlop || abs(dx) > touchSlop)) {
+                        // Vertical wins only when it clearly dominates, so a
+                        // horizontal flick still belongs to whatever is underneath.
+                        dragging = abs(dy) > abs(dx) * 1.4f
+                        claimed = dragging
+                        if (dragging) {
+                            miniPlayer.performHapticFeedback(
+                                android.view.HapticFeedbackConstants.CLOCK_TICK
+                            )
+                        }
+                    }
+                    if (!dragging) return@setOnTouchListener false
+                    // Rubber-band: the card follows at 70% of the finger, and
+                    // travels less the further it goes, so it feels resisted.
+                    val resisted = dy * 0.7f
+                    if (dy < 0) {
+                        // Up: grow the card slightly as it rises, hinting at "expand".
+                        val progress = (-resisted / upThreshold).coerceIn(0f, 1f)
+                        miniPlayer.translationY = resisted
+                        miniPlayer.scaleX = 1f + 0.02f * progress
+                        miniPlayer.scaleY = 1f + 0.02f * progress
+                        miniPlayer.alpha = 1f - 0.25f * progress
+                    } else {
+                        miniPlayer.translationY = resisted.coerceAtMost(downThreshold * 1.4f)
+                        miniPlayer.alpha = (1f - (resisted / (downThreshold * 1.6f))).coerceIn(0.15f, 1f)
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (!dragging) return@setOnTouchListener false
+                    val dy = event.rawY - downY
+                    dragging = false
+                    when {
+                        dy < -upThreshold -> {
+                            // Expand: launch first, then settle the card behind the
+                            // new screen so it does not jump back into place.
+                            miniPlayer.animate().translationY(0f).setDuration(90L).start()
+                            openNowPlaying(swiped = true)
+                            overridePendingTransition(
+                                R.anim.slide_up_in,
+                                R.anim.stay_put
+                            )
+                            miniPlayer.alpha = 1f
+                            miniPlayer.scaleX = 1f
+                            miniPlayer.scaleY = 1f
+                        }
+                        dy > downThreshold -> dismissMiniPlayer()
+                        else -> {
+                            miniPlayer.animate()
+                                .translationY(0f)
+                                .alpha(1f)
+                                .scaleX(1f)
+                                .scaleY(1f)
+                                .setDuration(250L)
+                                .setInterpolator(
+                                    android.view.animation.OvershootInterpolator(2.4f)
+                                )
+                                .start()
+                        }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    /** Slides the bar out and hides it until the next track change. */
+    private fun dismissMiniPlayer() {
+        miniPlayer.animate().cancel()
+        miniPlayer.animate()
+            .translationY(miniPlayer.height.toFloat() + 24f * resources.displayMetrics.density)
+            .alpha(0f)
+            .setDuration(200L)
+            .withEndAction {
+                miniPlayer.visibility = View.GONE
+                miniPlayer.translationY = 0f
+                miniPlayer.alpha = 1f
+                miniPlayer.scaleX = 1f
+                miniPlayer.scaleY = 1f
+                miniDismissed = true
+                toast("Player bar hidden \u00b7 it comes back on the next song")
+            }
+            .start()
+    }
+
+    private fun openNowPlaying(swiped: Boolean = false) {
         if (player.current() == null && tracks.isNotEmpty()) {
             player.play(tracks, 0, "Songs")
         }
-        startActivity(Intent(this, NowPlayingActivity::class.java))
+        startActivity(
+            Intent(this, NowPlayingActivity::class.java)
+                .putExtra(NowPlayingActivity.EXTRA_SWIPED, swiped)
+        )
     }
 
     private fun ensureService() {
@@ -868,6 +1002,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     override fun onTrackChanged(track: Track?) {
         if (track != null) currentPlayUri = null
+        // A bar swiped away comes back on the next song, so it is never lost.
+        miniDismissed = false
         renderMiniPlayer()
         if (tab == Tab.QUEUE && filter == null) renderQueueTab()
     }
@@ -919,6 +1055,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             miniProgress.progress = 0
             return
         }
+        if (miniDismissed) return
         if (miniPlayer.visibility != View.VISIBLE) {
             miniPlayer.alpha = 0f
             miniPlayer.translationY = 26f * resources.displayMetrics.density
@@ -982,6 +1119,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     companion object {
+        /** Drag distance, in dp, that expands the bar into Now Playing. */
+        private const val MINI_SWIPE_UP_DP = 42f
+
+        /** Drag distance, in dp, that dismisses the bar for this song. */
+        private const val MINI_SWIPE_DOWN_DP = 34f
+
         private const val REQ_MEDIA = 2001
         private const val REQ_IMPORT = 2002
 
