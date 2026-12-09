@@ -373,6 +373,30 @@ class Prefs(private val context: Context) {
             .apply()
     }
 
+    /**
+     * Search phrases worth remembering: recent ones, newest first, capped so the
+     * idle search screen never becomes a wall of history.
+     */
+    fun recentQueries(): List<String> =
+        prefs.getString(KEY_RECENT_QUERIES, "").orEmpty()
+            .split('\n').filter { it.isNotBlank() }
+
+    /** Moves [query] to the front of the recent-search list. */
+    fun noteRecentQuery(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        val next = recentQueries().toMutableList().apply {
+            removeAll { it.equals(clean, ignoreCase = true) }
+            add(0, clean)
+            while (size > MAX_RECENT_QUERIES) removeAt(size - 1)
+        }
+        prefs.edit().putString(KEY_RECENT_QUERIES, next.joinToString("\n")).apply()
+    }
+
+    fun clearRecentQueries() {
+        prefs.edit().remove(KEY_RECENT_QUERIES).apply()
+    }
+
     fun recentlyPlayedUri(): List<String> =
         prefs.getString(KEY_RECENT, "").orEmpty().split('\n').filter { it.isNotBlank() }
 
@@ -450,6 +474,10 @@ class Prefs(private val context: Context) {
         const val KEY_CARD_Y = "card_y"
         const val KEY_CARD_HEIGHT = "card_height"
         const val KEY_RECENT = "recent_played"
+        const val KEY_RECENT_QUERIES = "recent_queries"
+
+        /** How many search phrases the idle screen offers back. */
+        const val MAX_RECENT_QUERIES = 8
         const val KEY_WORD_BY_WORD = "word_by_word"
         const val KEY_LYRIC_FONT = "lyric_font"
         const val KEY_LYRIC_BG = "lyric_bg"

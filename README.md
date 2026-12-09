@@ -343,6 +343,28 @@ your own keystore.
 D8 → `zip` → apksigner, with `R.java` turned into an `R` object so no `javac` is needed. It exists so
 the build is reproducible without an SDK; day to day, `./gradlew assembleDebug` is still the way.
 
+## Search
+
+Instant search across title, artist, album and folder, with three distinct states
+instead of one input over a list.
+
+- **Idle** (empty query): your recent search phrases as tappable pills with a
+  `Clear` action, a round-cover shelf of **artists** to start from, and genre
+  shortcuts pulled from the library's own folders/genres. Nothing about the screen
+  is decorative-only — every pill runs the search it names.
+- **Results**: filtering is debounced by 140 ms so a fast typist does not walk a
+  5,000-song library on every keypress. Each narrowing of the query cascades the
+  rows back in with `Motion.revealList`, and the count line cross-fades
+  (`N matches for "…"`) rather than snapping.
+- **No matches**: a real empty state — glyph, the query echoed back, and a
+  `Did you mean` shelf of artists whose names overlap the query, so a dead end
+  still has somewhere to go.
+- Animation: the header rises in, the discover column follows 90 ms later, artist
+  tiles cascade 55 ms apart, the `×` fades in only once there is something to
+  clear, and back-arrow / `×` / pill taps all pop under the finger.
+- Recent searches persist in SharedPreferences (max 8, de-duplicated
+  case-insensitively) and are recorded on tap-to-play and on the IME search key.
+
 ## Now Playing
 
 Redesigned as a streaming player: one scroll column, a bigger cover, and the
