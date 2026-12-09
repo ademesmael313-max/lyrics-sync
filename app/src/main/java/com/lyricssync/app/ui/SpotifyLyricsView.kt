@@ -269,6 +269,27 @@ class SpotifyLyricsView @JvmOverloads constructor(
         if (needsFrames()) ensureFrames()
     }
 
+    /**
+     * Optional smoothed clock. When set, the sheet follows *this* rather than the
+     * 250 ms tick: the line change then lands on the beat instead of up to a
+     * quarter-second late, and anything drawn from the playhead runs smoothly.
+     */
+    var clock: ((Long) -> Long)? = null
+
+    /** Advances the sheet by the smooth clock; called from the frame loop. */
+    private fun stepPlayhead() {
+        val smooth = clock ?: return
+        val now = smooth(SystemClock.uptimeMillis())
+        if (now == playheadMs) return
+        playheadMs = now
+        if (lines.isEmpty()) return
+        val index = activeIndexAt(now)
+        if (index != activeIndex) {
+            activeIndex = index
+            if (autoFollow) ensureFrames()
+        }
+    }
+
     /** Enters selection mode with [index] already picked. */
     fun startSelection(index: Int) {
         selection.clear()
@@ -441,7 +462,9 @@ class SpotifyLyricsView @JvmOverloads constructor(
     }
 
     private fun needsFrames(): Boolean {
-        var moving = scrollVelocity > 0.5f || !autoFollow
+        // A live clock means the playhead needs a frame even when nothing on
+        // screen is moving yet — otherwise a line change waits for the next tick.
+        var moving = clock != null || scrollVelocity > 0.5f || !autoFollow
         // An instrumental row pulses, so keep the clock running over one.
         if (!moving && activeIndex in lines.indices && lines[activeIndex].text.isBlank()) moving = true
         if (startCueVisible()) moving = true
@@ -470,6 +493,10 @@ class SpotifyLyricsView @JvmOverloads constructor(
         val dtMs = (now - last).coerceIn(0L, 64L)
         if (dtMs <= 0L) return true
         val dt = dtMs / 1000f
+
+        // Move the playhead before the springs, so a line change this frame is
+        // already reflected in the row targets below.
+        stepPlayhead()
 
         // --- row springs (position/velocity per row, semi-implicit Euler).
         for (i in rowAnim.indices) {
