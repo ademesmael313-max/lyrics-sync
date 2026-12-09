@@ -966,6 +966,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     override fun onTrackChanged(track: com.lyricssync.app.media.Track?) {
         // A new song starts a new timeline: never carry the old playhead across.
         smooth.reset(0L)
+        // Warm the next song's lyrics while this one plays, so the sheet does not
+        // have to wait on a network round trip at the changeover.
+        com.lyricssync.app.lrc.LyricPrefetcher.prefetchNext(this, player)
         loadForCurrent()
         // A new song means a new cover and possibly a new session.
         mood?.attach()

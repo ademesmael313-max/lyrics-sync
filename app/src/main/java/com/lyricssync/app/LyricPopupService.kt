@@ -445,6 +445,9 @@ class LyricPopupService : Service(), PlayerController.Listener {
                 applyAccent(com.lyricssync.app.ui.ColorPalette.mix(palette.primary, -0x1, 0.42f) or 0xFF000000.toInt())
             }
         }
+        // Same look-ahead from the floating card, which is often the only surface
+        // running while the app is in the background.
+        com.lyricssync.app.lrc.LyricPrefetcher.prefetchNext(this, player)
         val position = player.positionMs
         val duration = player.durationMs
         if (timingRetryPending && duration > 5_000L) {

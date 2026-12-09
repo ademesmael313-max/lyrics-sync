@@ -229,6 +229,9 @@ class PlayerController(private val context: Context) {
         notifyProgress()
     }
 
+    /** The next [limit] tracks in play order; see [Queue.upcoming]. */
+    fun upNext(limit: Int = 3): List<com.lyricssync.app.media.Track> = queue.upcoming(limit)
+
     fun nudge(deltaMs: Long) = seekTo(positionMs + deltaMs)
 
     /** Switches to a clock-driven song (no audio file), used by the lyric sync screen. */

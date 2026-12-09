@@ -413,6 +413,29 @@ chrome.
   lifts the title; coming back mirrors it. The hierarchy is felt rather than
   inferred from the title text.
 
+## Lyrics for the next song, before you press next
+
+A lyric lookup is a network round trip, and it always used to happen at the worst
+moment: the instant the track changed, while you were looking at the sheet.
+
+- **`lrc/LyricPrefetcher.kt`** looks a few songs ahead (`Queue.upcoming`, which
+  respects shuffle and repeat and stops rather than wrapping a non-looping queue) and
+  warms the first one that has **nothing at all** — no sibling `.lrc`, no saved copy,
+  no bundled demo text. Songs that already have lyrics are never fetched.
+- **It writes into the normal `LyricsStore`**, under the same `track-<hash>` id the
+  sheet and the floating card already read. A prefetched song is indistinguishable
+  from one fetched live, so there is no second cache to keep in sync and no new code
+  path to go stale.
+- **It follows the existing `onlineLyrics` setting.** If you turned online lookup off,
+  nothing uses the network in the background either.
+- **One daemon thread, one job at a time**, and a new request replaces the queued one —
+  skipping through eight tracks does not launch eight lookups.
+- **Failures are remembered for 10 minutes** (`FAILURE_BACKOFF_MS`). A local file
+  LRCLIB has never heard of would otherwise be re-attempted on every render, forever.
+- Wired into both surfaces: the lyrics sheet's track change and the floating card's
+  ticker, since the card is often the only thing running with the app in the
+  background.
+
 ## Lyrics that remember their own timing
 
 A global nudge fixes one song and breaks the next. Every song whose timing is off

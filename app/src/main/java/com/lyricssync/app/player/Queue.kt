@@ -116,6 +116,34 @@ class Queue(
         }
     }
 
+    /**
+     * The [limit] tracks that would play next, in play order, without changing
+     * anything. Used for look-ahead work (lyric prefetch) that needs to know what is
+     * coming up while respecting shuffle and repeat.
+     */
+    fun upcoming(limit: Int): List<Track> {
+        if (items.isEmpty() || limit <= 0) return emptyList()
+        val from = order.indexOf(position)
+        if (from < 0) return emptyList()
+        val out = ArrayList<Track>(limit)
+        var index = from
+        // Walk forward once, wrapping only if the queue loops; a non-looping queue
+        // ends, and looking past the end would warm a song that will never play.
+        val loops = repeatMode == RepeatMode.ALL || shuffleEnabled
+        var guard = 0
+        while (out.size < limit && guard < items.size * 2) {
+            guard++
+            index++
+            if (index > order.lastIndex) {
+                if (!loops) break
+                index = 0
+            }
+            if (index == from) break
+            items.getOrNull(order[index])?.let { out.add(it) }
+        }
+        return out
+    }
+
     fun previousIndex(): Int? {
         if (items.isEmpty()) return null
         val at = order.indexOf(position)
