@@ -63,8 +63,12 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private var lastHeatRefresh = 0L
     private var lastTrackKey: String? = null
 
+    /** True when this screen was reached by swiping the mini player up. */
+    private var openedBySwipe = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openedBySwipe = intent?.getBooleanExtra(EXTRA_SWIPED, false) == true
         setContentView(R.layout.activity_now_playing)
         player = PlayerController.get(this)
         prefs = Prefs(this)
@@ -230,6 +234,65 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             if (width <= 0) return@post
             artFrame.layoutParams.height = width
             artFrame.requestLayout()
+            attachCoverParallax(width)
+        }
+    }
+
+    /**
+     * Cover parallax.
+     *
+     * Two small movements read as depth:
+     *  - **Scroll parallax.** The cover drifts against the scroll (slower than the
+     *    page, and slightly larger as it goes), so it feels like it sits behind the
+     *    text rather than on the same sheet of paper.
+     *  - **Tilt.** Finger movement on the cover itself shifts the artwork inside its
+     *    frame by a few dp, like a lenticular card. It springs back on release, so
+     *    the cover settles instead of staying skewed.
+     *
+     * The parallax is only attached to [art] inside the frame, not the frame itself:
+     * moving the frame would fight the measured square layout.
+     */
+    private fun attachCoverParallax(coverSize: Int) {
+        if (coverSize <= 0) return
+        if (art.getTag(R.id.npArt) == "parallax") return
+        art.setTag(R.id.npArt, "parallax")
+        // Room for the artwork to shift without exposing the frame behind it.
+        val overflow = (coverSize * PARALLAX_SCALE - coverSize) / 2f
+        art.scaleX = PARALLAX_SCALE
+        art.scaleY = PARALLAX_SCALE
+        art.translationY = 0f
+
+        val scroll = findViewById<android.widget.ScrollView>(R.id.npScroll)
+        scroll.setOnScrollChangeListener { _, _, top, _, _ ->
+            // 0 → cover still at the top of the page; grows into a slow drift.
+            val drift = (-top * PARALLAX_DRIFT).coerceIn(-overflow, overflow)
+            art.translationY = drift
+            // The cover also eases out of focus as it leaves, which sells the depth.
+            val fade = (1f - (-top / (coverSize * 1.6f)).coerceIn(0f, 0.28f))
+            art.alpha = fade
+        }
+
+        art.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = ((event.x / coverSize) - 0.5f) * 2f
+                    val dy = ((event.y / coverSize) - 0.5f) * 2f
+                    view.translationX = (-dx * overflow * 0.55f)
+                    view.translationY = (-dy * overflow * 0.55f)
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    view.animate()
+                        .translationX(0f)
+                        .translationY(0f)
+                        .setDuration(420L)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(1.6f))
+                        .start()
+                    false
+                }
+                else -> false
+            }
         }
     }
 
@@ -586,9 +649,28 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    /**
+     * Leaving the player drops back towards the mini player it grew out of, so the
+     * swipe-up/down pair reads as one gesture in two directions. Only used when the
+     * screen was reached by swiping, not by a tap on the cover.
+     */
+    override fun finish() {
+        super.finish()
+        if (openedBySwipe) overridePendingTransition(R.anim.stay_put, R.anim.slide_down_out)
+    }
+
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
     companion object {
+        /** Set when the screen is opened by swiping the mini player up. */
+        const val EXTRA_SWIPED = "swiped"
+
+        /** How much larger than its frame the cover is drawn, to allow a drift. */
+        private const val PARALLAX_SCALE = 1.06f
+
+        /** Fraction of the scroll distance the artwork lags behind by. */
+        private const val PARALLAX_DRIFT = 0.16f
+
         fun intent(activity: Activity) = Intent(activity, NowPlayingActivity::class.java)
     }
 }

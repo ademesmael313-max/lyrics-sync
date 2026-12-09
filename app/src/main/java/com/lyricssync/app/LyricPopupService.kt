@@ -445,6 +445,9 @@ class LyricPopupService : Service(), PlayerController.Listener {
                 applyAccent(com.lyricssync.app.ui.ColorPalette.mix(palette.primary, -0x1, 0.42f) or 0xFF000000.toInt())
             }
         }
+        // Same look-ahead from the floating card, which is often the only surface
+        // running while the app is in the background.
+        com.lyricssync.app.lrc.LyricPrefetcher.prefetchNext(this, player)
         val position = player.positionMs
         val duration = player.durationMs
         if (timingRetryPending && duration > 5_000L) {
@@ -452,7 +455,10 @@ class LyricPopupService : Service(), PlayerController.Listener {
             refreshLyrics()
             return
         }
-        linesView.setPlayhead(position)
+        // Same per-song correction the lyrics sheet applies, so the floating card
+        // and the sheet never disagree about where a line starts.
+        val corrected = position + prefs.lyricOffset(player.current()?.uri ?: "")
+        linesView.setPlayhead(corrected)
         // The bloom and the live dot follow the music. Cheap: a float each.
         val energy = if (prefs.moodEngine) (moodEngine?.energy ?: computedEnergy()) else computedEnergy()
         linesView.setEnergy(energy)

@@ -81,6 +81,41 @@ class EqKnob @JvmOverloads constructor(
         isFocusable = true
     }
 
+    /**
+     * Turns the knob to [target] over [durationMs] instead of teleporting, so a
+     * restored session or a reset reads as the knob being swept. Eased out with a
+     * slight overshoot, which is how a real detented knob settles.
+     */
+    fun sweepTo(target: Float, durationMs: Long = 520L, startDelayMs: Long = 0L) {
+        val to = target.coerceIn(0f, 1f)
+        sweepAnimator?.cancel()
+        if (!isAttachedToWindow) {
+            value = to
+            return
+        }
+        sweepAnimator = android.animation.ValueAnimator.ofFloat(value, to).apply {
+            duration = durationMs
+            startDelay = startDelayMs
+            interpolator = android.view.animation.OvershootInterpolator(1.1f)
+            addUpdateListener { animator ->
+                // Assign through the setter so listeners stay in step with the
+                // visual sweep; `syncing` in the activity suppresses the echo.
+                value = (animator.animatedValue as Float).coerceIn(0f, 1f)
+            }
+            start()
+        }
+    }
+
+    /** True while [sweepTo] is running, so callers can avoid double-writing. */
+    val sweeping: Boolean get() = sweepAnimator?.isRunning == true
+
+    private var sweepAnimator: android.animation.ValueAnimator? = null
+
+    override fun onDetachedFromWindow() {
+        sweepAnimator?.cancel()
+        super.onDetachedFromWindow()
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val size = resolveSize(dp(132f).toInt(), widthMeasureSpec)
         val height = resolveSize(size, heightMeasureSpec)

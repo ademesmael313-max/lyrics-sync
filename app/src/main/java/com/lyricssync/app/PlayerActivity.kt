@@ -45,6 +45,7 @@ import com.lyricssync.app.ui.TrackListAdapter
 import com.lyricssync.app.ui.TrackRow
 import com.lyricssync.app.ui.TrackSheet
 import java.io.File
+import kotlin.math.abs
 import java.util.Locale
 
 /**
@@ -96,6 +97,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private lateinit var miniSubtitle: TextView
     private lateinit var miniPlay: ImageButton
     private lateinit var miniProgress: android.widget.ProgressBar
+
+    /** Set by a swipe-down; cleared on the next track so the bar is recoverable. */
+    private var miniDismissed = false
     private lateinit var miniArt: ImageView
 
     private var tracks: List<Track> = emptyList()
@@ -113,6 +117,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         // The player owns the timer, so one armed from Settings is the same one
         // that counts songs down here.
         sleep = player.sleepTimer
+        // Speed is a property of the player, not of a screen: restore it once here so
+        // a song queued from the widget or a notification also plays at the right rate.
+        player.setSpeed(prefs.playbackSpeed)
         player.addListener(this)
 
         colors = Theme.colors(this)
@@ -160,6 +167,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         // The whole card presses in slightly, so the mini player feels attached
         // to the list it sits on rather than painted over it.
         (miniPlayer as ViewGroup).getChildAt(0)?.let { Theme.pressable(it, 0.985f) }
+        attachMiniPlayerGestures()
         miniPlay.setOnClickListener {
             ensureService()
             player.toggle()
@@ -360,6 +368,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun maybeAskPermission() {
+        askNotificationPermission()
         if (media.hasPermission()) return
         AlertDialog.Builder(this)
             .setTitle("Your music library")
@@ -367,6 +376,24 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             .setNegativeButton("Not now", null)
             .setPositiveButton("Allow") { _, _ -> requestMediaPermission() }
             .show()
+    }
+
+    /**
+     * Android 13+ will not show the playback notification without a runtime grant,
+     * and that notification *is* the lock-screen player. The manifest declares the
+     * permission but declaring it is not asking for it, so the app used to sail
+     * through setup with a silent notification that never appeared.
+     *
+     * Asked once, silently skipped below 33, and never nagged: a refusal just means
+     * no notification, which is a valid choice.
+     */
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val permission = android.Manifest.permission.POST_NOTIFICATIONS
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) return
+        if (prefs.notificationPermissionAsked) return
+        prefs.notificationPermissionAsked = true
+        requestPermissions(arrayOf(permission), REQ_NOTIFICATIONS)
     }
 
     private fun requestMediaPermission() {
@@ -377,6 +404,13 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_NOTIFICATIONS) {
+            // No follow-up work: the service re-posts on the next state change.
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_DENIED) {
+                toast("Playback controls will not appear in the notification shade")
+            }
+            return
+        }
         if (requestCode == REQ_MEDIA) {
             val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
             if (granted) {
@@ -708,11 +742,140 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         openNowPlaying()
     }
 
-    private fun openNowPlaying() {
+    /**
+     * Swipe gestures on the mini player card.
+     *
+     *  - **Up** expands to Now Playing, with a rubber-band follow so the drag is
+     *    visible before you commit. Threshold [MINI_SWIPE_UP_DP] and a vertical
+     *    dominance check, which lets the card sit inside a scrollable page without
+     *    stealing horizontal taps.
+     *  - **Down** dismisses the bar for this session (playback keeps going). It
+     *    slides out and leaves a small "show player bar again" affordance by way of
+     *    the next track change, so the bar is recoverable: it reappears when the
+     *    song changes, so nobody is stuck without it.
+     *
+     * Any tap still has to reach the buttons, so a drag only counts once it passes
+     * the touch slop; below that the event stream is left to the child views.
+     */
+    private fun attachMiniPlayerGestures() {
+        val density = resources.displayMetrics.density
+        val upThreshold = MINI_SWIPE_UP_DP * density
+        val downThreshold = MINI_SWIPE_DOWN_DP * density
+        val touchSlop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        var downY = 0f
+        var downX = 0f
+        var dragging = false
+        var claimed = false
+
+        val card = (miniPlayer as ViewGroup).getChildAt(0) ?: return
+        card.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downY = event.rawY
+                    downX = event.rawX
+                    dragging = false
+                    claimed = false
+                    miniPlayer.animate().cancel()
+                    false
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dy = event.rawY - downY
+                    val dx = event.rawX - downX
+                    if (!dragging && (abs(dy) > touchSlop || abs(dx) > touchSlop)) {
+                        // Vertical wins only when it clearly dominates, so a
+                        // horizontal flick still belongs to whatever is underneath.
+                        dragging = abs(dy) > abs(dx) * 1.4f
+                        claimed = dragging
+                        if (dragging) {
+                            miniPlayer.performHapticFeedback(
+                                android.view.HapticFeedbackConstants.CLOCK_TICK
+                            )
+                        }
+                    }
+                    if (!dragging) return@setOnTouchListener false
+                    // Rubber-band: the card follows at 70% of the finger, and
+                    // travels less the further it goes, so it feels resisted.
+                    val resisted = dy * 0.7f
+                    if (dy < 0) {
+                        // Up: grow the card slightly as it rises, hinting at "expand".
+                        val progress = (-resisted / upThreshold).coerceIn(0f, 1f)
+                        miniPlayer.translationY = resisted
+                        miniPlayer.scaleX = 1f + 0.02f * progress
+                        miniPlayer.scaleY = 1f + 0.02f * progress
+                        miniPlayer.alpha = 1f - 0.25f * progress
+                    } else {
+                        miniPlayer.translationY = resisted.coerceAtMost(downThreshold * 1.4f)
+                        miniPlayer.alpha = (1f - (resisted / (downThreshold * 1.6f))).coerceIn(0.15f, 1f)
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (!dragging) return@setOnTouchListener false
+                    val dy = event.rawY - downY
+                    dragging = false
+                    when {
+                        dy < -upThreshold -> {
+                            // Expand: launch first, then settle the card behind the
+                            // new screen so it does not jump back into place.
+                            miniPlayer.animate().translationY(0f).setDuration(90L).start()
+                            openNowPlaying(swiped = true)
+                            overridePendingTransition(
+                                R.anim.slide_up_in,
+                                R.anim.stay_put
+                            )
+                            miniPlayer.alpha = 1f
+                            miniPlayer.scaleX = 1f
+                            miniPlayer.scaleY = 1f
+                        }
+                        dy > downThreshold -> dismissMiniPlayer()
+                        else -> {
+                            miniPlayer.animate()
+                                .translationY(0f)
+                                .alpha(1f)
+                                .scaleX(1f)
+                                .scaleY(1f)
+                                .setDuration(250L)
+                                .setInterpolator(
+                                    android.view.animation.OvershootInterpolator(2.4f)
+                                )
+                                .start()
+                        }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    /** Slides the bar out and hides it until the next track change. */
+    private fun dismissMiniPlayer() {
+        miniPlayer.animate().cancel()
+        miniPlayer.animate()
+            .translationY(miniPlayer.height.toFloat() + 24f * resources.displayMetrics.density)
+            .alpha(0f)
+            .setDuration(200L)
+            .withEndAction {
+                miniPlayer.visibility = View.GONE
+                miniPlayer.translationY = 0f
+                miniPlayer.alpha = 1f
+                miniPlayer.scaleX = 1f
+                miniPlayer.scaleY = 1f
+                miniDismissed = true
+                toast("Player bar hidden \u00b7 it comes back on the next song")
+            }
+            .start()
+    }
+
+    private fun openNowPlaying(swiped: Boolean = false) {
         if (player.current() == null && tracks.isNotEmpty()) {
             player.play(tracks, 0, "Songs")
         }
-        startActivity(Intent(this, NowPlayingActivity::class.java))
+        startActivity(
+            Intent(this, NowPlayingActivity::class.java)
+                .putExtra(NowPlayingActivity.EXTRA_SWIPED, swiped)
+        )
     }
 
     private fun ensureService() {
@@ -751,6 +914,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             "Equalizer" to R.drawable.ic_equalizer,
             "Sleep timer" to R.drawable.ic_sleep,
             "Scan library" to R.drawable.ic_rescan,
+            "Your listening" to R.drawable.ic_heat,
             "Album artwork" to R.drawable.ic_artwork,
             "Import audio" to R.drawable.ic_plus,
             "Settings" to R.drawable.ic_settings,
@@ -762,11 +926,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 0 -> Equalizer.show(this)
                 1 -> SleepSheet.show(this, sleep, prefs)
                 2 -> { refreshLibrary(rescan = true); toast("Scanning your library…") }
-                3 -> ArtworkSheet.show(this, tracks) { invalidateArt() }
-                4 -> launchImport()
-                5 -> startActivity(Intent(this, SettingsActivity::class.java))
-                6 -> startActivity(Intent(this, com.lyricssync.app.ui.HelpActivity::class.java))
-                7 -> {
+                3 -> startActivity(com.lyricssync.app.recap.RecapActivity.intent(this))
+                4 -> ArtworkSheet.show(this, tracks) { invalidateArt() }
+                5 -> launchImport()
+                6 -> startActivity(Intent(this, SettingsActivity::class.java))
+                7 -> startActivity(Intent(this, com.lyricssync.app.ui.HelpActivity::class.java))
+                8 -> {
                     player.pause()
                     PlaybackService.stop(this)
                     finish()
@@ -868,6 +1033,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     override fun onTrackChanged(track: Track?) {
         if (track != null) currentPlayUri = null
+        // A bar swiped away comes back on the next song, so it is never lost.
+        miniDismissed = false
         renderMiniPlayer()
         if (tab == Tab.QUEUE && filter == null) renderQueueTab()
     }
@@ -919,6 +1086,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             miniProgress.progress = 0
             return
         }
+        if (miniDismissed) return
         if (miniPlayer.visibility != View.VISIBLE) {
             miniPlayer.alpha = 0f
             miniPlayer.translationY = 26f * resources.displayMetrics.density
@@ -982,7 +1150,14 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     companion object {
+        /** Drag distance, in dp, that expands the bar into Now Playing. */
+        private const val MINI_SWIPE_UP_DP = 42f
+
+        /** Drag distance, in dp, that dismisses the bar for this song. */
+        private const val MINI_SWIPE_DOWN_DP = 34f
+
         private const val REQ_MEDIA = 2001
+        private const val REQ_NOTIFICATIONS = 2003
         private const val REQ_IMPORT = 2002
 
         fun intent(activity: Activity): Intent = Intent(activity, PlayerActivity::class.java)

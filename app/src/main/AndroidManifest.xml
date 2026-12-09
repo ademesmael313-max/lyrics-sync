@@ -50,6 +50,9 @@
         </activity>
 
         <activity
+            android:name=".recap.RecapActivity"
+            android:exported="false" />
+        <activity
             android:name=".NowPlayingActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"

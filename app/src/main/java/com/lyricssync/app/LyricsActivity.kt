@@ -41,6 +41,12 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     private lateinit var player: PlayerController
     private lateinit var store: LyricsStore
     private lateinit var prefs: Prefs
+
+    /**
+     * Remembered lyric offset for the playing song, mirrored from Prefs so the clock
+     * lambda (called every frame) never touches SharedPreferences.
+     */
+    private var songOffsetMs = 0L
     private lateinit var syncView: com.lyricssync.app.ui.SpotifyLyricsView
     private lateinit var titleView: TextView
     private lateinit var subtitleView: TextView
@@ -334,11 +340,19 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         playButton.setOnClickListener { player.toggle() }
         findViewById<View>(R.id.btnStamp).setOnClickListener { stampNextLine() }
         // ± buttons become the user's own step, and the labels say so.
-        val step = prefs.skipSeconds
-        findViewById<Button>(R.id.btnBack100).text = "-${step}s"
-        findViewById<Button>(R.id.btnFwd100).text = "+${step}s"
-        findViewById<View>(R.id.btnBack100).setOnClickListener { player.nudge(-step * 1000L) }
-        findViewById<View>(R.id.btnFwd100).setOnClickListener { player.nudge(step * 1000L) }
+        // Offsets are fine-grained; ±1000 ms per tap would be unusable for a
+        // half-second drift, so the buttons use the lyric nudge step instead.
+        val step = prefs.nudgeMs.toLong()
+        findViewById<Button>(R.id.btnBack100).text = "-${step} ms"
+        findViewById<Button>(R.id.btnFwd100).text = "+${step} ms"
+        // ± now *corrects the lyrics* for this song instead of seeking the audio.
+        // Seeking moved the music under a sheet that stayed where it was, which is
+        // not what "the timing is off" means. The step is the user's own (Settings →
+        // Lyrics, 10–250 ms), long-press clears the correction entirely.
+        findViewById<View>(R.id.btnBack100).setOnClickListener { shiftLyrics(-step) }
+        findViewById<View>(R.id.btnFwd100).setOnClickListener { shiftLyrics(step) }
+        findViewById<View>(R.id.btnBack100).setOnLongClickListener { resetLyricOffset(); true }
+        findViewById<View>(R.id.btnFwd100).setOnLongClickListener { resetLyricOffset(); true }
         findViewById<View>(R.id.btnEditLyrics).setOnClickListener { editFullSheet() }
         findViewById<View>(R.id.btnImport).setOnClickListener {
             runCatching { startActivityForResult(pickLrc(), REQ_IMPORT) }
@@ -390,7 +404,10 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         // Long-press now starts a quote selection (1–4 lines) instead of
         // re-stamping: the stamp button covers that job, the card does not.
         syncView.accentColor = Theme.colors(this).accent
-        syncView.clock = { smooth.advance() }
+        // The remembered per-song correction is applied *here*, at the clock, not
+        // by rewriting the lines: one number keeps the highlight, the scroll and the
+        // word fill together, and it survives a reload of the same lyrics.
+        syncView.clock = { smooth.advance() + songOffsetMs }
         syncView.onSelectionChanged = { indexes -> renderQuoteBar(indexes) }
         syncView.onSelectionDismissed = { renderQuoteBar(emptyList()) }
         syncView.onLineLongPressed = press@ { index ->
@@ -414,10 +431,13 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             titleView.text = "No song playing"
             subtitleView.text = "Play a song to sync its lyrics"
             lines = emptyList()
+            songOffsetMs = 0L
             syncView.setLines(emptyList())
             return
         }
         titleView.text = prefs.displayTitle(track.uri, track.title)
+        // Pick up whatever correction this song earned on a previous listen.
+        songOffsetMs = prefs.lyricOffset(track.uri)
         val loaded = loadLyrics(track)
         lines = loaded.first
         source = loaded.second
@@ -425,6 +445,11 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         syncView.setLines(lines)
         refreshMemory()
         renderCounts(track)
+        if (songOffsetMs != 0L) {
+            // Say it out loud in the subtitle: a sheet that is deliberately shifted
+            // must not look like a bug, and the number is the undo.
+            subtitleView.text = "${subtitleView.text} \u00b7 ${if (songOffsetMs > 0) "+" else ""}${songOffsetMs} ms"
+        }
         Artwork.load(this, track, 240) { bitmap -> if (bitmap != null) artView.setImageBitmap(bitmap) }
         renderControls()
         onTick(player.positionMs, player.durationMs, player.isPlaying)
@@ -437,6 +462,37 @@ class LyricsActivity : Activity(), PlayerController.Listener {
      * results), the bundled demo text, or an empty sheet. Whatever comes back is
      * made playhead-ready first, and the second value is the provenance label.
      */
+    /**
+     * Shifts the lyrics for the playing song by [deltaMs] and remembers it.
+     *
+     * Positive moves the lyrics *later* (later start = line appears later), which is
+     * what "+" should do when a line runs ahead of the vocal. The sheet redraws via
+     * the clock on the next frame, so no reload is needed.
+     */
+    private fun shiftLyrics(deltaMs: Long) {
+        val uri = player.current()?.uri ?: return
+        songOffsetMs = (songOffsetMs + deltaMs).coerceIn(-30_000L, 30_000L)
+        prefs.setLyricOffset(uri, songOffsetMs)
+        smooth.reset(player.positionMs)
+        syncView.jumpTo(Lrc.indexAt(lines, player.positionMs + songOffsetMs))
+        toast(
+            when {
+                songOffsetMs == 0L -> "Lyrics back in step"
+                songOffsetMs > 0L -> "Lyrics +${songOffsetMs} ms \u00b7 remembered for this song"
+                else -> "Lyrics ${songOffsetMs} ms \u00b7 remembered for this song"
+            }
+        )
+    }
+
+    private fun resetLyricOffset() {
+        val uri = player.current()?.uri ?: return
+        songOffsetMs = 0L
+        prefs.clearLyricOffset(uri)
+        smooth.reset(player.positionMs)
+        syncView.jumpTo(Lrc.indexAt(lines, player.positionMs))
+        toast("Lyric offset cleared")
+    }
+
     private fun loadLyrics(track: com.lyricssync.app.media.Track): Pair<List<LyricLine>, String> {
         val stored = store.song(idFor(track))
         val loaded: Pair<List<LyricLine>, String> = run {
@@ -892,9 +948,27 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     // --------------------------------------------------------------- listener
 
+    /**
+     * Reading lyrics means not touching the phone, which is exactly when the screen
+     * dims. Hold it awake while this screen is in front, and let go in onPause so
+     * the flag never outlives the screen.
+     */
+    override fun onResume() {
+        super.onResume()
+        if (prefs.keepScreenOnLyrics) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    override fun onPause() {
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        super.onPause()
+    }
+
     override fun onTrackChanged(track: com.lyricssync.app.media.Track?) {
         // A new song starts a new timeline: never carry the old playhead across.
         smooth.reset(0L)
+        // Warm the next song's lyrics while this one plays, so the sheet does not
+        // have to wait on a network round trip at the changeover.
+        com.lyricssync.app.lrc.LyricPrefetcher.prefetchNext(this, player)
         loadForCurrent()
         // A new song means a new cover and possibly a new session.
         mood?.attach()

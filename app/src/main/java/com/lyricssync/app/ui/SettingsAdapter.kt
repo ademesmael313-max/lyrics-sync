@@ -62,6 +62,46 @@ class SettingsAdapter(
     private val colors: Theme.Colors
 ) : BaseAdapter() {
 
+    /**
+     * Rows already animated in. A settings page is re-rendered on every search
+     * keystroke, so without this the list would replay its cascade while you type
+     * — the reveal is for arriving on a page, not for filtering one.
+     */
+    private val revealed = java.util.WeakHashMap<View, Any>()
+
+    /** Clears the memory of what has already cascaded, e.g. when a page opens. */
+    fun forgetReveals() = revealed.clear()
+
+    /**
+     * Staggers the visible rows in on the next layout pass: each one rises a few
+     * dp and fades up, [STEP_MS] after the one above it, capped so a long page
+     * still finishes quickly.
+     */
+    fun revealVisible(list: android.widget.ListView, stepMs: Long = STEP_MS) {
+        list.post {
+            val count = minOf(list.childCount, MAX_REVEAL_ROWS)
+            for (index in 0 until count) {
+                val child = list.getChildAt(index) ?: continue
+                if (revealed[child] != null) continue
+                revealed[child] = child
+                val rise = child.resources.displayMetrics.density * 10f
+                child.animate().cancel()
+                child.alpha = 0f
+                child.translationY = rise
+                child.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setStartDelay(index * stepMs)
+                    .setDuration(280L)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.7f))
+                    .start()
+            }
+        }
+    }
+
+    /** True when every visible row has already been revealed once. */
+    private fun alreadyRevealed(view: View) = revealed[view] != null
+
     override fun getCount(): Int = rows.size
     override fun getItem(position: Int): SettingRow = rows[position]
     override fun getItemId(position: Int): Long = position.toLong()
@@ -129,6 +169,13 @@ class SettingsAdapter(
         view.isClickable = true
         view.setOnClickListener(null)
 
+        // Recycled rows start at full opacity; the cascade is driven by
+        // revealVisible(), not by binding.
+        if (!alreadyRevealed(view)) {
+            view.alpha = 1f
+            view.translationY = 0f
+        }
+
         when (row) {
             is SettingRow.Entry -> {
                 label.text = row.title
@@ -162,10 +209,32 @@ class SettingsAdapter(
                 }
                 toggle.isChecked = row.checked
                 toggle.visibility = View.VISIBLE
+                // A switch on its own only slides its thumb; this makes the whole
+                // control answer the tap, so the state change is felt as well as seen.
+                toggle.setOnCheckedChangeListener { switch, checked ->
+                    switch.animate().cancel()
+                    switch.scaleX = 0.9f
+                    switch.scaleY = 0.9f
+                    switch.animate()
+                        .scaleX(1f).scaleY(1f)
+                        .setDuration(260L)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(3.4f))
+                        .start()
+                    if (checked == row.checked) return@setOnCheckedChangeListener
+                    row.onChange(checked)
+                }
+                toggle.setOnTouchListener { switch, event ->
+                    if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                        // Squash on touch-down; the spring on the state change
+                        // above handles the release. Returning false keeps the
+                        // tap, the thumb slide and the tint all working.
+                        switch.animate().scaleX(0.94f).scaleY(0.94f).setDuration(80L).start()
+                    }
+                    false
+                }
                 view.setOnClickListener {
                     val next = !toggle.isChecked
                     toggle.isChecked = next
-                    row.onChange(next)
                 }
             }
             is SettingRow.Slider -> {
@@ -196,5 +265,13 @@ class SettingsAdapter(
             else -> Unit
         }
         return view
+    }
+
+    private companion object {
+        /** Gap between two rows in the arrival cascade. */
+        const val STEP_MS = 34L
+
+        /** Rows beyond this share the last delay, so long pages do not crawl. */
+        const val MAX_REVEAL_ROWS = 14
     }
 }

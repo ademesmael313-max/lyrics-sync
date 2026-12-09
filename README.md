@@ -343,6 +343,212 @@ your own keystore.
 D8 → `zip` → apksigner, with `R.java` turned into an `R` object so no `javac` is needed. It exists so
 the build is reproducible without an SDK; day to day, `./gradlew assembleDebug` is still the way.
 
+## Search
+
+Instant search across title, artist, album and folder, with three distinct states
+instead of one input over a list.
+
+- **Idle** (empty query): your recent search phrases as tappable pills with a
+  `Clear` action, a round-cover shelf of **artists** to start from, and genre
+  shortcuts pulled from the library's own folders/genres. Nothing about the screen
+  is decorative-only — every pill runs the search it names.
+- **Results**: filtering is debounced by 140 ms so a fast typist does not walk a
+  5,000-song library on every keypress. Each narrowing of the query cascades the
+  rows back in with `Motion.revealList`, and the count line cross-fades
+  (`N matches for "…"`) rather than snapping.
+- **No matches**: a real empty state — glyph, the query echoed back, and a
+  `Did you mean` shelf of artists whose names overlap the query, so a dead end
+  still has somewhere to go.
+- Animation: the header rises in, the discover column follows 90 ms later, artist
+  tiles cascade 55 ms apart, the `×` fades in only once there is something to
+  clear, and back-arrow / `×` / pill taps all pop under the finger.
+- Recent searches persist in SharedPreferences (max 8, de-duplicated
+  case-insensitively) and are recorded on tap-to-play and on the IME search key.
+
+## Equalizer animation
+
+The equalizer is ten sliders, so the animation budget went into the graph, not the
+chrome.
+
+- **A live curve** (`ui/EqCurveView.kt`) sits above the towers and draws exactly
+  what the sliders show, as a Catmull-Rom spline rather than a polyline — a flow
+  line, not a bar chart. It is filled to the 0 dB line, so boosts rise above it and
+  cuts hang below.
+- **The colour comes from the shape.** A gain-weighted centroid over the ten bands
+  decides how warm or cool the gradient is: a bass-heavy curve runs amber → rose, a
+  treble-heavy one teal → violet, and both are pulled slightly towards the theme
+  accent. The blend is interpolated over ~380 ms, so the colour *drifts* as you
+  drag instead of flipping at a threshold. Flat sits neutral.
+- **A travelling dot** parks on the loudest band, easing to its new home whenever
+  the curve changes, with a halo that breathes on a 1.9 s cycle — the graph is never
+  still, even when you are not touching it.
+- **Dragging is exact, presets are smooth.** A finger on a tower calls
+  `snapTo()` so the line tracks the sound with no lag; tapping a preset eases all
+  ten bands *and* the curve over 460 ms.
+- **The Room knobs sweep.** Opening the Room page turns bass, surround and balance
+  to their saved positions over 520 ms with a staggered 90 ms offset and a slight
+  overshoot, like a detented knob settling. The sweep is cosmetic — a `roomSweeping`
+  guard stops the intermediate values reaching the engine, so the bass does not
+  wobble on its way to where it already was.
+- Opening the screen rises the content in and then animates the towers and the
+  curve up from flat, so the saved curve is *drawn* in front of you.
+
+## Settings motion
+
+- **Rows cascade on arrival.** Opening a page staggers its visible rows in, each
+  rising 10 dp and fading up 34 ms after the one above it, capped at 14 rows so a
+  long page still finishes fast. The memory of *what has already cascaded* is kept
+  per view (`WeakHashMap`), so typing in the settings search re-renders the list
+  without replaying the animation under your fingers.
+- **Sticky section labels** (`ui/SectionStickyHeader.kt`). A floating label rides
+  the top of the list naming the section you are inside. It stays hidden while the
+  real heading is still on screen, fades in when that heading scrolls under it, and
+  when the next section arrives the old label slides up and out while the new one
+  slides in from below — a swap, not a blink. It also *consumes* the next heading
+  mid-drag, so a section change is legible while you are still scrolling.
+- **Spring toggles.** Every switch squashes to 0.94 on touch-down and springs back
+  through `OvershootInterpolator(3.4f)` on release, so the state change is felt as
+  well as seen.
+- **Depth is animated.** Drilling into a page slides the rows in from the right and
+  lifts the title; coming back mirrors it. The hierarchy is felt rather than
+  inferred from the title text.
+
+## Your listening (the recap)
+
+Menu → **Your listening**. A page built entirely from what the app already recorded
+— play counts, the recently-played list, and each song's replay heatmap — because
+those three things were being collected and never shown back.
+
+- **Headline**: total plays, with the number rolling up from zero over 900 ms rather
+  than appearing.
+- **Most played artist**, summed across *all* their songs rather than the single
+  biggest track, plus what share of the library has ever been played.
+- **Most played**: the top five with hand-drawn bars (`BarView`) that grow from their
+  baseline on an overshoot, each 90 ms after the previous one.
+- **The line you replay**: the hottest 1% slice of the song you go back to most,
+  resolved to the actual lyric line playing at that moment. This is why it reads the
+  saved lyrics — a real line, never a placeholder.
+- **It refuses to fake anything.** Under 10 plays it says "not much to recap yet" and
+  tells you how many more instead of drawing empty charts. Plays of deleted files
+  count in the total (they happened) but cannot be named, so they stay out of the
+  lists. A song with no heat data has no "replay" card at all.
+- **Share as text** (`RecapText`), not an image: text survives every messaging app and
+  cannot drift out of sync with the screen the way a second layout would.
+- Motion: cards cascade in 70 ms apart like a receipt printing, and the whole thing
+  re-renders if you play something and come back.
+
+The ranking maths lives in `recap/RecapRanking.kt` with no Android types at all, so it
+is covered by `app/src/test/.../RecapTest.kt` — totals, artist sums, "most replayed is
+not most played", blank-artist handling and the empty-library divide-by-zero case.
+
+## Lyrics for the next song, before you press next
+
+A lyric lookup is a network round trip, and it always used to happen at the worst
+moment: the instant the track changed, while you were looking at the sheet.
+
+- **`lrc/LyricPrefetcher.kt`** looks a few songs ahead (`Queue.upcoming`, which
+  respects shuffle and repeat and stops rather than wrapping a non-looping queue) and
+  warms the first one that has **nothing at all** — no sibling `.lrc`, no saved copy,
+  no bundled demo text. Songs that already have lyrics are never fetched.
+- **It writes into the normal `LyricsStore`**, under the same `track-<hash>` id the
+  sheet and the floating card already read. A prefetched song is indistinguishable
+  from one fetched live, so there is no second cache to keep in sync and no new code
+  path to go stale.
+- **It follows the existing `onlineLyrics` setting.** If you turned online lookup off,
+  nothing uses the network in the background either.
+- **One daemon thread, one job at a time**, and a new request replaces the queued one —
+  skipping through eight tracks does not launch eight lookups.
+- **Failures are remembered for 10 minutes** (`FAILURE_BACKOFF_MS`). A local file
+  LRCLIB has never heard of would otherwise be re-attempted on every render, forever.
+- Wired into both surfaces: the lyrics sheet's track change and the floating card's
+  ticker, since the card is often the only thing running with the app in the
+  background.
+
+## Lyrics that remember their own timing
+
+A global nudge fixes one song and breaks the next. Every song whose timing is off
+is now corrected once and stays corrected.
+
+- **Per-song offset, stored by URI** (`Prefs.lyricOffset` / `setLyricOffset`), clamped
+  to ±30 s. Positive means *the lyrics appear later* than the file says.
+- **The ± buttons correct the lyrics, not the audio.** They used to `seek()` the
+  player, which moved the music under a sheet that stayed put — the opposite of what
+  "the timing is off" means. They now shift the offset by the lyric nudge step
+  (Settings → Lyrics, 10–250 ms), and the button labels say `+50 ms` instead of `+10s`.
+  **Long-press either one to clear the correction.**
+- **Applied at the clock, not by rewriting lines.** `LyricsActivity` binds
+  `syncView.clock = { smooth.advance() + songOffsetMs }`, so the highlight, the scroll
+  and the word-by-word fill all move together and survive reloading the same lyrics.
+  The value is mirrored into a field, so the per-frame lambda never touches
+  SharedPreferences.
+- **The floating lyric card uses the same offset**, so the sheet and the popup can
+  never disagree.
+- **It is always visible, never a mystery.** A corrected song shows
+  `· +500 ms` next to its source label, so a deliberately shifted sheet cannot look
+  like a bug — and the number itself tells you it is adjustable.
+
+## Making the existing settings true
+
+A small release that added almost nothing to look at, because several controls
+already on screen were not connected to anything.
+
+- **The playback notification now asks for permission.** `POST_NOTIFICATIONS` was
+  declared in the manifest but never requested at runtime, so on Android 13+ the
+  notification — which *is* the lock-screen player — silently never appeared. It is
+  asked once (`Prefs.notificationPermissionAsked` remembers), skipped below API 33,
+  and a refusal is respected rather than re-prompted.
+- **"Pause when headphones are unplugged" works.** The service already received
+  `ACTION_AUDIO_BECOMING_NOISY` and called `pause()` unconditionally; the toggle was
+  stored and drawn but never read. It is now the thing that decides.
+- **"Duck for notifications" works.** The audio-focus handler ducked to 25% on every
+  transient focus loss regardless of the setting. It now checks the preference
+  first, so the music stays at full level when ducking is off.
+- **Playback speed is real.** The Audio category advertised "playback speed" with no
+  speed handling anywhere in the app. `PlayerController.setSpeed()` applies
+  `PlaybackParams` (pitch preserved) at 0.75× / 1× / 1.25× / 1.5× / 2×, re-applies it
+  after every `MediaPlayer` prepare — a new data source drops it — and Settings →
+  Audio exposes it. Restored on launch, so a track started from the widget plays at
+  the rate you chose.
+- **The lyrics sheet holds the screen on.** There was no `FLAG_KEEP_SCREEN_ON`
+  anywhere, so the one screen you read without touching the phone was the one that
+  dimmed. On by default, switchable in Settings → Playback, and cleared in `onPause`.
+
+## Mini player gestures
+
+The bar at the bottom of the library is now a handle, not just a shortcut.
+
+- **Swipe up to expand.** The card follows your finger at 70% of the drag (a
+  rubber-band feel), grows by 2% and dims as it rises, then launches Now Playing
+  with a bottom-up transition (`R.anim.slide_up_in`). The threshold is 42 dp with a
+  vertical-dominance check (`|dy| > |dx| × 1.4`), so a horizontal flick still
+  belongs to whatever is underneath and taps still reach the buttons — a drag only
+  counts once it passes the touch slop.
+- **Swipe down to dismiss.** Past 34 dp the bar slides out; keep it under and it
+  springs back on `OvershootInterpolator(2.4f)`. Dismissal is per-song, not
+  permanent: the bar returns on the next track change (or on `onResume`), so it can
+  never be lost for good.
+- **Coming back matches going out.** When Now Playing was opened by a swipe, leaving
+  it plays `R.anim.slide_down_out`, so up-and-down read as one gesture in two
+  directions rather than a swipe and an unrelated back press.
+
+## Now Playing motion
+
+- **The related shelf cascades.** It is filled from a MediaStore scan after the
+  first frame, so it arrives on its own beat: the heading fades up 8 dp, then each
+  cover rises 16 dp and settles with `OvershootInterpolator(1.4f)`, 70 ms after the
+  one before it. Left-to-right, like the shelf is being laid out by hand.
+- **Cover parallax.** The artwork is drawn 6% larger than its frame and drifts
+  against the scroll (`0.16 ×` the scroll distance, clamped so it never exposes the
+  frame), easing out of full opacity as it leaves — it reads as sitting *behind* the
+  text rather than on the same sheet.
+- **The cover can be tilted.** Dragging on the artwork shifts the image inside its
+  frame by up to ~3% like a lenticular card, and it springs back on release through
+  `OvershootInterpolator(1.6f)` so it settles instead of staying skewed.
+- **The seek thumb grows under your finger.** Touching the replay heatmap lifts the
+  whole bar 1.5 dp, springs the thumb from 1× to 1.32× and widens its halo; release
+  settles it back over 180 ms. (It already grew to 1.25×; this makes the touch
+  readable at a glance and matches the lift used elsewhere in the app.)
+
 ## Now Playing
 
 Redesigned as a streaming player: one scroll column, a bigger cover, and the

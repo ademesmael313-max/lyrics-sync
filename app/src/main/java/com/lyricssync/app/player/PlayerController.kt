@@ -229,6 +229,9 @@ class PlayerController(private val context: Context) {
         notifyProgress()
     }
 
+    /** The next [limit] tracks in play order; see [Queue.upcoming]. */
+    fun upNext(limit: Int = 3): List<com.lyricssync.app.media.Track> = queue.upcoming(limit)
+
     fun nudge(deltaMs: Long) = seekTo(positionMs + deltaMs)
 
     /** Switches to a clock-driven song (no audio file), used by the lyric sync screen. */
@@ -245,6 +248,32 @@ class PlayerController(private val context: Context) {
     private var volumeLevel = 1f
     private var balanceLevel = 0f
     private var duckFactor = 1f
+
+    /** 0.5x – 2.0x, applied to every newly prepared player. */
+    private var speedLevel = 1f
+
+    /**
+     * Playback speed.
+     *
+     * Slow speeds are genuinely useful for a lyrics app: 0.75x to read along with a
+     * language you are learning, 1.5x to skim an album. `PlaybackParams` needs
+     * API 23 and the speed must also be re-applied after the player is reset, which
+     * [loadCurrent] does below — MediaPlayer drops it on every new data source.
+     */
+    fun setSpeed(speed: Float) {
+        speedLevel = speed.coerceIn(0.5f, 2f)
+        applySpeed()
+    }
+
+    val speed: Float get() = speedLevel
+
+    private fun applySpeed() {
+        val mp = player ?: return
+        // Audio-only, pitch preserved: a chipmunk vocal would be useless here.
+        runCatching {
+            mp.playbackParams = mp.playbackParams.setSpeed(speedLevel)
+        }
+    }
 
     fun setVolume(level: Float) {
         volumeLevel = level.coerceIn(0f, 1f)
@@ -316,12 +345,15 @@ class PlayerController(private val context: Context) {
         val store = com.lyricssync.app.storage.Prefs(context)
         volumeLevel = store.volume
         balanceLevel = store.eqBalance
+        speedLevel = store.playbackSpeed
         duckFactor = 1f
         applyOutputGains()
         EqEngine.onSession(context, audioSessionId)
         handlers.toList().forEach { runCatching { it.onAudioSession(audioSessionId) } }
         notifyTrack()
         notifyProgress()
+        // MediaPlayer forgets the speed whenever its source changes.
+        applySpeed()
         if (autoPlay) {
             runCatching { mp.start() }
             isPlaying = true
@@ -407,8 +439,14 @@ class PlayerController(private val context: Context) {
                     AudioManager.AUDIOFOCUS_LOSS -> pause()
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> pause()
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                        duckFactor = 0.25f
-                        applyOutputGains()
+                        // "Duck for notifications" was stored and drawn for ages but
+                        // never read: the music either ducked always or, here, would
+                        // have ducked with the setting switched off. Honour it now.
+                        val store = com.lyricssync.app.storage.Prefs(context)
+                        if (store.duckAudio) {
+                            duckFactor = 0.25f
+                            applyOutputGains()
+                        }
                     }
                     AudioManager.AUDIOFOCUS_GAIN -> {
                         duckFactor = 1f

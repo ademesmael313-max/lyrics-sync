@@ -174,12 +174,19 @@ class LyricsPreview(private val activity: Activity) {
             title.visibility = View.GONE
             return
         }
+        // The row is filled after a MediaStore scan, so it appears on its own
+        // beat: the heading fades up, then each tile cascades in behind it.
         title.visibility = View.VISIBLE
         row.visibility = View.VISIBLE
+        title.alpha = 0f
+        title.translationY = 8f * activity.resources.displayMetrics.density
+        title.animate().alpha(1f).translationY(0f).setDuration(240L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.7f))
+            .start()
         title.text = if (sameAlbum.isNotEmpty()) "More from ${track.album}" else "More from ${track.subtitle}"
         val density = activity.resources.displayMetrics.density
         val tileWidth = ((activity.resources.displayMetrics.widthPixels - 40 * density) / 2.6f).toInt()
-        picks.forEach { pick ->
+        picks.forEachIndexed { index, pick ->
             val tile = LayoutInflater.from(activity)
                 .inflate(R.layout.item_np_related, row, false)
             tile.layoutParams = LinearLayout.LayoutParams(tileWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -195,6 +202,21 @@ class LyricsPreview(private val activity: Activity) {
                 onPick(pick)
                 Motion.pop(tile, 0.94f)
             }
+            // Cascade: each cover rises and fades in 70 ms after the previous one,
+            // so the shelf assembles left-to-right instead of snapping into place.
+            tile.alpha = 0f
+            tile.translationY = 16f * density
+            tile.scaleX = 0.94f
+            tile.scaleY = 0.94f
+            tile.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setStartDelay(90L + index * 70L)
+                .setDuration(340L)
+                .setInterpolator(android.view.animation.OvershootInterpolator(1.4f))
+                .start()
             row.addView(tile)
         }
     }

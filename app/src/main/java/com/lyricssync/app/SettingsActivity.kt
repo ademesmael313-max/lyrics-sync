@@ -15,6 +15,7 @@ import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.storage.Prefs
 import com.lyricssync.app.ui.ArtworkSheet
 import com.lyricssync.app.ui.Equalizer
+import com.lyricssync.app.ui.Motion
 import com.lyricssync.app.ui.SettingRow
 import com.lyricssync.app.ui.SettingsAdapter
 import com.lyricssync.app.ui.Sheets
@@ -35,6 +36,11 @@ class SettingsActivity : Activity() {
     private lateinit var list: ListView
     private lateinit var filter: EditText
     private lateinit var title: android.widget.TextView
+    private lateinit var sticky: com.lyricssync.app.ui.SectionStickyHeader
+    private var adapter: com.lyricssync.app.ui.SettingsAdapter? = null
+
+    /** Section label positions of the last render, fed to the sticky header. */
+    private var sectionIndex: List<Pair<String, Int>> = emptyList()
 
     /** null = the category list; otherwise the page being shown. */
     private var page: String? = null
@@ -48,6 +54,7 @@ class SettingsActivity : Activity() {
         Theme.watch(this)
 
         list = findViewById(R.id.setList)
+        sticky = findViewById(R.id.setSticky)
         filter = findViewById(R.id.setFilter)
         title = findViewById(R.id.setTitle)
 
@@ -68,12 +75,31 @@ class SettingsActivity : Activity() {
 
     // ---------------------------------------------------------------- pages
 
+    /**
+     * Switches to a page. Going deeper slides the new rows in from the right and
+     * lifts the title; coming back does the mirror, so the hierarchy is felt
+     * rather than inferred from the title.
+     */
     private fun open(target: String?) {
+        val deeper = target != null && page == null
+        val same = target == page
         page = target
-        title.text = target?.let { label(it) } ?: "Settings"
+        Motion.swapText(title, target?.let { label(it) } ?: "Settings", durationMs = 140L)
         filter.setText("")
         filter.visibility = View.GONE
         render()
+        if (same) return
+        val density = resources.displayMetrics.density
+        val travel = 22f * density
+        list.animate().cancel()
+        list.alpha = 0f
+        list.translationX = if (deeper) travel else -travel
+        list.animate()
+            .alpha(1f)
+            .translationX(0f)
+            .setDuration(230L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.7f))
+            .start()
     }
 
     private fun toggleFilter() {
@@ -99,7 +125,36 @@ class SettingsActivity : Activity() {
         } else {
             pageRows(page!!).filter { query.isEmpty() || it.matches(query) }
         }
-        list.adapter = SettingsAdapter(rows, colors)
+        // Where each section heading sits, so the floating label can follow them.
+        sectionIndex = rows.mapIndexedNotNull { index, row ->
+            if (row is SettingRow.Section) row.title to index else null
+        }
+        val next = SettingsAdapter(rows, colors)
+        adapter = next
+        list.adapter = next
+        sticky.visibility = View.VISIBLE
+        sticky.bind(
+            sectionIndex,
+            colors.accentAlt,
+            // A solid backdrop, not a scrim: rows scroll behind the label and a
+            // translucent bar would let two lines of text overlap.
+            colors.background
+        )
+        // Search re-renders on every keystroke; only a page change earns a cascade.
+        if (query.isEmpty()) next.revealVisible(list)
+        list.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: android.widget.AbsListView?, state: Int) = Unit
+            override fun onScroll(
+                view: android.widget.AbsListView?,
+                firstVisibleItem: Int,
+                visibleItemCount: Int,
+                totalItemCount: Int
+            ) {
+                sticky.sync(list)
+            }
+        })
+        // A fresh render resets the scroll, so the label has to be re-pinned.
+        list.post { sticky.sync(list) }
         list.setOnItemClickListener { _, _, position, _ ->
             val row = rows.getOrNull(position) ?: return@setOnItemClickListener
             when (row) {
@@ -124,7 +179,7 @@ class SettingsActivity : Activity() {
         SettingRow.Entry("Interface", "Theme, accent, now-playing colours", R.drawable.ic_palette) {
             open(PAGE_INTERFACE)
         },
-        SettingRow.Entry("Audio", "Equalizer, volume hand-off, playback speed", R.drawable.ic_headphones) {
+        SettingRow.Entry("Audio", "Equalizer, speed, headphone and notification behaviour", R.drawable.ic_headphones) {
             open(PAGE_AUDIO)
         },
         SettingRow.Entry("Song library and tags", "Scan, folders, cover and lyric sources", R.drawable.ic_music_note) {
@@ -186,6 +241,17 @@ class SettingsActivity : Activity() {
         SettingRow.Section("Equalizer"),
         SettingRow.Entry("Open equalizer", "Device equalizer as vertical band sliders", R.drawable.ic_equalizer) {
             Equalizer.show(this)
+        },
+        SettingRow.Section("Playback speed"),
+        SettingRow.Value("Speed", speedName(prefs.playbackSpeed), "Slower helps when reading along; faster to skim") {
+            choose(
+                "Playback speed",
+                listOf("0.75\u00d7", "1\u00d7", "1.25\u00d7", "1.5\u00d7", "2\u00d7"),
+                SPEEDS.indexOfFirst { it == prefs.playbackSpeed }.coerceAtLeast(1)
+            ) { index ->
+                prefs.playbackSpeed = SPEEDS[index]
+                com.lyricssync.app.player.PlayerController.get(this).setSpeed(prefs.playbackSpeed)
+            }
         },
         SettingRow.Section("Volume"),
         SettingRow.Toggle(
@@ -404,6 +470,12 @@ class SettingsActivity : Activity() {
         SettingRow.Entry("Sleep timer", sleepLabel(), R.drawable.ic_timer) {
             SleepSheet.show(this, com.lyricssync.app.player.PlayerController.get(this).sleepTimer, prefs)
         },
+        SettingRow.Section("Screen"),
+        SettingRow.Toggle(
+            "Keep the screen on in lyrics",
+            "Stops the display sleeping while the lyrics sheet is open",
+            prefs.keepScreenOnLyrics
+        ) { prefs.keepScreenOnLyrics = it },
         SettingRow.Section("Resume"),
         SettingRow.Toggle(
             "Remember the queue",
@@ -556,6 +628,14 @@ class SettingsActivity : Activity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
+    private fun speedName(speed: Float): String = when (speed) {
+        0.75f -> "0.75\u00d7"
+        1.25f -> "1.25\u00d7"
+        1.5f -> "1.5\u00d7"
+        2f -> "2\u00d7"
+        else -> "1\u00d7"
+    }
+
     private fun accentName(index: Int) = listOf("Rose", "Teal", "Amber", "Violet").getOrElse(index) { "Rose" }
 
     private fun repeatName(index: Int) = listOf("Off", "Queue", "Song").getOrElse(index) { "Off" }
@@ -612,6 +692,9 @@ class SettingsActivity : Activity() {
     }
 
     companion object {
+        /** Offered speeds; index 1 is normal playback. */
+        private val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+
         const val EXTRA_PAGE = "page"
         const val PAGE_INTERFACE = "interface"
         const val PAGE_AUDIO = "audio"

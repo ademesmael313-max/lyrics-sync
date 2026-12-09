@@ -220,6 +220,43 @@ class Prefs(private val context: Context) {
         set(value) = prefs.edit().putInt(KEY_SKIP_SECONDS, value).apply()
 
     /** Milliseconds per tap of the line-nudge buttons. */
+    /**
+     * Per-song lyric offset, in milliseconds.
+     *
+     * A song whose lyrics are consistently half a second early stays wrong forever
+     * with only a global nudge: you re-correct it on every listen. This remembers the
+     * correction instead, keyed by URI. Positive means *delay* the lyrics (the line
+     * should appear later than the file says).
+     */
+    fun lyricOffset(uri: String): Long =
+        prefs.getLong("lyric_offset:${'$'}uri", 0L).coerceIn(-30_000L, 30_000L)
+
+    fun setLyricOffset(uri: String, offsetMs: Long) {
+        val clamped = offsetMs.coerceIn(-30_000L, 30_000L)
+        if (clamped == 0L) prefs.edit().remove("lyric_offset:${'$'}uri").apply()
+        else prefs.edit().putLong("lyric_offset:${'$'}uri", clamped).apply()
+    }
+
+    fun clearLyricOffset(uri: String) {
+        prefs.edit().remove("lyric_offset:${'$'}uri").apply()
+    }
+
+    /** True when this song has a remembered correction, for the UI to badge. */
+    fun hasLyricOffset(uri: String): Boolean = lyricOffset(uri) != 0L
+
+    /** 0.5x – 2.0x. 1.0 is normal speed. */
+    var playbackSpeed: Float
+        get() = prefs.getFloat("playback_speed", 1f).coerceIn(0.5f, 2f)
+        set(value) = prefs.edit().putFloat("playback_speed", value.coerceIn(0.5f, 2f)).apply()
+
+    /**
+     * True once the notification permission has been asked for. Asked once, so a
+     * refusal is respected instead of being re-prompted on every launch.
+     */
+    var notificationPermissionAsked: Boolean
+        get() = prefs.getBoolean("notif_asked", false)
+        set(value) = prefs.edit().putBoolean("notif_asked", value).apply()
+
     var nudgeMs: Int
         get() = prefs.getInt(KEY_NUDGE_MS, 10)
         set(value) = prefs.edit().putInt(KEY_NUDGE_MS, value).apply()
@@ -230,6 +267,15 @@ class Prefs(private val context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_ESTIMATE_TIMING, value).apply()
 
     /** Re-attach the lyric sheet after manual scrolling. */
+    /**
+     * Keep the display on while the lyrics sheet is open. Flat on a desk with the
+     * screen timing out mid-verse is the one thing that makes a lyrics screen
+     * useless; on by default, and switchable because it does cost battery.
+     */
+    var keepScreenOnLyrics: Boolean
+        get() = prefs.getBoolean("keep_awake_lyrics", true)
+        set(value) = prefs.edit().putBoolean("keep_awake_lyrics", value).apply()
+
     var followLyrics: Boolean
         get() = prefs.getBoolean(KEY_FOLLOW_LYRICS, true)
         set(value) = prefs.edit().putBoolean(KEY_FOLLOW_LYRICS, value).apply()
@@ -373,6 +419,30 @@ class Prefs(private val context: Context) {
             .apply()
     }
 
+    /**
+     * Search phrases worth remembering: recent ones, newest first, capped so the
+     * idle search screen never becomes a wall of history.
+     */
+    fun recentQueries(): List<String> =
+        prefs.getString(KEY_RECENT_QUERIES, "").orEmpty()
+            .split('\n').filter { it.isNotBlank() }
+
+    /** Moves [query] to the front of the recent-search list. */
+    fun noteRecentQuery(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        val next = recentQueries().toMutableList().apply {
+            removeAll { it.equals(clean, ignoreCase = true) }
+            add(0, clean)
+            while (size > MAX_RECENT_QUERIES) removeAt(size - 1)
+        }
+        prefs.edit().putString(KEY_RECENT_QUERIES, next.joinToString("\n")).apply()
+    }
+
+    fun clearRecentQueries() {
+        prefs.edit().remove(KEY_RECENT_QUERIES).apply()
+    }
+
     fun recentlyPlayedUri(): List<String> =
         prefs.getString(KEY_RECENT, "").orEmpty().split('\n').filter { it.isNotBlank() }
 
@@ -450,6 +520,10 @@ class Prefs(private val context: Context) {
         const val KEY_CARD_Y = "card_y"
         const val KEY_CARD_HEIGHT = "card_height"
         const val KEY_RECENT = "recent_played"
+        const val KEY_RECENT_QUERIES = "recent_queries"
+
+        /** How many search phrases the idle screen offers back. */
+        const val MAX_RECENT_QUERIES = 8
         const val KEY_WORD_BY_WORD = "word_by_word"
         const val KEY_LYRIC_FONT = "lyric_font"
         const val KEY_LYRIC_BG = "lyric_bg"
