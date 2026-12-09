@@ -20,6 +20,18 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <!--
+        DragLayout, so the whole sheet can be dragged down to close. A plain
+        OnTouchListener cannot do this inside a scroll page: this container is a
+        parent, so it can steal the drag in onInterceptTouchEvent only after the
+        page has reached the top, leaving normal scrolling intact.
+    -->
+    <com.lyricssync.app.ui.DragLayout
+        android:id="@+id/npDragHost"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
     <ScrollView
         android:id="@+id/npScroll"
         android:layout_width="match_parent"
@@ -436,6 +448,7 @@
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
+    </com.lyricssync.app.ui.DragLayout>
 
     <!-- Pinned mini bar under the lyrics sheet: the reference keeps transport
          reachable while the sheet scrolls over the player. -->

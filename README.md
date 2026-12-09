@@ -441,6 +441,36 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Swipe gestures that actually work (3.11.5)
+
+The mini player could not be swiped and Now Playing could not be dragged away —
+both had the same underlying bug, and both are fixed by one new container,
+`ui/DragLayout.kt`.
+
+**An `OnTouchListener` on a parent cannot see drags that start on its children.**
+The mini player card's swipe-up was attached with `setOnTouchListener`. Android only
+consults that listener when **no child consumed the press**, and every child of that
+card — artwork, title block, play, lyrics, next — is clickable. So the gesture worked
+only if you happened to start it on the card's 8 dp of padding, and everywhere else
+it was swallowed and the bar felt stuck. A parent can only steal a gesture in
+`onInterceptTouchEvent`, which is what `DragLayout` does.
+
+`DragLayout` claims a press only after the touch slop, only when the movement is
+vertically dominant (1.3×), and only in the direction its owner allows. Children get
+a cancel when it takes over, so no button is left pressed.
+
+**Now Playing gained the gesture it never had.** It could be opened by swiping the
+mini player up, but the only way back was the small chevron in the corner. Drag the
+sheet down and it follows your finger and dims; past 110 dp it closes with the same
+downward transition it was opened with, short of that it springs back. The drag is
+only claimed when the page is already scrolled to the top, so normal scrolling is
+untouched.
+
+**The More menu can scroll.** It is the longest menu in the app — nine rows — and it
+is anchored under a button near the top of the screen. On a short screen the last
+entries ran off the bottom with no way to reach them. Its panel now lives in a
+`ScrollView` capped to the room actually left below the anchor.
+
 ## The Now Playing action row, cleaned up (3.11.4)
 
 The row of small buttons under the artwork read as messy, and it was right: it had

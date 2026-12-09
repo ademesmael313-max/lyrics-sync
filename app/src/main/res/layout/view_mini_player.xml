@@ -9,7 +9,16 @@
     android:paddingEnd="10dp"
     android:paddingBottom="6dp">
 
-    <LinearLayout
+    <!--
+        The card is a DragLayout, not a plain LinearLayout. Its swipe-up used to be
+        an OnTouchListener here, which only ever saw presses that landed on the 8 dp
+        of padding - every child of this card is clickable and consumed the rest, so
+        the mini player could not be swiped up from any of its actual content and
+        looked stuck. A parent has to steal a gesture in onInterceptTouchEvent, which
+        is what DragLayout does.
+    -->
+    <com.lyricssync.app.ui.DragLayout
+        android:id="@+id/miniCard"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
@@ -97,7 +106,7 @@
             android:src="@drawable/ic_next"
             android:contentDescription="Next"
             android:tint="@color/text_primary" />
-    </LinearLayout>
+    </com.lyricssync.app.ui.DragLayout>
 
     <ProgressBar
         android:id="@+id/miniProgress"

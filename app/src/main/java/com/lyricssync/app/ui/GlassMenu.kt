@@ -103,14 +103,35 @@ object GlassMenu {
         // Anchor the card under the tapped button, clamped to the screen.
         val metrics = activity.resources.displayMetrics
         val width = dp(activity, 236).coerceAtMost(metrics.widthPixels - dp(activity, 32))
-        scrim.addView(panel, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        // The panel is put inside a ScrollView. More's menu is the longest in the app
+        // (nine rows); anchored under a button near the top on a short screen it used
+        // to run off the bottom with no way to reach the last entries - "Close app"
+        // and "Help and info" were simply cut away. Capped to two thirds of the
+        // screen, so a long menu scrolls while a short one is unaffected.
+        val scroller = android.widget.ScrollView(activity).apply {
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(panel, FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val location = IntArray(2)
+        anchor.getLocationOnScreen(location)
+        val topMargin = (location[1] + anchor.height + dp(activity, 6))
+            .coerceAtMost(metrics.heightPixels - dp(activity, 320))
+        // Whatever room is left below the anchor is all the menu may use: it stops
+        // at the edge of the screen and scrolls from there instead of being clipped.
+        val roomBelow = (metrics.heightPixels - topMargin - dp(activity, 24))
+        scrim.addView(scroller, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.TOP or Gravity.END
-            val location = IntArray(2)
-            anchor.getLocationOnScreen(location)
-            topMargin = (location[1] + anchor.height + dp(activity, 6))
-                .coerceAtMost(metrics.heightPixels - dp(activity, 320))
+            this.topMargin = topMargin
             rightMargin = dp(activity, 14)
         })
+
+        scroller.post {
+            if (panel.height > roomBelow) {
+                scroller.layoutParams = (scroller.layoutParams as FrameLayout.LayoutParams)
+                    .apply { height = roomBelow }
+            }
+        }
 
         panel.alpha = 0f
         panel.scaleX = 0.88f
