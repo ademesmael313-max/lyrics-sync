@@ -117,6 +117,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         // The player owns the timer, so one armed from Settings is the same one
         // that counts songs down here.
         sleep = player.sleepTimer
+        // Speed is a property of the player, not of a screen: restore it once here so
+        // a song queued from the widget or a notification also plays at the right rate.
+        player.setSpeed(prefs.playbackSpeed)
         player.addListener(this)
 
         colors = Theme.colors(this)
@@ -365,6 +368,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun maybeAskPermission() {
+        askNotificationPermission()
         if (media.hasPermission()) return
         AlertDialog.Builder(this)
             .setTitle("Your music library")
@@ -372,6 +376,24 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             .setNegativeButton("Not now", null)
             .setPositiveButton("Allow") { _, _ -> requestMediaPermission() }
             .show()
+    }
+
+    /**
+     * Android 13+ will not show the playback notification without a runtime grant,
+     * and that notification *is* the lock-screen player. The manifest declares the
+     * permission but declaring it is not asking for it, so the app used to sail
+     * through setup with a silent notification that never appeared.
+     *
+     * Asked once, silently skipped below 33, and never nagged: a refusal just means
+     * no notification, which is a valid choice.
+     */
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val permission = android.Manifest.permission.POST_NOTIFICATIONS
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) return
+        if (prefs.notificationPermissionAsked) return
+        prefs.notificationPermissionAsked = true
+        requestPermissions(arrayOf(permission), REQ_NOTIFICATIONS)
     }
 
     private fun requestMediaPermission() {
@@ -382,6 +404,13 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_NOTIFICATIONS) {
+            // No follow-up work: the service re-posts on the next state change.
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_DENIED) {
+                toast("Playback controls will not appear in the notification shade")
+            }
+            return
+        }
         if (requestCode == REQ_MEDIA) {
             val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
             if (granted) {
@@ -1126,6 +1155,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         private const val MINI_SWIPE_DOWN_DP = 34f
 
         private const val REQ_MEDIA = 2001
+        private const val REQ_NOTIFICATIONS = 2003
         private const val REQ_IMPORT = 2002
 
         fun intent(activity: Activity): Intent = Intent(activity, PlayerActivity::class.java)

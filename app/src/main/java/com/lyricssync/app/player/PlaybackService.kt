@@ -34,10 +34,21 @@ class PlaybackService : Service(), PlayerController.Listener {
     private lateinit var session: MediaSession
     private var artwork: Bitmap? = null
 
+    /**
+     * Headphones pulled out.
+     *
+     * The system sends this when the audio route drops (unplug, Bluetooth off).
+     * What to do is a matter of taste, so Settings -> Audio decides: either stop
+     * outright ("Pause when headphones are unplugged") or let the music jump to the
+     * loudspeaker. That preference existed long before this receiver read it — the
+     * toggle was stored and drawn but nothing ever consulted it.
+     */
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY -> player.pause()
+                android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
+                    if (prefs.pauseOnUnplug) player.pause()
+                }
             }
         }
     }

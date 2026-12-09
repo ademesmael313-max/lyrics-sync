@@ -413,6 +413,32 @@ chrome.
   lifts the title; coming back mirrors it. The hierarchy is felt rather than
   inferred from the title text.
 
+## Making the existing settings true
+
+A small release that added almost nothing to look at, because several controls
+already on screen were not connected to anything.
+
+- **The playback notification now asks for permission.** `POST_NOTIFICATIONS` was
+  declared in the manifest but never requested at runtime, so on Android 13+ the
+  notification — which *is* the lock-screen player — silently never appeared. It is
+  asked once (`Prefs.notificationPermissionAsked` remembers), skipped below API 33,
+  and a refusal is respected rather than re-prompted.
+- **"Pause when headphones are unplugged" works.** The service already received
+  `ACTION_AUDIO_BECOMING_NOISY` and called `pause()` unconditionally; the toggle was
+  stored and drawn but never read. It is now the thing that decides.
+- **"Duck for notifications" works.** The audio-focus handler ducked to 25% on every
+  transient focus loss regardless of the setting. It now checks the preference
+  first, so the music stays at full level when ducking is off.
+- **Playback speed is real.** The Audio category advertised "playback speed" with no
+  speed handling anywhere in the app. `PlayerController.setSpeed()` applies
+  `PlaybackParams` (pitch preserved) at 0.75× / 1× / 1.25× / 1.5× / 2×, re-applies it
+  after every `MediaPlayer` prepare — a new data source drops it — and Settings →
+  Audio exposes it. Restored on launch, so a track started from the widget plays at
+  the rate you chose.
+- **The lyrics sheet holds the screen on.** There was no `FLAG_KEEP_SCREEN_ON`
+  anywhere, so the one screen you read without touching the phone was the one that
+  dimmed. On by default, switchable in Settings → Playback, and cleared in `onPause`.
+
 ## Mini player gestures
 
 The bar at the bottom of the library is now a handle, not just a shortcut.

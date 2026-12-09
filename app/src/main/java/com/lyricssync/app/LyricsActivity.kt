@@ -892,6 +892,21 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     // --------------------------------------------------------------- listener
 
+    /**
+     * Reading lyrics means not touching the phone, which is exactly when the screen
+     * dims. Hold it awake while this screen is in front, and let go in onPause so
+     * the flag never outlives the screen.
+     */
+    override fun onResume() {
+        super.onResume()
+        if (prefs.keepScreenOnLyrics) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    override fun onPause() {
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        super.onPause()
+    }
+
     override fun onTrackChanged(track: com.lyricssync.app.media.Track?) {
         // A new song starts a new timeline: never carry the old playhead across.
         smooth.reset(0L)
