@@ -130,7 +130,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         Theme.pressable(findViewById(R.id.npLike), 0.8f)
         Theme.pressable(findViewById(R.id.npRepeat), 0.8f)
         Theme.pressable(findViewById(R.id.npShuffleSmall), 0.8f)
-        listOf(R.id.npAddQueue, R.id.npMore, R.id.npVolume, R.id.npEqualizerBtn)
+        listOf(R.id.npAddQueue, R.id.npMore, R.id.npInfo, R.id.npVolume, R.id.npEqualizerBtn)
             .forEach { Theme.pressable(findViewById(it), 0.8f) }
         Theme.enter(this, findViewById(R.id.nowPlayingRoot), riseDp = 0f)
         // Artwork and titles rise in separately so the screen has depth.
@@ -143,8 +143,10 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         findViewById<View>(R.id.nowPlayingRoot).postDelayed({ bindMood() }, 80L)
 
         findViewById<View>(R.id.npCollapse).setOnClickListener { finish() }
+        // Song info has its own button again: it is the one thing people look for
+        // here and it does not belong two taps deep inside an options menu.
+        findViewById<View>(R.id.npInfo).setOnClickListener { current()?.let { showSongInfo(it) } }
         attachSheetSwipe()
-        findViewById<View>(R.id.npOverflow).setOnClickListener { current()?.let { showOptions(it) } }
         findViewById<View>(R.id.npArt).setOnClickListener { current()?.let { showCoverActions(it) } }
         findViewById<View>(R.id.npArt).setOnLongClickListener {
             openLyrics()
@@ -491,10 +493,12 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
 
     /**
-     * The one menu for this screen. It replaces the pair of near-identical buttons
-     * that used to sit in the shortcut row (a round info glyph and a vertical-dots
-     * glyph, each opening a slightly different sheet), and it carries the two
-     * actions that lost their own buttons: song info and add-to-queue.
+     * The screen's only options menu.
+     *
+     * The row above has single-purpose buttons now - queue, volume, info,
+     * equalizer - so this menu is not a second way to reach those. It is what its
+     * glyph says: the less common actions. "Song info" stays at the top anyway,
+     * because a three-dot button is where people look for it first.
      */
     private fun showOptions(track: Track) {
         val entries = listOf(

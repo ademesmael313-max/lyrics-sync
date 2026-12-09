@@ -94,14 +94,13 @@
                         android:ellipsize="end" />
                 </LinearLayout>
 
-                <ImageButton
-                    android:id="@+id/npOverflow"
+                <!-- The row below carries the one options glyph on this screen, so
+                     there is not a second three-dot button up here. This spacer is
+                     the same 44 dp as the collapse button, which keeps the centred
+                     "Playing from" block actually centred. -->
+                <View
                     android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:src="@drawable/ic_more"
-                    android:tint="@color/text_primary"
-                    android:contentDescription="More" />
+                    android:layout_height="44dp" />
             </LinearLayout>
 
             <!-- Artwork: a plain square cover. The record platter moved to the
@@ -324,15 +323,19 @@
             </LinearLayout>
 
             <!--
-                Shortcuts: four actions, evenly spaced, all the same weight.
+                Shortcuts: five actions, evenly spaced, all the same weight.
 
-                What was here: five buttons plus a spacer, including *two* that
-                opened a menu - a round "info" glyph and a vertical-dots glyph, both
-                wired to different versions of the same sheet. That is what read as
-                messy: five glyphs of four different visual weights, with the icons
-                bunched left and a gap in the middle. Info and More are now one
-                entry, and each button takes an equal share of the width so the row
-                is balanced instead of pushed to the edges.
+                History worth keeping: this row once had five buttons *and* two
+                different "open a menu" glyphs (a round info one and a vertical-dots
+                one), which is what read as messy - not the number of buttons. So
+                there is exactly one options glyph here, and the actions each have
+                their own recognisable icon:
+
+                  queue · volume · info · equalizer · options
+
+                "Volume" is a speaker with waves. It had been a home-made slider
+                glyph, and that one was simply wrong: two concentric circles with no
+                fillType, so it filled as a solid blob instead of drawing a ring.
             -->
             <LinearLayout
                 android:layout_width="match_parent"
@@ -360,9 +363,20 @@
                     android:layout_weight="1"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
                     android:padding="11dp"
-                    android:src="@drawable/ic_volume_slider"
+                    android:src="@drawable/ic_volume"
                     android:tint="@color/text_secondary"
                     android:contentDescription="Volume" />
+
+                <ImageButton
+                    android:id="@+id/npInfo"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="11dp"
+                    android:src="@drawable/ic_info"
+                    android:tint="@color/text_secondary"
+                    android:contentDescription="Song info" />
 
                 <ImageButton
                     android:id="@+id/npEqualizerBtn"
@@ -375,7 +389,7 @@
                     android:tint="@color/text_secondary"
                     android:contentDescription="Equalizer" />
 
-                <!-- Song info, options and Add to queue all live behind this one menu. -->
+                <!-- The screen's only options glyph: tags, queue, sleep timer, delete. -->
                 <ImageButton
                     android:id="@+id/npMore"
                     android:layout_width="0dp"
@@ -385,7 +399,7 @@
                     android:padding="11dp"
                     android:src="@drawable/ic_more"
                     android:tint="@color/text_secondary"
-                    android:contentDescription="Song info and options" />
+                    android:contentDescription="Options" />
             </LinearLayout>
 
             <!-- Lyrics preview card: the current line, the next few, and a way in -->

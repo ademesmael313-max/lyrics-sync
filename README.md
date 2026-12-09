@@ -441,6 +441,26 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Volume reads as volume, and Info is back (3.11.7)
+
+Two things went wrong in the 3.11.4 tidy-up, and both were my fault.
+
+**The volume glyph was a home-made slider, and it was drawn wrong.** Two concentric
+circles with no `fillType` — in a vector path the default is `nonZero`, so the inner
+circle did not cut a hole, it filled over the outer one. The icon was a solid blob
+with a line through it. It is the standard speaker-with-waves again, which is the
+glyph every phone uses for this and needs no explaining.
+
+**Taking Info out was a mistake.** Collapsing it into the options menu made the row
+tidy and made the app worse: song info is the thing people press on a now-playing
+screen, and it should not be two taps deep. The row is now five single-purpose
+buttons — **queue · volume · info · equalizer · options** — and the header's own
+three-dot button, which opened the same menu as the row's, is gone. One action
+glyph per screen is the rule that actually keeps a row clean; the earlier problem was
+two *menu* glyphs, not four buttons.
+
+So the row is back to five, and this time every one of them means one thing.
+
 ## The mood badge stops drawing over the header (3.11.6)
 
 "Mood detected" was added to the root `FrameLayout` of Now Playing at
