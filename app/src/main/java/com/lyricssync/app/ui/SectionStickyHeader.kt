@@ -26,7 +26,10 @@ import kotlin.math.abs
  * The label itself is a single [TextView] that is re-pointed at the current
  * section, so a list with twenty sections still only owns one view.
  */
-class SectionStickyHeader(context: Context) : FrameLayout(context) {
+class SectionStickyHeader @JvmOverloads constructor(
+    context: Context,
+    attrs: android.util.AttributeSet? = null
+) : FrameLayout(context, attrs) {
 
     /** Section headings, in the order they appear in the list. */
     private var sections: List<Pair<String, Int>> = emptyList()

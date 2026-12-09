@@ -441,6 +441,37 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Crash fixes and a real share sheet (3.11.2)
+
+**Tapping a setting closed the app.** `ui/SectionStickyHeader` — added with the
+sticky section labels — declared only a `(Context)` constructor. Android's XML
+inflater needs `(Context, AttributeSet)`, so `activity_settings.xml` threw
+`InflateException` the moment the screen was opened. It now has the standard
+`@JvmOverloads` constructor. Every custom view declared in a layout was audited for
+this; it was the only one missing it.
+
+**The centre "Play" slot in the bottom bar did nothing.** `wireTabs()` looped over
+every tab except `Tab.NOW`, so that slot never got a click listener. All ten are
+wired now and `onNav()` decides what each means.
+
+**Sharing is now text, image or PDF** (`recap/RecapShare.kt`):
+
+- A sheet rises from the bottom with the three formats as tiles; the tiles cascade in
+  60 ms apart after the sheet lands. It replaces a bare "text only" chooser.
+- **Image** renders the recap into a 1080×1080 card (`renderCard`) — the numbers, the
+  top three with bars, the quoted favourite line — rather than a screenshot, so no
+  status bar or scroll position comes along.
+- **PDF** wraps the same card in a hand-written one-page PDF (`recap/PdfPage.kt`):
+  catalog, pages, page, content stream and a Flate-compressed **RGB** image (PDF has
+  no alpha channel — feeding it RGBA draws garbage), with byte-exact xref offsets.
+  No library, because this build has no Maven access.
+- The share button now uses a proper share glyph instead of the lyrics icon, and pops
+  under the finger.
+- `QuoteFileProvider.getType()` used to return `"image/png"` for **every** URI. It
+  now derives the type from the file name, so a shared PDF is announced as
+  `application/pdf` — before this, receivers were told a PDF was an image and some
+  refused it.
+
 ## Your listening (the recap)
 
 Menu → **Your listening**. A page built entirely from what the app already recorded

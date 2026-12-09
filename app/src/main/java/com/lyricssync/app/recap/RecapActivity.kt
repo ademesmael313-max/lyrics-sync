@@ -93,7 +93,8 @@ class RecapActivity : Activity() {
             setPadding(dp(10), 0, 0, 0)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(ImageButton(this).apply {
-            setImageResource(R.drawable.ic_lyrics)
+            id = R.id.recapShare
+            setImageResource(R.drawable.ic_share)
             setColorFilter(colors.textPrimary)
             background = null
             setPadding(dp(10), dp(10), dp(10), dp(10))
@@ -323,15 +324,14 @@ class RecapActivity : Activity() {
      * keep in sync with this screen, and every messaging app renders a clean text
      * summary well. The numbers are the point, not the typography.
      */
+    /**
+     * Opens the format sheet — text, image or PDF. Text-only was the previous
+     * behaviour and it under-sold the page: a recap is something you show, and a
+     * plain-text dump is not that.
+     */
     private fun shareRecap() {
-        val text = RecapText.format(recap)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "My listening")
-            putExtra(Intent.EXTRA_TEXT, text)
-        }
-        runCatching { startActivity(Intent.createChooser(intent, "Share your listening")) }
-            .onFailure { }
+        Motion.pop(findViewById(R.id.recapShare), 0.9f)
+        RecapShare.show(this)
     }
 
     // ------------------------------------------------------------------ utils

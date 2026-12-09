@@ -176,7 +176,10 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun wireTabs() {
-        listOf(Tab.QUEUE, Tab.SONGS, Tab.FOLDERS, Tab.ALBUMS, Tab.ARTISTS,
+        // Tab.NOW was missing from this list, so the centre "Play" slot of the
+        // bottom bar had no click listener at all: tapping it did nothing. Every
+        // slot in the enum is wired here; onNav() decides what each one means.
+        listOf(Tab.QUEUE, Tab.NOW, Tab.SONGS, Tab.FOLDERS, Tab.ALBUMS, Tab.ARTISTS,
             Tab.GENRES, Tab.PLAYLISTS, Tab.SEARCH, Tab.MORE).forEach { value ->
             findViewById<View>(value.navId).setOnClickListener { onNav(value) }
             Theme.pressable(findViewById(value.navId), 0.9f)
