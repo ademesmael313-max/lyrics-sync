@@ -332,7 +332,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-3.7.3-debug.apk
+adb install -r apk/lyrics-sync-3.8.0-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v2+v3 signed with a throwaway debug key) and
@@ -390,18 +390,51 @@ where you are in the song without leaving the player:
 **Related** — same album first, then the same artist, as cover tiles. Built with
 plain views because it is at most four tiles that never scroll horizontally.
 
-## Three-line popup lyric
+## The floating lyric card
 
-`ui/PopupLyricsView` draws the Musixmatch window instead of a single line: **past line at 20 %**, the
-current line crisp white and slightly larger, and the **next line at 40 %** as a teaser. On a line change
-the stack **rolls upward** (critically damped spring, k=210/c=26) while the new line gets a small
-emphasis spring, so the change reads as motion rather than a text swap. Type scales with the card
-(18 → 27 sp as it is dragged taller) and the whole loop stops once the roll settles.
+`ui/PopupLyricsView` is no longer three lines of static type. It is a small live
+canvas, and the card around it is a drawn shell rather than a bitmap panel.
 
-The card itself is now a real **glass** surface: `bg_popup_card` is a `layer-list` with a 24 dp frosted
-gradient (`#E6404652 → #EE1B1F26`) and a 1 dp `#3DFFFFFF` border inside a soft outer glow ring.
-**Drag the card down past 90 dp** and it shrinks into a **56 dp bubble** (`bg_popup_bubble`) that can be
-dragged anywhere and tapped to spring the card back. Tapping the words still expands to the full sheet.
+**The words**
+
+- **Word-by-word fill** — the sung part of the line is painted in the accent
+  colour, the rest stays white. The split is two clipped draws of the same text, so
+  it is exact at any font size, and a soft glint rides the boundary. Driven by the
+  line's own elapsed time (this line's start → the next line's start).
+- **Light sweep** — a band crosses the line once (≈380 ms) every time a new line
+  arrives, so a change reads as the text being written rather than swapped.
+- **Rolling window** — the previous line sits above at 20 %, the next below at 40 %,
+  both sliding on a critically damped spring; the whole block is centred on its
+  real height, so a two-line card and a five-line card both sit right.
+- **Emphasis** — the new line grows 4.5 % and settles with a touch of overshoot.
+
+**The card**
+
+- `ui/PopupCardShell` draws the panel: rounded 26 dp corners (a window child cannot
+  be rounded by the system, which is why the old rectangular background left four
+  hard corners on screen), a vertical glass gradient, and an **aurora border** — a
+  gradient that travels around the outline on a 6.2 s loop.
+- The panel carries a **radial bloom** in the song's accent colour, so the light
+  behind the words swells with the music.
+- The accent is taken from **the album cover's palette**, lifted ~42 % so it glows;
+  one load per track.
+- `ui/PulseDot` is the header's live indicator: it pulses in time with the energy
+  and stops when the song pauses.
+- A few **dust motes** drift upward behind the words, positioned from fixed seeds so
+  they never clump. Nine of them; their motion is a pure function of the clock.
+
+**Where the energy comes from**
+
+The card owns a quiet `MoodEngine` (no listener, just the band energy) attached to
+the player's audio session, so the bloom and the dot follow the actual waveform.
+Without capture permission, or on a device that refuses a visualizer, a slow
+synthetic swell takes over — a still card looks broken, which is what the old one
+did between line changes.
+
+Everything is time-integrated from the wall clock, so a dropped frame changes
+nothing about speed, and the frame loop stops when nothing is moving.
+
+See-through levels, auto-fade and the long-press cycle are unchanged.
 
 ## Spotify-style lyrics
 

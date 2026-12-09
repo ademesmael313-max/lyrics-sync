@@ -63,10 +63,18 @@ object CardTransparency {
      * Applies [level] to the card and its lyric view. Two properties and a few
      * ints, so it is safe to call straight from a menu tap.
      */
-    fun apply(card: View, lines: PopupLyricsView, level: Int) {
-        val corner = 24f * card.resources.displayMetrics.density
-        val surface = card.background as? CardSurface
-        if (surface == null) card.background = CardSurface(level, corner) else surface.setCardLevel(level)
+    fun apply(card: View, lines: PopupLyricsView, level: Int, shell: View? = null) {
+        // The rounded panel is the shell now: the card itself stays transparent and
+        // the shell owns the fill, the border and the corner radius. Creating a
+        // CardSurface here would paint a square glass panel over the shell.
+        if (shell != null) {
+            (shell as? PopupCardShell)?.setCardLevel(level)
+        } else {
+            val corner = 24f * card.resources.displayMetrics.density
+            val surface = card.background as? CardSurface
+            if (surface == null) card.background = CardSurface(level, corner)
+            else surface.setCardLevel(level)
+        }
         lines.setTransparency(level)
         // The header hairline belongs to the glass; on ghost it is a stray line.
         card.findViewById<View>(R.id.popupDivider)?.alpha = if (clamp(level) == GHOST) 0.3f else 1f

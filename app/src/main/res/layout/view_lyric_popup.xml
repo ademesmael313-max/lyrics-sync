@@ -30,15 +30,24 @@
             android:orientation="vertical" />
     </ScrollView>
 
+    <!-- Shell: rounded translucent panel with an aurora border and an accent
+         bloom. The card is a window child, so the system will not round it for us;
+         bg_popup_card cannot be used here without leaving four hard corners. -->
+    <com.lyricssync.app.ui.PopupCardShell
+        android:id="@+id/popupShell"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginBottom="38dp" />
+
     <LinearLayout
         android:id="@+id/popupCard"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_marginBottom="38dp"
         android:orientation="vertical"
-        android:background="@drawable/bg_popup_card"
         android:tag="card"
-        android:paddingTop="12dp"
+        android:background="@android:color/transparent"
+        android:paddingTop="14dp"
         android:paddingBottom="6dp">
 
         <!-- Header: title + artist on the left, state bubble and overflow right -->
@@ -88,13 +97,12 @@
                 android:indeterminateTint="@color/text_secondary"
                 android:visibility="gone" />
 
-            <!-- Empty ring in the reference: the card's "sync state" bubble -->
-            <View
+            <!-- Live indicator: a dot that pulses with the song -->
+            <com.lyricssync.app.ui.PulseDot
                 android:id="@+id/popupState"
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:layout_marginEnd="10dp"
-                android:background="@drawable/bg_popup_state" />
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:layout_marginEnd="8dp" />
 
             <ImageButton
                 android:id="@+id/popupMore"
@@ -110,8 +118,10 @@
             android:id="@+id/popupDivider"
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginTop="10dp"
-            android:background="#1FFFFFFF" />
+            android:layout_marginStart="18dp"
+            android:layout_marginEnd="18dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_popup_divider" />
 
         <com.lyricssync.app.ui.PopupLyricsView
             android:id="@+id/popupLines"
