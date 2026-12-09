@@ -332,7 +332,7 @@ needed.
 ### Install the bundled APK
 
 ```bash
-adb install -r apk/lyrics-sync-3.8.0-debug.apk
+adb install -r apk/lyrics-sync-3.8.1-debug.apk
 ```
 
 Built from this source tree (aapt2 → D8 → apksigner, v2+v3 signed with a throwaway debug key) and
@@ -435,6 +435,40 @@ Everything is time-integrated from the wall clock, so a dropped frame changes
 nothing about speed, and the frame loop stops when nothing is moving.
 
 See-through levels, auto-fade and the long-press cycle are unchanged.
+
+## Keeping the sheet in sync
+
+Three separate things could put the lyric sheet out of step with the music. All
+three are fixed; the floating card shared one of them.
+
+**1. The sheet froze on a drag.** `onTick` returned early while the seek bar was
+being dragged, and that guard wrapped the lyric update as well as the bar. A drag
+that never delivered its stop event — an accidental back gesture, a lost touch —
+left the sheet frozen for good. Only the bar is guarded now; the lyrics always
+follow the playhead.
+
+**2. It stepped four times a second.** The player reports progress every 250 ms,
+and the sheet was drawn only when a tick arrived. `player/PlayheadSmoother`
+interpolates between ticks and eases toward each new one: it never runs backwards
+while playing, snaps rather than glides on a seek or a pause, and freezes when the
+song does. `SpotifyLyricsView.clock` takes it, so a line change lands on the beat
+instead of up to 250 ms late. Everything is wall-clock based, so a dropped frame
+does not change the speed.
+
+**3. Some sheets could never move at all.** `LyricsSync.prepare` used to return
+early — with no estimate at all — when `durationMs` was 0, which is exactly what
+the player reports in the first moments after a track change. The sheet then sat
+pinned on line 1 while the song played on. Now:
+
+- a duration of 0 is treated as "not known yet", not "no timing possible";
+- the sheet and the card **retry once** on the first tick that has a real length;
+- a half-stamped file is estimated for its unstamped lines (it used to be skipped
+  and left with a partial timeline);
+- a sheet where every line carries the *same* timestamp is treated as broken and
+  re-estimated, instead of pinning the whole song to one instant.
+
+If a sheet is still untimed and the length never arrives, the card says `untimed`
+rather than pretending to follow.
 
 ## Spotify-style lyrics
 

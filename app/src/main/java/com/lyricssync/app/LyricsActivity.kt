@@ -58,6 +58,20 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     private var lines: List<LyricLine> = emptyList()
     private var activeIndex = -1
     private var scrubbing = false
+
+    /**
+     * Interpolates the 250 ms progress tick into a smooth playhead. The sheet
+     * follows this rather than the raw tick, so a line change lands on the beat
+     * instead of up to a quarter of a second late.
+     */
+    private val smooth = com.lyricssync.app.player.PlayheadSmoother()
+
+    /**
+     * True when the sheet has untimed lines and no duration was available to
+     * estimate them from — the player had not reported its length yet. The tick
+     * retries once a duration arrives, instead of leaving a sheet that never moves.
+     */
+    private var timingRetryPending = false
     private var editing = false
     private var source = ""
     private var fetching = false
@@ -369,12 +383,14 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         syncView.onSeekTo = seek@{ timeMs ->
             if (timeMs >= 0L) {
                 player.seekTo(timeMs)
+                smooth.reset(timeMs)
                 syncView.jumpTo(Lrc.indexAt(lines, timeMs))
             }
         }
         // Long-press now starts a quote selection (1–4 lines) instead of
         // re-stamping: the stamp button covers that job, the card does not.
         syncView.accentColor = Theme.colors(this).accent
+        syncView.clock = { smooth.advance() }
         syncView.onSelectionChanged = { indexes -> renderQuoteBar(indexes) }
         syncView.onSelectionDismissed = { renderQuoteBar(emptyList()) }
         syncView.onLineLongPressed = press@ { index ->
@@ -436,8 +452,13 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             }
             emptyList<LyricLine>() to ""
         }
-        val prepared = LyricsSync.prepare(loaded.first, durationFor(track), prefs.estimateTiming)
+        val duration = durationFor(track)
+        val prepared = LyricsSync.prepare(loaded.first, duration, prefs.estimateTiming)
         timingsEstimated = prepared.estimated
+        // Nothing could be timed and the player still owes us a length: ask again
+        // on the first tick that has one.
+        timingRetryPending = duration <= 0L && loaded.first.isNotEmpty() &&
+            prepared.lines.any { !it.isTimed }
         return prepared.lines to LyricsSync.label(loaded.second, prepared)
     }
 
@@ -872,6 +893,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     // --------------------------------------------------------------- listener
 
     override fun onTrackChanged(track: com.lyricssync.app.media.Track?) {
+        // A new song starts a new timeline: never carry the old playhead across.
+        smooth.reset(0L)
         loadForCurrent()
         // A new song means a new cover and possibly a new session.
         mood?.attach()
@@ -887,17 +910,31 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     private fun onTick(positionMs: Long, durationMs: Long, playing: Boolean) {
         mood?.tick()
-        if (scrubbing) return
+        // The seek bar is held while the user drags it; the lyrics are not. They
+        // used to be skipped along with the bar, so the sheet froze mid-drag and
+        // stayed frozen if the drag ended without a stop event (an accidental
+        // back gesture, a stray touch) — the sheet then looked out of sync with
+        // the music for good. Only the bar is guarded now.
+        if (!scrubbing) {
+            seekBar.max = durationMs.toInt().coerceAtLeast(1)
+            seekBar.progress = positionMs.toInt()
+        }
         // Seconds only: the millisecond clock read like a debug readout.
         clockView.text = Lrc.clockReadable(positionMs)
         durationView.text = if (durationMs > 0) Lrc.clockReadable(durationMs) else "--:--"
-        // The view owns the binary-search lookup and the row springs.
+        // A sheet that could not be timed when it loaded gets one retry, now that
+        // the player knows how long the track is.
+        if (timingRetryPending && durationMs > 5_000L) {
+            timingRetryPending = false
+            loadForCurrent()
+            return
+        }
+        // Interpolate the tick, then let the view binary-search and spring from it.
+        smooth.onTick(positionMs, playing)
         syncView.setPosition(positionMs)
         // Lyric memories: count each line once, when it becomes the active one.
         val current = Lrc.indexAt(lines, positionMs)
         if (current >= 0 && current != memoryIndex) rememberLine(current)
-        seekBar.max = durationMs.toInt().coerceAtLeast(1)
-        seekBar.progress = positionMs.toInt()
         findViewById<ImageButton>(R.id.btnPlay).setImageResource(
             if (playing) R.drawable.ic_pause else R.drawable.ic_play
         )

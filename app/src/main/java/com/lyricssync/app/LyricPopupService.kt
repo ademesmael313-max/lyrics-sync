@@ -63,6 +63,9 @@ class LyricPopupService : Service(), PlayerController.Listener {
 
     /** Which track the accent was derived from, so the cover loads once. */
     private var lastAccentKey: String? = null
+
+    /** Set when the lyrics loaded before the player knew the track length. */
+    private var timingRetryPending = false
     private lateinit var titleView: TextView
     private lateinit var artistView: TextView
     private lateinit var spinner: ProgressBar
@@ -444,6 +447,11 @@ class LyricPopupService : Service(), PlayerController.Listener {
         }
         val position = player.positionMs
         val duration = player.durationMs
+        if (timingRetryPending && duration > 5_000L) {
+            timingRetryPending = false
+            refreshLyrics()
+            return
+        }
         linesView.setPlayhead(position)
         // The bloom and the live dot follow the music. Cheap: a float each.
         val energy = if (prefs.moodEngine) (moodEngine?.energy ?: computedEnergy()) else computedEnergy()
@@ -455,6 +463,11 @@ class LyricPopupService : Service(), PlayerController.Listener {
         if (index != activeIndex) {
             activeIndex = index
             linesView.setContent(lines, index)
+        }
+        // Untimed and no length to estimate from (yet): say so on the card rather
+        // than leaving the first line pinned while the song plays on.
+        if (index < 0 && lines.isNotEmpty() && lines.none { it.isTimed }) {
+            linesView.setBadge("untimed")
         }
     }
 
@@ -549,6 +562,9 @@ class LyricPopupService : Service(), PlayerController.Listener {
         }
         val duration = player.durationMs.takeIf { it > 0L } ?: track.durationMs
         val prepared = LyricsSync.prepare(loaded.first, duration, prefs.estimateTiming)
+        // Same retry as the sheet: no length yet means the estimate was skipped.
+        timingRetryPending = duration <= 0L && loaded.first.isNotEmpty() &&
+            prepared.lines.any { !it.isTimed }
         return prepared.lines to LyricsSync.label(loaded.second, prepared)
     }
 
