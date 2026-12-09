@@ -59,23 +59,17 @@ class SpotifyLyricsView @JvmOverloads constructor(
     /** Mood engine: the active line is tinted toward this colour (null = white). */
     private var emphasisColor: Int? = null
 
-    /**
-     * Lyric memories: lines that have been sung through before, shown as a small
-     * "Played here before ×N" pill on the active row. Empty by default, so screens
-     * that do not feed it pay nothing.
-     */
-    private var memories: Map<Int, Int> = emptyMap()
-    private var memoryFont = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    private val memoryPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val memoryPill = Paint(Paint.ANTI_ALIAS_FLAG)
 
     /** Ends a quote selection when the user taps empty space in the sheet. */
     var onSelectionDismissed: (() -> Unit)? = null
 
-    fun setMemories(counts: Map<Int, Int>) {
-        memories = counts
-        invalidate()
-    }
+    /**
+     * Kept as a no-op so callers do not break: the per-line play counter that used
+     * to be drawn over the lyrics was removed on request. The lyric-memory *photo*
+     * is a separate feature and still works.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun setMemories(counts: Map<Int, Int>) = Unit
 
     /**
      * Sets the colour the active line is drawn in (mood recolor). Passing null goes
@@ -259,11 +253,22 @@ class SpotifyLyricsView @JvmOverloads constructor(
      * Safe to call on every progress tick.
      */
     fun setPosition(positionMs: Long) {
-        playheadMs = positionMs
+        // A tick from the player is the truth. If the animated playhead has drifted
+        // far from it (a stale clock, a screen opened mid-song), take the reported
+        // value so the sheet cannot lag behind the audio.
+        val jump = abs(positionMs - playheadMs) > STALE_JUMP_MS
+        if (jump) playheadMs = positionMs
         if (lines.isEmpty()) return
-        val index = activeIndexAt(positionMs)
+        val index = activeIndexAt(playheadMs)
         if (index != activeIndex) {
-            activeIndex = index
+            // A big jump is a seek or a fresh screen: land on the line instead of
+            // gliding through twenty rows to reach it.
+            if (jump && autoFollow) {
+                activeIndex = index
+                jumpTo(index)
+            } else {
+                activeIndex = index
+            }
             if (autoFollow) ensureFrames()
         }
         if (needsFrames()) ensureFrames()
@@ -275,6 +280,9 @@ class SpotifyLyricsView @JvmOverloads constructor(
      * quarter-second late, and anything drawn from the playhead runs smoothly.
      */
     var clock: ((Long) -> Long)? = null
+
+    /** A line index requested before the view had a chance to measure its rows. */
+    private var pendingJump: Int? = null
 
     /** Advances the sheet by the smooth clock; called from the frame loop. */
     private fun stepPlayhead() {
@@ -349,6 +357,10 @@ class SpotifyLyricsView @JvmOverloads constructor(
     /** Jumps the sheet to [index] without animating (used after a seek). */
     fun jumpTo(index: Int) {
         if (index !in lines.indices) return
+        // Nothing is measured yet on a freshly inflated view; leave the request
+        // pending so onSizeChanged can honour it once the rows exist.
+        pendingJump = index
+        if (rowTop.size != lines.size || width == 0) return
         activeIndex = index
         scrollY = -rowTop[index]
         scrollVelocity = 0f
@@ -631,13 +643,6 @@ class SpotifyLyricsView @JvmOverloads constructor(
                 )
             }
 
-            // Memory pill for a line that has been heard before. Drawn before the
-            // words so the text always wins the pixel.
-            val memoryCount = memories[index]
-            if (memoryCount != null && memoryCount >= com.lyricssync.app.player.LyricMemory.MIN_SHOWS) {
-                drawMemoryPill(canvas, index, left, top, available, size)
-            }
-
             val raw = lines[index].text
             // An empty line is an instrumental beat: draw the three-dot mark, with
             // the played-through portion filled, instead of leaving a blank row.
@@ -705,53 +710,6 @@ class SpotifyLyricsView @JvmOverloads constructor(
         return if (nextStart > startMs) nextStart else startMs + 12_000L
     }
 
-    /**
-     * A small "Played here before ×N" pill under a remembered row: hairline capsule,
-     * a clock glyph and the count. Drawn under the words so the text stays crisp.
-     */
-    private fun drawMemoryPill(
-        canvas: Canvas,
-        index: Int,
-        left: Float,
-        top: Float,
-        available: Float,
-        activeSize: Float
-    ) {
-        val count = memories[index] ?: return
-        val label = "Played here before \u00D7$count"
-        memoryPaint.typeface = memoryFont
-        memoryPaint.textSize = activeSize * 0.28f
-        memoryPaint.color = 0xFFCBD3E4.toInt()
-        memoryPaint.style = Paint.Style.FILL
-        val textWidth = memoryPaint.measureText(label)
-        val h = memoryPaint.textSize * 1.75f
-        val pad = h * 0.46f
-        val clockSize = h * 0.30f
-        val width = pad + clockSize * 2f + pad * 0.6f + textWidth + pad
-        val pillTop = top + rowHeight.getOrElse(index) { h } - h - dp(4f)
-        val pillLeft = left + dp(2f)
-        if (pillLeft + width > left + available) return
-        memoryPill.style = Paint.Style.FILL
-        memoryPill.color = 0x26FFFFFF
-        val rect = android.graphics.RectF(pillLeft, pillTop, pillLeft + width, pillTop + h)
-        canvas.drawRoundRect(rect, h / 2f, h / 2f, memoryPill)
-        memoryPill.style = Paint.Style.STROKE
-        memoryPill.strokeWidth = dp(0.7f)
-        memoryPill.color = 0x3DFFFFFF
-        canvas.drawRoundRect(rect, h / 2f, h / 2f, memoryPill)
-        // Clock glyph.
-        val cx = rect.left + pad + clockSize
-        val cy = rect.centerY()
-        memoryPaint.style = Paint.Style.STROKE
-        memoryPaint.strokeWidth = dp(1.05f)
-        canvas.drawCircle(cx, cy, clockSize, memoryPaint)
-        canvas.drawLine(cx, cy, cx, cy - clockSize * 0.55f, memoryPaint)
-        canvas.drawLine(cx, cy, cx + clockSize * 0.5f, cy, memoryPaint)
-        memoryPaint.style = Paint.Style.FILL
-        val baseline = cy - (memoryPaint.ascent() + memoryPaint.descent()) / 2f
-        canvas.drawText(label, cx + clockSize + pad * 0.7f, baseline, memoryPaint)
-    }
-
     /** First line with a timestamp, if any. */
     private fun firstTimedStart(): Long? =
         lines.firstOrNull { it.isTimed && it.text.isNotBlank() }?.startMs
@@ -804,6 +762,13 @@ class SpotifyLyricsView @JvmOverloads constructor(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         remeasureRows()
+        // A jump requested before the first layout is applied here, otherwise the
+        // sheet opened on line 1 and only caught up on the next tick.
+        val target = pendingJump
+        if (target != null && target in lines.indices && rowTop.size == lines.size) {
+            pendingJump = null
+            jumpTo(target)
+        }
     }
 
     override fun onAttachedToWindow() {
@@ -856,6 +821,12 @@ class SpotifyLyricsView @JvmOverloads constructor(
     private companion object {
         /** A story card holds at most four lines. */
         const val MAX_QUOTE_LINES = 4
+
+        /**
+         * A reported position this far from the drawn playhead is a seek or a fresh
+         * screen, not jitter: take it and snap the scroll instead of gliding.
+         */
+        const val STALE_JUMP_MS = 700L
 
         /** Words too common to be a hook. */
         val STOPWORDS = setOf(

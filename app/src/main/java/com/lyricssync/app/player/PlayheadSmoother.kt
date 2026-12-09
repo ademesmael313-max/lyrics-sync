@@ -85,6 +85,23 @@ class PlayheadSmoother {
     }
 
     /** Drops all state, for a new track or a stopped player. */
+    /**
+     * Seeds the clock with where the song actually is *right now*.
+     *
+     * [reset] alone leaves [playing] at whatever the last tick said, and a screen
+     * opened while paused never receives a tick at all — the smoother then sat at
+     * 0 ms with `playing` stuck on, and the lyrics ran from the start of the song
+     * regardless of the audio. This sets both halves of the state from the player.
+     */
+    fun sync(positionMs: Long, isPlaying: Boolean) {
+        this.positionMs = positionMs
+        reportedMs = positionMs
+        reportedAtMs = SystemClock.uptimeMillis()
+        lastFrameMs = 0L
+        fresh = true
+        playing = isPlaying
+    }
+
     fun reset(positionMs: Long) {
         this.positionMs = positionMs
         reportedMs = positionMs

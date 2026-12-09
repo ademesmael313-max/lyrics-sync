@@ -55,10 +55,18 @@ class MemoryChip @JvmOverloads constructor(
      * Shows "Played here before ×N" for a line. [count] below
      * [LyricMemory.MIN_SHOWS] clears the pill: a first listen is not a memory.
      */
+    /**
+     * The "Played here before ×N" pill is gone: a play counter stamped over the
+     * lyrics is noise during the one activity the screen exists for. The lyric-memory
+     * *photo* (below) is unaffected — that is a memory of a moment, not a tally.
+     * The method stays so existing callers do not need to change; it simply clears.
+     */
     fun setMemory(count: Int) {
-        label = if (count >= LyricMemory.MIN_SHOWS) "Played here before ×$count" else null
-        requestLayout()
-        invalidate()
+        if (label != null) {
+            label = null
+            requestLayout()
+            invalidate()
+        }
     }
 
     /** Pins a memory photo; null removes the chip. */

@@ -140,6 +140,11 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         applyBackdrop()
         renderControls()
         loadForCurrent()
+        // The smoother used to start at 0 and stay there until the first progress
+        // tick — and a paused song never sends one — so the lyrics always ran from
+        // the top of the song. Seed it from where the audio actually is, and retry
+        // on the next frames until the sheet has measured itself.
+        seedPlayhead()
         if (intent?.getBooleanExtra(EXTRA_FIND, false) == true) fetchOnline(manual = true)
         if (intent?.getBooleanExtra(EXTRA_EDIT, false) == true) editFullSheet()
     }
@@ -385,7 +390,12 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
                     player.seekTo(progress.toLong())
-                    syncView.jumpTo(Lrc.indexAt(lines, progress.toLong()))
+                    // The smoother has to hear about the jump too, or its
+                    // interpolation keeps running from the old position until the
+                    // next tick — which is exactly the "it does not sync" symptom.
+                    smooth.reset(progress.toLong())
+                    syncView.setPosition(progress.toLong())
+                    syncView.jumpTo(Lrc.indexAt(lines, progress.toLong() + songOffsetMs))
                 }
             }
 
@@ -398,7 +408,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             if (timeMs >= 0L) {
                 player.seekTo(timeMs)
                 smooth.reset(timeMs)
-                syncView.jumpTo(Lrc.indexAt(lines, timeMs))
+                syncView.setPosition(timeMs)
+                syncView.jumpTo(Lrc.indexAt(lines, timeMs + songOffsetMs))
             }
         }
         // Long-press now starts a quote selection (1–4 lines) instead of
@@ -453,6 +464,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         Artwork.load(this, track, 240) { bitmap -> if (bitmap != null) artView.setImageBitmap(bitmap) }
         renderControls()
         onTick(player.positionMs, player.durationMs, player.isPlaying)
+        seedPlayhead()
         // No local lyrics at all: fetch automatically when the user opted in.
         if (lines.isEmpty() && prefs.onlineLyrics) fetchOnline(manual = false)
     }
@@ -708,6 +720,26 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             if (lines.isNotEmpty() && stamped < lines.size) {
                 append(" · ").append(stamped).append("/").append(lines.size).append(" timed")
             }
+        }
+    }
+
+    /**
+     * Points the sheet at the audio's real position. Called when the screen opens,
+     * on a track change, and from the first real tick, so a sheet opened mid-song
+     * lands on the right line instead of line one.
+     */
+    private fun seedPlayhead(attempt: Int = 0) {
+        val position = player.positionMs
+        smooth.sync(position, player.isPlaying)
+        val index = Lrc.indexAt(lines, position + songOffsetMs)
+        if (lines.isNotEmpty() && index >= 0) {
+            syncView.setPosition(position)
+            syncView.jumpTo(index)
+        }
+        // The rows may not be measured on the very first pass; try again next frame
+        // rather than giving up and letting the sheet sit at the top.
+        if (attempt < SEED_RETRIES && (lines.isEmpty() || position == 0L)) {
+            syncView.postDelayed({ seedPlayhead(attempt + 1) }, 90L)
         }
     }
 
@@ -1028,6 +1060,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
         /** Opened straight into the lyric editor (used by Song info → Edit tags). */
         const val EXTRA_EDIT = "edit_lyrics"
+
+        /** How many frames to keep trying to seed the playhead before the rows exist. */
+        private const val SEED_RETRIES = 6
         private const val REQ_IMPORT = 3001
         private const val REQ_EXPORT = 3002
     }
