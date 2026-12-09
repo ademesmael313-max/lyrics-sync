@@ -19,6 +19,7 @@ import com.lyricssync.app.storage.Prefs
 import com.lyricssync.app.ui.Artwork
 import com.lyricssync.app.ui.ArtworkSheet
 import com.lyricssync.app.ui.ColorPalette
+import com.lyricssync.app.ui.DragLayout
 import com.lyricssync.app.ui.Equalizer
 import com.lyricssync.app.ui.Motion
 import com.lyricssync.app.ui.QueueSheet
@@ -65,6 +66,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
     /** True when this screen was reached by swiping the mini player up. */
     private var openedBySwipe = false
+
+    /** True once a downward drag has started closing the sheet. */
+    private var dismissByDrag = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -139,6 +143,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         findViewById<View>(R.id.nowPlayingRoot).postDelayed({ bindMood() }, 80L)
 
         findViewById<View>(R.id.npCollapse).setOnClickListener { finish() }
+        attachSheetSwipe()
         findViewById<View>(R.id.npOverflow).setOnClickListener { current()?.let { showOptions(it) } }
         findViewById<View>(R.id.npArt).setOnClickListener { current()?.let { showCoverActions(it) } }
         findViewById<View>(R.id.npArt).setOnLongClickListener {
@@ -289,6 +294,49 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
                     false
                 }
                 else -> false
+            }
+        }
+    }
+
+    /**
+     * Drag the sheet down to close it.
+     *
+     * The screen had no downward gesture at all: it could be entered by swiping the
+     * mini player up, but the only way back was the small collapse chevron, which is
+     * what made the whole page feel stuck. This is attached to the [DragLayout] host
+     * rather than to the ScrollView, so the drag is only claimed once the page is
+     * already scrolled to the top — otherwise the gesture is the page scrolling,
+     * which is what a finger moving down on the middle of a scrolled page means.
+     *
+     * Past [SHEET_DISMISS_DP] it closes; short of that it springs back, with the
+     * sheet dimming as it descends so the gesture shows where it is going. Closing
+     * this way always plays the collapse animation, since the user has just dragged
+     * downwards and the transition should continue in that direction.
+     */
+    private fun attachSheetSwipe() {
+        val density = resources.displayMetrics.density
+        val threshold = SHEET_DISMISS_DP * density
+        val scroll = findViewById<android.widget.ScrollView>(R.id.npScroll)
+        val root = findViewById<View>(R.id.nowPlayingRoot)
+        val host = findViewById<DragLayout>(R.id.npDragHost)
+        host.direction = DragLayout.DOWN
+        host.canStart = { !scroll.canScrollVertically(-1) }
+        host.onDrag = { dy ->
+            val traveled = dy.coerceAtLeast(0f)
+            root.translationY = traveled
+            root.alpha = 1f - 0.35f * (traveled / threshold).coerceIn(0f, 1f)
+        }
+        host.onRelease = { dy ->
+            if (dy > threshold) {
+                root.animate().translationY(root.height.toFloat())
+                    .alpha(0f).setDuration(160L).start()
+                dismissByDrag = true
+                finish()
+            } else {
+                root.animate().translationY(0f).alpha(1f)
+                    .setDuration(240L)
+                    .setInterpolator(android.view.animation.OvershootInterpolator(1.4f))
+                    .start()
             }
         }
     }
@@ -665,7 +713,11 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
      */
     override fun finish() {
         super.finish()
-        if (openedBySwipe) overridePendingTransition(R.anim.stay_put, R.anim.slide_down_out)
+        // A downward drag closed the sheet, so it should leave downwards too, whether
+        // it was opened by a swipe or by tapping the cover.
+        if (openedBySwipe || dismissByDrag) {
+            overridePendingTransition(R.anim.stay_put, R.anim.slide_down_out)
+        }
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
@@ -673,6 +725,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     companion object {
         /** Set when the screen is opened by swiping the mini player up. */
         const val EXTRA_SWIPED = "swiped"
+
+        /** How far a downward drag must travel before the sheet closes. */
+        private const val SHEET_DISMISS_DP = 110f
 
         /** How much larger than its frame the cover is drawn, to allow a drift. */
         private const val PARALLAX_SCALE = 1.06f
