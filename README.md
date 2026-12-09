@@ -441,6 +441,33 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## The Now Playing action row, cleaned up (3.11.4)
+
+The row of small buttons under the artwork read as messy, and it was right: it had
+**five** buttons and a spacer, and *two of them opened a menu* — a round "info" glyph
+and a vertical-dots glyph, each wired to a slightly different sheet. Two different
+glyphs for one job is the mess; the spacer then pushed the rest to the edges so the
+icons sat in two clumps with a hole in the middle.
+
+Now it is **four buttons of equal weight**, each taking an equal share of the width:
+**Queue · Volume · Equalizer · ⋮**. There is no spacer, so the row is balanced rather
+than edge-aligned.
+
+- **Info and More are one button.** Its menu opens with *Song info*, then *Add to
+  queue*, then *More actions* (sleep timer, tags, playlist, delete…) — the three
+  things the two old buttons and the separate `+` used to offer, in one place.
+- **The volume button got its own glyph.** It was drawing a cropped **volume-up
+  speaker**: the path started at `x=7` instead of `x=3`, so it was 14 units wide
+  beside neighbours of 16–20, and it was centred at **14, not 12** — two density-
+  independent pixels right of every other icon in the row. That single misalignment
+  is most of why the row looked wrong. It is now the standard speaker path
+  (`x 3..21`, centred exactly on `12,12`), and the button in the row uses a
+  **slider** glyph instead, so it no longer repeats a speaker that sits next to a
+  transport row and reads like "mute".
+
+Every icon in the row was re-measured against its 24-unit viewport: the five that
+remain are all centred on `12,12`.
+
 ## The volume control, rebuilt (3.11.3)
 
 It used to be an `AlertDialog` with a stock `SeekBar` dropped inside it — a blue-grey
