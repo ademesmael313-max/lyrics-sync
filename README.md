@@ -365,6 +365,34 @@ instead of one input over a list.
 - Recent searches persist in SharedPreferences (max 8, de-duplicated
   case-insensitively) and are recorded on tap-to-play and on the IME search key.
 
+## Equalizer animation
+
+The equalizer is ten sliders, so the animation budget went into the graph, not the
+chrome.
+
+- **A live curve** (`ui/EqCurveView.kt`) sits above the towers and draws exactly
+  what the sliders show, as a Catmull-Rom spline rather than a polyline — a flow
+  line, not a bar chart. It is filled to the 0 dB line, so boosts rise above it and
+  cuts hang below.
+- **The colour comes from the shape.** A gain-weighted centroid over the ten bands
+  decides how warm or cool the gradient is: a bass-heavy curve runs amber → rose, a
+  treble-heavy one teal → violet, and both are pulled slightly towards the theme
+  accent. The blend is interpolated over ~380 ms, so the colour *drifts* as you
+  drag instead of flipping at a threshold. Flat sits neutral.
+- **A travelling dot** parks on the loudest band, easing to its new home whenever
+  the curve changes, with a halo that breathes on a 1.9 s cycle — the graph is never
+  still, even when you are not touching it.
+- **Dragging is exact, presets are smooth.** A finger on a tower calls
+  `snapTo()` so the line tracks the sound with no lag; tapping a preset eases all
+  ten bands *and* the curve over 460 ms.
+- **The Room knobs sweep.** Opening the Room page turns bass, surround and balance
+  to their saved positions over 520 ms with a staggered 90 ms offset and a slight
+  overshoot, like a detented knob settling. The sweep is cosmetic — a `roomSweeping`
+  guard stops the intermediate values reaching the engine, so the bass does not
+  wobble on its way to where it already was.
+- Opening the screen rises the content in and then animates the towers and the
+  curve up from flat, so the saved curve is *drawn* in front of you.
+
 ## Now Playing
 
 Redesigned as a streaming player: one scroll column, a bigger cover, and the

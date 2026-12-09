@@ -27,6 +27,7 @@ import com.lyricssync.app.player.EqEngine
 import com.lyricssync.app.player.PlayerController
 import com.lyricssync.app.storage.Prefs
 import com.lyricssync.app.ui.EqBandSlider
+import com.lyricssync.app.ui.EqCurveView
 import com.lyricssync.app.ui.EqKnob
 import com.lyricssync.app.ui.Motion
 import com.lyricssync.app.ui.Theme
@@ -62,6 +63,7 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
     private lateinit var tabRoom: TextView
 
     private lateinit var bandsRow: LinearLayout
+    private lateinit var curveView: EqCurveView
     private lateinit var presetsRow: LinearLayout
     private lateinit var deviceName: TextView
     private lateinit var enableSwitch: Switch
@@ -92,6 +94,13 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
     /** Which page the Bands/Room switch is showing, for the slide direction. */
     private var pageIndex = 0
 
+    /**
+     * True while the Room knobs are sweeping to their saved positions. The sweep
+     * is cosmetic — without this the engine would be fed every intermediate value
+     * and the bass would audibly wobble on the way to where it already was.
+     */
+    private var roomSweeping = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         player = PlayerController.get(this)
@@ -106,7 +115,10 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
         Theme.enter(this, findViewById(android.R.id.content), riseDp = 6f)
         // The towers rise to the saved curve once, so the screen assembles
         // itself instead of appearing fully drawn.
-        findViewById<View>(android.R.id.content).post { animateBands(List(EqEngine.BANDS.size) { 0f }) }
+        findViewById<View>(android.R.id.content).post {
+            animateBands(List(EqEngine.BANDS.size) { 0f })
+            curveView.setGains(EqEngine.curveCopy, animate = true, durationMs = 720L)
+        }
     }
 
     override fun onDestroy() {
@@ -195,6 +207,25 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
             setPadding(dp(2), dp(8), dp(2), 0)
         }
         page.addView(clipBadge)
+
+        // The curve above the towers: it draws whatever the towers are showing,
+        // recolours with the shape of the band curve, and carries a travelling
+        // dot on the loudest band.
+        curveView = EqCurveView(this).apply {
+            minDb = EqEngine.UI_MIN_DB
+            maxDb = EqEngine.UI_MAX_DB
+            accentColor = colors.accent
+            lineColor = colors.textPrimary
+            gridColor = Theme.withAlpha(colors.textPrimary, 0x1E)
+            setGains(EqEngine.curveCopy, animate = false)
+        }
+        page.addView(
+            curveView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(54)
+            ).apply { topMargin = dp(4) }
+        )
 
         bandsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         buildBandTowers()
@@ -379,6 +410,9 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun onBandChanged(index: Int, db: Float) {
+        // The graph tracks the finger exactly while dragging; the engine call
+        // below is what actually changes the sound.
+        curveView.snapTo(FloatArray(bandSliders.size) { bandSliders[it].valueDb })
         val gain = bandGains.getOrNull(index)
         gain?.text = formatDb(db)
         gain?.setTextColor(if (db == 0f) colors.textSecondary else colors.accent)
@@ -404,6 +438,8 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
         if (prefs.eqAutoHeadroom) EqEngine.applyAutoHeadroom()
         syncCurveUi()
         animateBands(before)
+        // The same sweep, drawn: the curve eases across rather than jumping.
+        curveView.setGains(EqEngine.curveCopy, animate = true, durationMs = 460L)
         buildChips()
     }
 
@@ -445,7 +481,7 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
         bassValue = label("${(bassKnob.value * 100).roundToInt()}%", 13f, colors.textPrimary)
         bassKnob.onValueChanged = { value ->
             bassValue.text = "${(value * 100).roundToInt()}%"
-            if (!syncing) {
+            if (!syncing && !roomSweeping) {
                 EqEngine.setBass((value * 1000).roundToInt())
                 if (!EqEngine.enabled) enableSwitch.isChecked = true
                 // Bass adds level, so the headroom trim and the clip warning move with it.
@@ -464,7 +500,7 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
         surroundValue = label("${(surroundKnob.value * 100).roundToInt()}%", 13f, colors.textPrimary)
         surroundKnob.onValueChanged = { value ->
             surroundValue.text = "${(value * 100).roundToInt()}%"
-            if (!syncing) {
+            if (!syncing && !roomSweeping) {
                 EqEngine.setSurround((value * 1000).roundToInt())
                 if (!EqEngine.enabled) enableSwitch.isChecked = true
                 if (prefs.eqAutoHeadroom) refreshPreampUi()
@@ -552,7 +588,7 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
         }
         balanceKnob.onValueChanged = { value ->
             balanceValue.text = balanceLabel(value)
-            if (!syncing) {
+            if (!syncing && !roomSweeping) {
                 val pan = (value - 0.5f) * 2f
                 prefs.eqBalance = pan
                 player.setBalance(pan)
@@ -761,14 +797,31 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
         refreshClip()
     }
 
-    private fun syncRoomUi() {
+    /**
+     * @param sweep turn the knobs to their saved positions instead of snapping,
+     * used when the Room page is opened so the scale settles in front of you.
+     */
+    private fun syncRoomUi(sweep: Boolean = false) {
         syncing = true
         headroomSwitch.isChecked = prefs.eqAutoHeadroom
-        bassKnob.value = EqEngine.bass / 1000f
+        val bass = EqEngine.bass / 1000f
+        val surround = EqEngine.surround / 1000f
+        val balance = (prefs.eqBalance + 1f) / 2f
+        if (sweep) {
+            // Slight stagger so the three knobs do not move as one rigid block.
+            roomSweeping = true
+            bassKnob.sweepTo(bass, 520L, 40L)
+            surroundKnob.sweepTo(surround, 520L, 130L)
+            balanceKnob.sweepTo(balance, 520L, 220L)
+            // 220 ms delay + 520 ms sweep, rounded up.
+            bassKnob.postDelayed({ roomSweeping = false }, 820L)
+        } else {
+            bassKnob.value = bass
+            surroundKnob.value = surround
+            balanceKnob.value = balance
+        }
         bassValue.text = "${(EqEngine.bass / 10f).roundToInt()}%"
-        surroundKnob.value = EqEngine.surround / 1000f
         surroundValue.text = "${(EqEngine.surround / 10f).roundToInt()}%"
-        balanceKnob.value = (prefs.eqBalance + 1f) / 2f
         balanceValue.text = balanceLabel(balanceKnob.value)
         refreshSegments(stereoMono, if (EqEngine.monoEnabled) 1 else 0)
         volumeBar.progress = (prefs.volume * 100).roundToInt().coerceIn(0, 100)
@@ -824,6 +877,13 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
         next.alpha = 0f
         next.translationX = 26f * density * direction
         Motion.slideIn(next, 26f * density * direction, durationMs = 240L)
+        // Entering Room sweeps the knobs to their saved positions; entering Bands
+        // redraws the curve so the page arrives with the graph already moving.
+        if (index == 1) {
+            next.post { syncRoomUi(sweep = true) }
+        } else {
+            curveView.post { curveView.setGains(EqEngine.curveCopy, animate = true, durationMs = 420L) }
+        }
     }
 
     private fun paintTab(tab: TextView, selected: Boolean) {
