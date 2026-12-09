@@ -32,7 +32,19 @@ class QuoteFileProvider : ContentProvider() {
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
-    override fun getType(uri: Uri): String = "image/png"
+    /**
+     * The provider now serves PNG and PDF, so the type has to come from the name.
+     * Hard-coding "image/png" made every shared PDF claim to be an image, which made
+     * some receiving apps reject the attachment or render it as a broken picture.
+     */
+    override fun getType(uri: Uri): String {
+        val name = uri.lastPathSegment?.lowercase().orEmpty()
+        return when {
+            name.endsWith(".pdf") -> "application/pdf"
+            name.endsWith(".jpg") || name.endsWith(".jpeg") -> "image/jpeg"
+            else -> "image/png"
+        }
+    }
 
     override fun query(
         uri: Uri,
