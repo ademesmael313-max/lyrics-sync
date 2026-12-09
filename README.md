@@ -441,6 +441,30 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## The volume control, rebuilt (3.11.3)
+
+It used to be an `AlertDialog` with a stock `SeekBar` dropped inside it — a blue-grey
+system widget in a black box, with no sense of how loud "73" was.
+
+Now it is a glass card with a **vertical column that fills from the bottom**
+(`ui/VolumeSheet.kt`), so the amount of colour *is* the amount of volume:
+
+- The fill rises with a vertical gradient into the accent colour and carries a thin
+  white cap at the current level, which glows while your finger is on the column.
+- **The read-out counts** rather than snapping, and turns grey at silence.
+- **A mute button turns the column** to zero and back, with an overshoot and the
+  level animated — not a jump.
+- **Dragging anywhere on the column works**; you never have to find a thumb. A tick
+  is felt every 5%.
+- On release the fill **springs a hair past** where you left it and settles, so the
+  value reads as having clicked into place.
+- Pips at 25 / 50 / 75% make the level legible at a glance.
+- The card scales up out of nothing and the column fills from zero on open, so the
+  control demonstrates its own level before you touch it.
+
+Player volume is separate from the phone's own volume, and the caption on the card
+says so — that distinction is not obvious and was worth stating.
+
 ## Crash fixes and a real share sheet (3.11.2)
 
 **Tapping a setting closed the app.** `ui/SectionStickyHeader` — added with the

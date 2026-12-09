@@ -426,26 +426,18 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     }
 
     /** Small inline volume slider, muted/restored with a tap on the icon. */
+    /**
+     * Volume control: a glass card with a vertical filling column instead of the
+     * stock AlertDialog + SeekBar it used to be. The fill, the counting read-out,
+     * the mute pop and the settle on release all live in [VolumeSheet].
+     */
     private fun showVolume() {
-        var level = runCatching { prefs.volume }.getOrDefault(1f)
-        val bar = SeekBar(this).apply {
-            max = 100
-            progress = (level * 100).toInt()
-            setPadding(dp(24), dp(16), dp(24), dp(16))
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar, value: Int, fromUser: Boolean) {
-                    if (fromUser) {
-                        level = value / 100f
-                        player.setVolume(level)
-                    }
-                }
-                override fun onStartTrackingTouch(sb: SeekBar) {}
-                override fun onStopTrackingTouch(sb: SeekBar) {
-                    prefs.volume = level
-                }
-            })
-        }
-        AlertDialog.Builder(this).setTitle("Volume").setView(bar).setPositiveButton("Done", null).show()
+        com.lyricssync.app.ui.VolumeSheet.show(
+            this,
+            runCatching { prefs.volume }.getOrDefault(1f),
+            onChanged = { level -> player.setVolume(level) },
+            onCommitted = { level -> prefs.volume = level }
+        )
     }
 
     /** Song details: file, album, length, artwork source and lyric state. */
