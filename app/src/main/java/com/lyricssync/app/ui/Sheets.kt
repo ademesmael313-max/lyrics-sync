@@ -135,6 +135,8 @@ object QueueSheet {
             if (adapter == null) {
                 adapter = QueueAdapter(
                     onPlay = { index ->
+                        // Picking a queue row means starting that song.
+                        player.playFromStartNext()
                         player.jumpTo(index)
                     },
                     onRemove = { index ->

@@ -103,6 +103,7 @@ class SearchActivity : Activity() {
             val hit = lyricHits[track.uri]
             if (hit != null) {
                 PlaybackService.start(this)
+                player.playFromStartNext()
                 player.play(results, index, "Lyrics")
                 prefs.noteRecentQuery(lastQuery)
                 startActivity(
@@ -114,6 +115,7 @@ class SearchActivity : Activity() {
             }
             // One tap plays and drops back to the player, like a search should.
             PlaybackService.start(this)
+            player.playFromStartNext()
             player.play(results, index, "Search")
             prefs.noteRecentQuery(if (lastQuery.isBlank()) track.title else lastQuery)
             finish()

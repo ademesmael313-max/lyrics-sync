@@ -179,6 +179,11 @@ class Prefs(private val context: Context) {
         get() = prefs.getFloat(KEY_VOLUME, 1f)
         set(value) = prefs.edit().putFloat(KEY_VOLUME, value.coerceIn(0f, 1f)).apply()
 
+    /** Resume each song where it was left. Off means every song starts at the top. */
+    var resumePlayback: Boolean
+        get() = prefs.getBoolean("resume_playback", true)
+        set(value) = prefs.edit().putBoolean("resume_playback", value).apply()
+
     /** Fade the last few seconds out when the sleep timer expires, instead of cutting. */
     var sleepFadeOut: Boolean
         get() = prefs.getBoolean("sleep_fade_out", true)

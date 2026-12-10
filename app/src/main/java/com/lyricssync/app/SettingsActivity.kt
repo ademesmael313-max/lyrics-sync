@@ -300,6 +300,25 @@ class SettingsActivity : Activity() {
                 "next track drops in clean",
             prefs.djCrossfade
         ) { prefs.djCrossfade = it },
+        SettingRow.Section("Resume"),
+        SettingRow.Toggle(
+            "Resume where you left off",
+            "Songs start from the position you stopped at. Songs you have not " +
+                "reached 10 seconds into, or are within 5 seconds of finishing, start " +
+                "from the top",
+            prefs.resumePlayback
+        ) { prefs.resumePlayback = it },
+        // No Action row in SettingsAdapter: a Value row with an empty value reads
+        // as a button with a right-aligned caption, which is what this is.
+        SettingRow.Value(
+            "Forget resume points",
+            "",
+            "Clear every saved position; all songs start from the beginning"
+        ) {
+            com.lyricssync.app.player.PlayerController.get(this).resumePoints.clear()
+            render()
+            toast("Resume points cleared")
+        },
         SettingRow.Section("Sleep timer"),
         SettingRow.Toggle(
             "Fade out before stopping",

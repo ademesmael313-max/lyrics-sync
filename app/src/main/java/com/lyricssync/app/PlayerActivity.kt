@@ -733,6 +733,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private fun playFrom(list: List<Track>, index: Int, origin: String) {
         ensureService()
         if (player.queue.shuffleEnabled != prefs.shuffle) player.toggleShuffle()
+        // Tapping a row is "play this song", not "continue where I stopped".
+        player.playFromStartNext()
         player.play(list, index, origin)
         rememberQueue()
         openNowPlaying()
@@ -842,6 +844,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     private fun openNowPlaying(swiped: Boolean = false) {
         if (player.current() == null && tracks.isNotEmpty()) {
+            player.playFromStartNext()
             player.play(tracks, 0, "Songs")
         }
         startActivity(

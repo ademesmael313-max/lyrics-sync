@@ -44,7 +44,10 @@ object TrackSheet {
             .setTitle(track.title)
             .setItems(actions.toTypedArray()) { _, index ->
                 when (actions[index]) {
-                    "Play now" -> player.playTrack(track, listOf(track), "Song")
+                    "Play now" -> {
+                        player.playFromStartNext()
+                        player.playTrack(track, listOf(track), "Song")
+                    }
                     "Play next" -> { player.enqueueNext(listOf(track)); toast(activity, "Playing next") }
                     "Add to queue" -> { player.append(listOf(track)); toast(activity, "Added to queue") }
                     "Add to playlist…" -> addToPlaylist(activity, track, prefs)
