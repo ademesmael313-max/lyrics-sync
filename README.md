@@ -441,6 +441,35 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Find the songs you have twice (3.14.1)
+
+Nothing in the app looked for duplicates. A library scanned from two folders — `Music/`
+and a backup, or an album that was re-ripped — played doubles, and the only way to
+notice was spotting the same title while scrolling.
+
+**More → Duplicate songs** lists every song stored more than once, with each copy's
+folder, bitrate and size, the keeper marked, and one button at the bottom naming how
+many files it will delete. Nothing is removed without a confirmation that repeats the
+count.
+
+Matching (`media/Duplicates.kt`) is **conservative**, because a false positive offers to
+delete a song you only have one of. Copies must agree on all of:
+
+- **title**, after stripping case, punctuation and bracketed qualifiers — the
+  `(Remastered 2011)` suffix is exactly what makes a re-rip a duplicate;
+- **artist** — the same title by two artists is a cover, not a copy;
+- **length**, within 2 seconds — a VBR re-encode shifts the reported duration slightly,
+  while a live version is minutes away and stays separate.
+
+The keeper is the highest-bitrate copy, then the longest, then the largest file, then a
+tie-break on the URI. Two bugs in this came out of the tests: an apostrophe was
+normalised to a space so `Don't Stop Me Now` would never have matched `dont stop me
+now`, and without the URI tie-break two identical files compared equal and *which copy
+gets kept* depended on the order the library was read.
+
+Deletion reports what actually happened — files on a read-only card are counted and
+said out loud rather than silently skipped.
+
 ## Playlists you can actually edit (3.14.0)
 
 A playlist could be created, added to one song at a time, and deleted. Nothing else.

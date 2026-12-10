@@ -917,6 +917,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             "Scan library" to R.drawable.ic_rescan,
             "Your listening" to R.drawable.ic_heat,
             "Album artwork" to R.drawable.ic_artwork,
+            "Duplicate songs" to R.drawable.ic_queue,
             "Import audio" to R.drawable.ic_plus,
             "Settings" to R.drawable.ic_settings,
             "Help and info" to R.drawable.ic_help,
@@ -929,10 +930,13 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 2 -> { refreshLibrary(rescan = true); toast("Scanning your library…") }
                 3 -> startActivity(com.lyricssync.app.recap.RecapActivity.intent(this))
                 4 -> ArtworkSheet.show(this, tracks) { invalidateArt() }
-                5 -> launchImport()
-                6 -> startActivity(Intent(this, SettingsActivity::class.java))
-                7 -> startActivity(Intent(this, com.lyricssync.app.ui.HelpActivity::class.java))
-                8 -> {
+                5 -> com.lyricssync.app.ui.DuplicateSheet.open(this, tracks) {
+                    refreshLibrary(rescan = true)
+                }
+                6 -> launchImport()
+                7 -> startActivity(Intent(this, SettingsActivity::class.java))
+                8 -> startActivity(Intent(this, com.lyricssync.app.ui.HelpActivity::class.java))
+                9 -> {
                     player.pause()
                     PlaybackService.stop(this)
                     finish()
