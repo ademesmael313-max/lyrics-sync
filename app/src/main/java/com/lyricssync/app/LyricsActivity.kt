@@ -1021,6 +1021,10 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     private fun onTick(positionMs: Long, durationMs: Long, playing: Boolean) {
         mood?.tick()
+        // Tell the player when the *next* line starts, so the sleep timer's fade can
+        // end on a line instead of mid-word. Cheap: the array is already sorted.
+        player.lineBoundaryMs = lines.getOrNull(Lrc.indexAt(lines, positionMs + songOffsetMs) + 1)
+            ?.startMs?.minus(songOffsetMs) ?: -1L
         // The seek bar is held while the user drags it; the lyrics are not. They
         // used to be skipped along with the bar, so the sheet froze mid-drag and
         // stayed frozen if the drag ended without a stop event (an accidental

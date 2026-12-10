@@ -30,6 +30,9 @@ class PlayerController(private val context: Context) {
         fun onAudioSession(sessionId: Int) {}
     }
 
+    /** Restored settings, needed by the sleep timer's fade toggle. */
+    private val prefs = com.lyricssync.app.storage.Prefs(context)
+
     private val handlers = ArrayList<Listener>()
     private val main = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
@@ -51,7 +54,19 @@ class PlayerController(private val context: Context) {
      * timer armed from Settings was a different object with an empty callback
      * and never paused anything.
      */
-    val sleepTimer = SleepTimer { pause() }
+    val sleepTimer = SleepTimer(
+        onExpire = { pause() },
+        // The fade multiplies the output gain rather than calling setVolume directly,
+        // so it layers under ducking and the user's own volume instead of fighting them.
+        onFade = { level ->
+            fadeLevel = level.coerceIn(0f, 1f)
+            applyOutputGains()
+        },
+        // A line from the lyric sheet, when one is loaded: the fade ends on the line
+        // instead of mid-word. Null means the timer just fades on its own clock.
+        onLineBoundary = { lineBoundaryMs },
+        fadeEnabled = { prefs.sleepFadeOut }
+    )
 
     var isPlaying: Boolean = false
         private set
@@ -249,6 +264,16 @@ class PlayerController(private val context: Context) {
     private var balanceLevel = 0f
     private var duckFactor = 1f
 
+    /** Sleep-timer fade, 1 while awake. Kept apart from [volumeLevel] so it restores. */
+    private var fadeLevel = 1f
+
+    /**
+     * Where the next lyric line starts, in ms from the current track's beginning,
+     * or -1 when nothing is loaded. The lyric screen keeps this up to date so the
+     * sleep fade can end on a line rather than in the middle of a word.
+     */
+    var lineBoundaryMs: Long = -1L
+
     /** 0.5x – 2.0x, applied to every newly prepared player. */
     private var speedLevel = 1f
 
@@ -288,7 +313,7 @@ class PlayerController(private val context: Context) {
 
     /** Single place that turns volume, balance and ducking into the two gains. */
     private fun applyOutputGains() {
-        val base = volumeLevel * duckFactor
+        val base = volumeLevel * duckFactor * fadeLevel
         val left = base * (if (balanceLevel > 0f) 1f - balanceLevel else 1f)
         val right = base * (if (balanceLevel < 0f) 1f + balanceLevel else 1f)
         runCatching { player?.setVolume(left, right) }

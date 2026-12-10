@@ -441,6 +441,31 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## The sleep timer fades instead of cutting (3.12.1)
+
+The sleep timer called `pause()` and nothing else. Playback stopped mid-word, and
+you woke up never having heard the end of whatever was playing.
+
+Now expiring starts a **12-second fade** and pauses at the bottom of it. There is no
+label on screen and no button to press — it simply stops the way a song ends.
+
+- The fade **multiplies the player's own output gain** rather than calling
+  `setVolume`, so it layers underneath ducking and your volume setting instead of
+  overwriting them. Clearing the timer restores the level, so a cancelled fade never
+  leaves the player quiet.
+- When the lyric sheet is open it **ends on a line boundary**, within a ±3.5 s
+  window. That window is clamped on purpose: the aim is a graceful ending, not a
+  later bedtime.
+- **Song-count timers fade too** — the fade starts during the last song rather than
+  after it.
+- The curve is a cube root, which sounds like settling. A `1 - p²` curve was written
+  first and measured at **0.75 volume halfway through** — six seconds left and still
+  three quarters loud. The test caught it; the curve now reaches ~0.16 at halfway.
+- The sheet shows "Fading out…" while it runs instead of freezing at "in 0 min".
+
+`Settings → Sleep timer → Fade out before stopping` turns it off, read at expire time
+so the switch applies to the next timer rather than the next launch.
+
 ## Search by the words you remember (3.12.0)
 
 Search used to match a song's **title, artist, album and folder** — everything
