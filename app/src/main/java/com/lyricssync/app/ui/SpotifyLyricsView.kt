@@ -163,6 +163,27 @@ class SpotifyLyricsView @JvmOverloads constructor(
             invalidate()
         }
 
+    /**
+     * Flat, text-first rendering.
+     *
+     * With this on the sheet keeps its timing, its scroll, its tap-to-seek and its
+     * selection, and drops everything decorative: the rows no longer grow or spring
+     * in scale, the distance-from-centre fade goes, the canvas no longer turns the
+     * line in the middle, and the two cues (the pulsing "lyrics start in" capsule
+     * and the instrumental dots) are not drawn at all. The active row is a single
+     * calm accent colour, the rest are the same grey at the same size.
+     *
+     * It exists because the full-bleed, glowing, springing version reads as a
+     * presentation of the lyrics rather than the lyrics. A reader wants the words.
+     */
+    var plainStyle = false
+        set(value) {
+            if (field == value) return
+            field = value
+            remeasureRows()
+            invalidate()
+        }
+
     // --------------------------------------------------------------- scrolling
 
     /** Current vertical scroll offset in px (0 = first row at the anchor). */
@@ -503,8 +524,8 @@ class SpotifyLyricsView @JvmOverloads constructor(
         // screen is moving yet — otherwise a line change waits for the next tick.
         var moving = clock != null || scrollVelocity > 0.5f || !autoFollow
         // An instrumental row pulses, so keep the clock running over one.
-        if (!moving && activeIndex in lines.indices && lines[activeIndex].text.isBlank()) moving = true
-        if (startCueVisible()) moving = true
+        if (!plainStyle && !moving && activeIndex in lines.indices && lines[activeIndex].text.isBlank()) moving = true
+        if (!plainStyle && startCueVisible()) moving = true
         if (autoFollow && activeIndex in rowAnim.indices) {
             moving = moving || abs(rowAnim[activeIndex] - 1f) > 0.002f ||
                 abs(rowVelocity[activeIndex]) > 0.002f
@@ -620,7 +641,8 @@ class SpotifyLyricsView @JvmOverloads constructor(
 
         // Before the first sung line the sheet used to sit silent with no reason
         // given. A streaming player tells you why: the lyrics are about to start.
-        if (startCueVisible()) drawStartCue(canvas)
+        // The flat style does not explain itself; it just shows the words.
+        if (!plainStyle && startCueVisible()) drawStartCue(canvas)
         lastPositionMs = playheadMs
 
         for (index in lines.indices) {
@@ -653,16 +675,18 @@ class SpotifyLyricsView @JvmOverloads constructor(
                 }
             }
 
-            // Fade by distance from the centre so the sheet has depth.
+            // Fade by distance from the centre so the sheet has depth. The flat
+            // style has no depth: every row keeps the same brightness.
             val distance = abs((top + rowHeight[index] / 2f) - centre) / (height / 2f).coerceAtLeast(1f)
-            val dim = (1f - distance * 0.55f).coerceIn(0.35f, 1f)
+            val dim = if (plainStyle) 1f else (1f - distance * 0.55f).coerceIn(0.35f, 1f)
 
-            val scaleUp = 1f + 0.055f * anim
+            val scaleUp = if (plainStyle) 1f else 1f + 0.055f * anim
             val size = dp(textSizeSp) * scale * scaleUp
             val paint = if (anim > 0.5f) activePaint else idlePaint
             paint.textSize = size
             // Cross-fade colour: idle #60FFFFFF → active #FFFFFF via the spring value.
-            val alpha = ((0x60 + (0xFF - 0x60) * anim) * dim).roundToInt().coerceIn(0, 255)
+            val idleAlpha = if (plainStyle) 0x8A else 0x60
+            val alpha = ((idleAlpha + (0xFF - idleAlpha) * anim) * dim).roundToInt().coerceIn(0, 255)
             // Mood recolor: only the active row carries the tint, and it comes in
             // with the spring so a mood change reads as the line warming up.
             val tint = emphasisColor
@@ -696,7 +720,8 @@ class SpotifyLyricsView @JvmOverloads constructor(
             // An empty line is an instrumental beat: draw the three-dot mark, with
             // the played-through portion filled, instead of leaving a blank row.
             if (raw.isBlank()) {
-                drawUnsungDots(canvas, index, left, top, rowHeight[index], size, anim, dim)
+                // A verse break is just a gap in the flat style.
+                if (!plainStyle) drawUnsungDots(canvas, index, left, top, rowHeight[index], size, anim, dim)
                 continue
             }
 
@@ -707,7 +732,7 @@ class SpotifyLyricsView @JvmOverloads constructor(
             var baseline = top + (rowHeight[index] - blockHeight) / 2f + size * 0.74f
             canvas.save()
             // Scale from the row's left edge so wide lines never spill.
-            canvas.scale(scaleUp, scaleUp, left, top + rowHeight[index] / 2f)
+            if (!plainStyle) canvas.scale(scaleUp, scaleUp, left, top + rowHeight[index] / 2f)
             rows.forEach { row ->
                 canvas.drawText(row, left, baseline, paint)
                 baseline += lineHeight

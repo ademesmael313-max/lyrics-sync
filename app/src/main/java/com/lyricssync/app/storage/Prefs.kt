@@ -315,6 +315,70 @@ class Prefs(private val context: Context) {
         get() = prefs.getBoolean(KEY_ONLINE_LYRICS, false)
         set(value) = prefs.edit().putBoolean(KEY_ONLINE_LYRICS, value).apply()
 
+    // ------------------------------------------------------------ lyric style
+
+    /**
+     * Flat lyric sheet: plain left-aligned rows, one accent-coloured active line,
+     * no scaling, no distance fade, no animated start cue, no instrumental pulse.
+     * On by default — it is the sheet's look now, not an alternative mode.
+     */
+    var plainLyrics: Boolean
+        get() = prefs.getBoolean(KEY_PLAIN_LYRICS, true)
+        set(value) = prefs.edit().putBoolean(KEY_PLAIN_LYRICS, value).apply()
+
+    // ------------------------------------------------------ automatic lyrics
+
+    /**
+     * Fill in the lyrics of every song that has none, quietly, after the library
+     * loads. Needs [onlineLyrics] as well: the fill *is* an online lookup, just for
+     * more than one song, so it never fires behind a user who said no to the network.
+     */
+    var autoFillLyrics: Boolean
+        get() = prefs.getBoolean(KEY_AUTOFILL, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTOFILL, value).apply()
+
+    /** When the last automatic fill finished, so Settings can say something true. */
+    var lyricFillFinishedAt: Long
+        get() = prefs.getLong(KEY_AUTOFILL_DONE, 0L)
+        set(value) = prefs.edit().putLong(KEY_AUTOFILL_DONE, value).apply()
+
+    /** How many songs the last fill added lyrics for. */
+    var lyricFillLastSaved: Int
+        get() = prefs.getInt(KEY_AUTOFILL_SAVED, 0)
+        set(value) = prefs.edit().putInt(KEY_AUTOFILL_SAVED, value).apply()
+
+    /**
+     * `uri -> when the lookup failed`. A song nobody has lyrics for must not be
+     * re-requested on every launch, so a miss is remembered for a few days.
+     */
+    fun lyricFillFailures(): Map<String, Long> =
+        prefs.getStringSet(KEY_AUTOFILL_FAILS, emptySet()).orEmpty()
+            .mapNotNull { entry ->
+                val at = entry.lastIndexOf('\u001F')
+                if (at <= 0) null
+                else entry.substring(0, at) to (entry.substring(at + 1).toLongOrNull() ?: 0L)
+            }
+            .toMap()
+
+    fun noteLyricFillFailure(uri: String) {
+        val next = prefs.getStringSet(KEY_AUTOFILL_FAILS, emptySet()).orEmpty()
+            .filterNot { it.substringBefore('\u001F') == uri }
+            .toMutableSet()
+        next.add(uri + '\u001F' + System.currentTimeMillis())
+        // Bounded: a library of thousands should not grow a preference forever.
+        val trimmed = next.sortedByDescending { it.substringAfter('\u001F').toLongOrNull() ?: 0L }
+            .take(MAX_AUTOFILL_FAILS)
+            .toSet()
+        prefs.edit().putStringSet(KEY_AUTOFILL_FAILS, trimmed).apply()
+    }
+
+    fun clearLyricFillFailure(uri: String) {
+        val current = prefs.getStringSet(KEY_AUTOFILL_FAILS, emptySet()).orEmpty()
+        if (current.none { it.substringBefore('\u001F') == uri }) return
+        val next = current.filterNot { it.substringBefore('\u001F') == uri }.toSet()
+        prefs.edit().putStringSet(KEY_AUTOFILL_FAILS, next).apply()
+    }
+
     /** Keep the Musixmatch-style floating lyrics card over other apps. */
     var lyricPopup: Boolean
         get() = prefs.getBoolean(KEY_LYRIC_POPUP, false)
@@ -516,6 +580,14 @@ class Prefs(private val context: Context) {
         const val KEY_AUTO_ART = "auto_art"
         const val KEY_ONLINE_ART = "online_art"
         const val KEY_ONLINE_LYRICS = "online_lyrics"
+        const val KEY_PLAIN_LYRICS = "plain_lyrics"
+        const val KEY_AUTOFILL = "autofill_lyrics"
+        const val KEY_AUTOFILL_DONE = "autofill_done_at"
+        const val KEY_AUTOFILL_SAVED = "autofill_saved"
+        const val KEY_AUTOFILL_FAILS = "autofill_fails"
+
+        /** How many remembered lookup failures [lyricFillFailures] keeps. */
+        const val MAX_AUTOFILL_FAILS = 1500
         const val KEY_PAUSE_UNPLUG = "pause_unplug"
         const val KEY_DUCK = "duck_audio"
         const val KEY_SKIP_SECONDS = "skip_seconds"

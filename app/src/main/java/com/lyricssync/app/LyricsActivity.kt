@@ -135,6 +135,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                 ?.setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))?.start()
         }
         syncView.scale = prefs.lyricScale
+        syncView.plainStyle = prefs.plainLyrics
         bindMood()
         bindMemoryChip()
         applyBackdrop()
@@ -305,7 +306,10 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         val backdrop = findViewById<com.lyricssync.app.mood.MoodBackdrop>(R.id.syncMood)
         val badge = findViewById<com.lyricssync.app.mood.MoodBadge>(R.id.syncMoodBadge)
         val legend = findViewById<android.widget.LinearLayout>(R.id.syncMoodLegend)
-        val on = prefs.moodEngine
+        // The flat sheet has no living layer to drive: a mood glow behind plain
+        // text, and a tinted active line, is exactly the decoration the style
+        // removed. The setting is left alone so switching back restores it.
+        val on = prefs.moodEngine && !prefs.plainLyrics
         backdrop.visibility = if (on) View.VISIBLE else View.GONE
         badge.visibility = if (on) View.VISIBLE else View.GONE
         legend.visibility = if (on) View.VISIBLE else View.GONE
@@ -451,6 +455,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             syncView.setLines(emptyList())
             return
         }
+        syncView.plainStyle = prefs.plainLyrics
         titleView.text = prefs.displayTitle(track.uri, track.title)
         // Pick up whatever correction this song earned on a previous listen.
         songOffsetMs = prefs.lyricOffset(track.uri)
@@ -547,6 +552,15 @@ class LyricsActivity : Activity(), PlayerController.Listener {
      */
     private fun applyBackdrop() {
         val root = findViewById<View>(R.id.syncRootLayout)
+        if (prefs.plainLyrics) {
+            // Flat sheet: one solid surface colour. No blurred cover, no palette
+            // blooms behind the words, no scrim needed on top of them.
+            root.setBackgroundColor(Theme.colors(this).background)
+            findViewById<View>(R.id.syncWash)?.visibility = View.GONE
+            findViewById<View>(R.id.syncScrim)?.visibility = View.GONE
+            return
+        }
+        findViewById<View>(R.id.syncScrim)?.visibility = View.VISIBLE
         val preset = LyricOptionsSheet.backgroundDrawable(prefs)
         if (preset != null) {
             root.background = preset
@@ -612,6 +626,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             prefs,
             onChanged = {
                 syncView.scale = prefs.lyricScale
+                syncView.plainStyle = prefs.plainLyrics
+                applyBackdrop()
         bindMood()
         bindMemoryChip()
                 applyBackdrop()

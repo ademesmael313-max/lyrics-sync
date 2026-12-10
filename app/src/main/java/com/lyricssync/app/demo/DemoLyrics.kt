@@ -94,4 +94,10 @@ object DemoLyrics {
         if (!DemoContent.isDemo(track)) return null
         return byTitle[track.title]
     }
+
+    /**
+     * Titles that already have written lyrics. The automatic fill uses this to skip
+     * a demo song instead of spending a request on lyrics the app ships with.
+     */
+    val writtenTitles: Set<String> get() = byTitle.keys
 }
