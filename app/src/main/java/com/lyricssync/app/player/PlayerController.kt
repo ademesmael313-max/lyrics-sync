@@ -30,6 +30,12 @@ class PlayerController(private val context: Context) {
         fun onAudioSession(sessionId: Int) {}
     }
 
+    /** Where you were in each song, so a long album is resumable. */
+    val resumePoints = ResumePoints(context)
+
+    /** Set by the screens that mean "start this from the top", consumed on load. */
+    private var playFromStart = false
+
     /** Restored settings, needed by the sleep timer's fade toggle. */
     private val prefs = com.lyricssync.app.storage.Prefs(context)
 
@@ -255,6 +261,49 @@ class PlayerController(private val context: Context) {
         notifyProgress()
     }
 
+    /**
+     * Starts the next load of the current track from the beginning.
+     *
+     * Used by the places where tapping a song clearly means "play it", not "continue
+     * it" — a search result, a queue row, a playlist entry.
+     */
+    fun playFromStartNext() {
+        playFromStart = true
+    }
+
+    /** Resumes if there is a saved position worth using. */
+    private fun consumeResume(track: Track, mp: MediaPlayer) {
+        val forceTop = playFromStart
+        playFromStart = false
+        if (forceTop || !prefs.resumePlayback) return
+        val saved = resumePoints.position(track.uri)
+        val duration = runCatching { mp.duration.toLong() }.getOrDefault(0L)
+        if (!ResumePoints.isWorthResuming(saved, duration)) return
+        runCatching { mp.seekTo(saved.toInt()) }
+    }
+
+    /**
+     * Remembers the position of the current track while it plays.
+     *
+     * Called from the ticker, which already runs four times a second, rather than
+     * writing on every progress event from every screen: the store is shared
+     * preferences, and a write per frame would be absurd. Throttled to
+     * [RESUME_WRITE_MS].
+     */
+    private fun recordResumePoint() {
+        if (!prefs.resumePlayback) return
+        val track = current() ?: return
+        if (virtualMode) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastResumeWrite < RESUME_WRITE_MS) return
+        lastResumeWrite = now
+        val position = positionMs
+        val duration = durationMs
+        resumePoints.save(track.uri, position, duration)
+    }
+
+    private var lastResumeWrite = 0L
+
     /** The next [limit] tracks in play order; see [Queue.upcoming]. */
     fun upNext(limit: Int = 3): List<com.lyricssync.app.media.Track> = queue.upcoming(limit)
 
@@ -330,6 +379,9 @@ class PlayerController(private val context: Context) {
         runCatching { player?.setVolume(left, right) }
     }
 
+    /** Remembered position for a track, 0 when there is none worth using. */
+    fun resumePositionOf(uri: String): Long = resumePoints.position(uri)
+
     fun release() {
         stopTicker()
         abandonFocus()
@@ -390,6 +442,11 @@ class PlayerController(private val context: Context) {
         notifyProgress()
         // MediaPlayer forgets the speed whenever its source changes.
         applySpeed()
+        // Resume where this song was left, unless the caller asked for the top: a tap
+        // on a library row means "play this song", not "continue this song". The
+        // queue restore at launch does want the saved position, and it does not call
+        // playFromStartNext(), so the two cases fall out of the same flag.
+        consumeResume(track, mp)
         if (autoPlay) {
             runCatching { mp.start() }
             isPlaying = true
@@ -440,6 +497,7 @@ class PlayerController(private val context: Context) {
         override fun run() {
             if (!isPlaying) return
             notifyProgress()
+            recordResumePoint()
             main.postDelayed(this, 250L)
         }
     }
@@ -509,6 +567,9 @@ class PlayerController(private val context: Context) {
     private fun notifyProgress() = handlers.toList().forEach { it.onProgress(positionMs, durationMs) }
 
     companion object {
+        /** How often a resume position is written. Once every ten seconds is plenty. */
+        private const val RESUME_WRITE_MS = 10_000L
+
         @Volatile
         private var instance: PlayerController? = null
 

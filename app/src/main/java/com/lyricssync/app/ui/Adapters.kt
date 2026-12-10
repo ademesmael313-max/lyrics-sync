@@ -51,6 +51,17 @@ object TrackRow {
         }
         view.findViewById<TextView>(R.id.trackDuration).text = Formats.duration(track.durationMs)
 
+        // "Continue 12:04" where a position is saved. Read from prefs each bind: the
+        // value changes as songs play, and a stale marker would be a lie.
+        val resume = view.findViewById<TextView>(R.id.trackResume)
+        val saved = com.lyricssync.app.player.ResumePoints(view.context).position(track.uri)
+        if (saved > 0L && prefs.resumePlayback) {
+            resume.visibility = View.VISIBLE
+            resume.text = "\u25B8 " + Formats.duration(saved)
+        } else {
+            resume.visibility = View.GONE
+        }
+
         val badge = view.findViewById<TextView>(R.id.trackBadge)
         badge.background = Theme.rounded(Theme.withAlpha(Theme.colors(view.context).accent, 0x33), 999f)
         val lrc = hasLyrics(track, cache)

@@ -441,6 +441,34 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Resume each song where you left it (3.13.1)
+
+The app remembered the last queue and the track you were on, so reopening started the
+right *song* — at zero. A forty-track album, or anything long, had to be found again
+by hand every time.
+
+Now a position is kept per track and restored when it loads.
+
+The rules are pure (`player/ResumePoints.kt`) and tested, because "resume" is only
+helpful if it is right:
+
+- **Under 10 seconds is the start.** You have not resumed anything at 6 s; starting
+  partway through the intro is worse than starting at zero.
+- **Within 5 seconds of the end is finished.** A song that resolves the instant it
+  opens is not a resume. This boundary was off by one at first — the guard used `>`
+  so exactly `duration − 5 s` slipped through — and a test caught it.
+- **Unknown duration keeps the position.** If the length has not arrived yet, throwing
+  the position away would lose it for every track whose metadata is slow, so it is
+  kept.
+- **400 tracks, most recent first**, in one prefs string of `uri|ms` lines.
+
+Tapping a row still means *play this song*, so library taps, search results, queue
+jumps and "Play now" all clear the saved position first — resume applies to restoring
+a session, not to deliberate choices. Rows with a saved position show a small
+**"▸ 2:31"** under the duration, so starting mid-song is never a surprise.
+
+`Settings → Resume` has the toggle and a "Forget resume points" action.
+
 ## Drag the queue into the order you want (3.13.0)
 
 The queue could be played, removed from, shuffled and saved — but not reordered. If
