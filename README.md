@@ -441,6 +441,39 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Import and export real playlists (3.15.0)
+
+The Playlists screen had an **"Import playlist"** button whose entire behaviour was a
+toast: *"Copy an .m3u file into Music/Playlists"*. Nothing in the app read that folder,
+and no code anywhere parsed an `.m3u`. The button explained a feature that did not exist.
+
+Now it opens the file picker and imports the file, and **Export** writes one back.
+
+Reading is forgiving in the specific ways real playlists are broken (`media/M3u.kt`):
+
+- **`#EXTM3U`, `#EXTINF` and every other `#` line** are directives, never filenames —
+  including `#EXT-X-…` lines that arrive from HLS streams.
+- **A UTF-8 BOM** is stripped. Otherwise `#EXTM3U` looks like a filename that does not
+  exist and the first entry is lost.
+- **CRLF** and **Windows `\` separators** are normalised, because half the `.m3u` files
+  in the world were written on a PC.
+- **Relative paths** resolve against the playlist's own folder, so a folder of music
+  plus its playlist stays portable.
+- **`#EXTINF` hints are used as a fallback match.** A playlist copied from another
+  machine has paths that mean nothing here — `/Users/someone/Music/01.mp3` — but the
+  artist and title in the hint still find the song. Exact path first, then file name,
+  then the hint.
+- **Unmatched entries are counted, not dropped silently**: the toast says
+  *"Imported "Name" · 12 songs (3 not found)"*.
+
+A dash inside a title does not split the hint twice (`Artist - Song - Live` keeps
+`Song - Live` as the title), an `#EXTINF` applies to exactly one file line, and an
+existing playlist with the same name is never overwritten — the import becomes
+`Name (2)`.
+
+Export writes extended M3U: absolute paths, and an `#EXTINF` line carrying artist and
+title so the file is still legible as text.
+
 ## Find the songs you have twice (3.14.1)
 
 Nothing in the app looked for duplicates. A library scanned from two folders — `Music/`

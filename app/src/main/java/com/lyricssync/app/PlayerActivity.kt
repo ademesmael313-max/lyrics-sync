@@ -689,8 +689,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         val header = com.lyricssync.app.ui.QuickChips.row(this, listOf(
             "New playlist" to { promptNewPlaylist() },
             "Favorites" to { showBookmarks() },
-            "Import playlist" to { toast("Copy an .m3u file into Music/Playlists") },
-            "Sort A → Z" to { showPlaylists() }
+            "Import playlist" to { launchPlaylistImport() },
+            "Sort A → Z" to { showPlaylists() },
+            "Export all" to { exportPlaylists() }
         ))
         screen.listView.addHeaderView(header, null, false)
         if (names.isEmpty()) screen.showEmpty("No playlists yet.\nLong-press a song to add it to one.") else screen.hideEmpty()
@@ -952,6 +953,109 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private var artPassRunning = false
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
 
+    /**
+     * Picks an `.m3u` / `.m3u8` and turns it into a playlist.
+     *
+     * This button used to say "copy an .m3u file into Music/Playlists" and nothing read
+     * that folder — it explained a feature that did not exist. Now it opens the file
+     * picker and reads the file.
+     */
+    private fun launchPlaylistImport() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            // Some file managers will not match a multi-type; the audio/* fallback in
+            // openPlaylistFile() covers the ones that hide .m3u behind a generic type.
+            type = "*/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/octet-stream", "text/plain")
+            )
+        }
+        runCatching { startActivityForResult(intent, REQ_PLAYLIST_IN) }
+            .onFailure { toast("No file manager available") }
+    }
+
+    /** Reads the chosen playlist and saves it as a named playlist. */
+    private fun openPlaylistFile(data: Intent?) {
+        val uri = data?.data ?: return
+        val text = runCatching {
+            contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()
+        if (text.isNullOrBlank()) {
+            toast("Could not read that file")
+            return
+        }
+        // Relative paths in the file resolve against its folder, which is how a
+        // playlist that travels with its music keeps working.
+        val base = runCatching { uri.path?.substringBeforeLast('/')?.let { File(it) } }.getOrNull()
+        val parsed = com.lyricssync.app.media.M3u.parse(text, base)
+        if (parsed.isEmpty) {
+            toast("No tracks found in that playlist")
+            return
+        }
+        val (matched, missing) = com.lyricssync.app.media.M3u.match(parsed.entries, tracks)
+        if (matched.isEmpty()) {
+            // Worth saying exactly why: paths from another machine look like this, and
+            // an empty playlist with no explanation reads as a bug.
+            toast("None of those ${parsed.entries.size} songs are in your library")
+            return
+        }
+        val rawName = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')
+        val name = rawName?.takeIf { it.isNotBlank() } ?: "Imported playlist"
+        val unique = uniquePlaylistName(name)
+        prefs.savePlaylist(unique, matched.map { it.uri })
+        val suffix = if (missing > 0) " ($missing not found)" else ""
+        toast("Imported \"$unique\" · ${matched.size} songs$suffix")
+        showPlaylists()
+    }
+
+    /** Avoids overwriting an existing playlist that happens to share a name. */
+    private fun uniquePlaylistName(base: String): String {
+        if (prefs.playlistNames().none { it.equals(base, ignoreCase = true) }) return base
+        var n = 2
+        while (prefs.playlistNames().any { it.equals("$base ($n)", ignoreCase = true) }) n++
+        return "$base ($n)"
+    }
+
+    /**
+     * Exports every playlist as `.m3u` through the system file picker.
+     *
+     * One file per playlist, because that is what the format is: asking the user to
+     * choose a folder and then writing N unknown names into it would be worse than N
+     * explicit saves.
+     */
+    private fun exportPlaylists() {
+        val names = prefs.playlistNames()
+        if (names.isEmpty()) {
+            toast("No playlists to export")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Export playlist")
+            .setItems(names.toTypedArray()) { _, index ->
+                val name = names[index]
+                val uris = prefs.playlistTracks(name)
+                val entries = uris.map { uri ->
+                    val track = tracks.firstOrNull { it.uri == uri }
+                    com.lyricssync.app.media.M3u.Entry(
+                        path = track?.folder?.takeIf { it.isNotBlank() } ?: uri,
+                        artist = track?.artist.orEmpty(),
+                        title = track?.title.orEmpty(),
+                        durationMs = track?.durationMs ?: -1L
+                    )
+                }
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "audio/x-mpegurl"
+                    putExtra(Intent.EXTRA_TITLE, "$name.m3u")
+                }
+                pendingExport = com.lyricssync.app.media.M3u.write(entries)
+                runCatching { startActivityForResult(intent, REQ_PLAYLIST_OUT) }
+                    .onFailure { toast("No file manager available") }
+            }
+            .show()
+    }
+
     private fun launchImport() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -963,6 +1067,20 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PLAYLIST_IN && resultCode == RESULT_OK) {
+            openPlaylistFile(data)
+            return
+        }
+        if (requestCode == REQ_PLAYLIST_OUT && resultCode == RESULT_OK) {
+            val out = data?.data ?: return
+            val text = pendingExport
+            pendingExport = null
+            val ok = text != null && runCatching {
+                contentResolver.openOutputStream(out)?.bufferedWriter()?.use { it.write(text) }
+            }.isSuccess
+            toast(if (ok) "Playlist exported" else "Could not write that file")
+            return
+        }
         if (requestCode == ArtworkSheet.REQ_PICK) {
             if (resultCode == RESULT_OK) {
                 ArtworkSheet.handlePicked(this, data)
@@ -1067,6 +1185,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         if (tab == Tab.QUEUE && filter == null) renderQueueTab()
     }
 
+    /** Text waiting for the export picker to return a destination. */
+    private var pendingExport: String? = null
+
     private var lastRemember = 0L
     private var currentPlayUri: String? = null
 
@@ -1164,6 +1285,10 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         private const val REQ_MEDIA = 2001
         private const val REQ_NOTIFICATIONS = 2003
         private const val REQ_IMPORT = 2002
+
+        /** Playlist import and export, kept apart from the audio import above. */
+        private const val REQ_PLAYLIST_IN = 2003
+        private const val REQ_PLAYLIST_OUT = 2004
 
         fun intent(activity: Activity): Intent = Intent(activity, PlayerActivity::class.java)
     }
