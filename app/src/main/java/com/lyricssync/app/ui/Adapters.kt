@@ -223,8 +223,74 @@ class EntryAdapter(
 /** Queue rows keep their own layout because they show an index and a remove button. */
 class QueueAdapter(
     private val onPlay: (Int) -> Unit,
-    private val onRemove: (Int) -> Unit
+    private val onRemove: (Int) -> Unit,
+    /** Called after a drag has moved a row, with the new index of the playing track. */
+    private val onMoved: (from: Int, to: Int) -> Unit = { _, _ -> }
 ) : BaseAdapter() {
+
+    /** Row currently lifted by a long-press drag, or -1. */
+    private var dragging = -1
+
+    /** Where the dragged row would land if the finger lifted now. */
+    private var dragTarget = -1
+
+    /** True while a row is lifted, so the host can stop scrolling under it. */
+    val isDragging: Boolean get() = dragging >= 0
+
+    /** Index of the lifted row, or -1. */
+    val dragFrom: Int get() = dragging
+
+    /**
+     * Begins a drag at [index]. The host calls this from a long-press so a normal
+     * tap still plays and a drag is a deliberate second gesture.
+     */
+    fun startDrag(index: Int) {
+        if (index !in items.indices) return
+        dragging = index
+        dragTarget = index
+        notifyDataSetChanged()
+    }
+
+    /**
+     * Moves the drag to the row nearest [y] (in list coordinates), previewing the
+     * result by reordering the visible list. The queue itself is only touched once,
+     * on [endDrag], so the controller is not rebuilt on every pixel.
+     */
+    fun dragOver(y: Int, rowHeight: Int): Boolean {
+        if (dragging < 0 || rowHeight <= 0) return false
+        val target = (y / rowHeight).coerceIn(0, items.lastIndex)
+        if (target == dragTarget) return false
+        val moved = items.removeAt(dragTarget)
+        items.add(target, moved)
+        dragTarget = target
+        notifyDataSetChanged()
+        return true
+    }
+
+    /**
+     * Commits the drag and reports the move.
+     *
+     * The indices are captured *before* the drag state is cleared, and handed to
+     * [onMoved] as arguments — asking the adapter for them afterwards would read -1,
+     * because resetting is what makes the rows rebind without the lift styling.
+     */
+    fun endDrag() {
+        val from = dragging
+        val to = dragTarget
+        dragging = -1
+        dragTarget = -1
+        notifyDataSetChanged()
+        if (from < 0 || to < 0 || from == to) return
+        onMoved(from, to)
+    }
+
+    /** Cancels without reporting, used when the list is scrolled or detached. */
+    fun cancelDrag() {
+        if (dragging < 0) return
+        dragging = -1
+        dragTarget = -1
+        notifyDataSetChanged()
+    }
 
     private val items = ArrayList<Track>()
     var currentIndex: Int = -1
@@ -255,6 +321,13 @@ class QueueAdapter(
         view.findViewById<TextView>(R.id.queueSubtitle).text = track.subtitle
         view.findViewById<ImageButton>(R.id.queueRemove).setOnClickListener { onRemove(position) }
         view.setOnClickListener { onPlay(position) }
+        // The lifted row reads as picked up: slightly larger and translucent. Row
+        // views are recycled, so this is reset on every bind, not only when lifted.
+        val lifted = position == dragging
+        view.alpha = if (lifted) 0.6f else 1f
+        view.scaleX = if (lifted) 1.02f else 1f
+        view.scaleY = if (lifted) 1.02f else 1f
+        view.elevation = if (lifted) 8f * view.resources.displayMetrics.density else 0f
         return view
     }
 }
