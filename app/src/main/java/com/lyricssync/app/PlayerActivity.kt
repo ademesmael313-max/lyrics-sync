@@ -660,19 +660,31 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }, { entry ->
             AlertDialog.Builder(this)
                 .setTitle(entry.title)
-                .setItems(arrayOf("Play", "Shuffle", "Delete playlist")) { _, index ->
+                .setItems(arrayOf("Play", "Shuffle", "Edit playlist", "Delete playlist")) { _, index ->
                     val playlistTracks = prefs.playlistTracks(entry.title)
                         .mapNotNull { uri -> tracks.firstOrNull { it.uri == uri } }
                     when (index) {
                         0 -> if (playlistTracks.isNotEmpty()) playFrom(playlistTracks, 0, entry.title)
                         1 -> shuffleAll(playlistTracks, entry.title)
-                        2 -> { prefs.deletePlaylist(entry.title); showPlaylists() }
+                        2 -> openPlaylistEditor(entry.title)
+                        3 -> { prefs.deletePlaylist(entry.title); showPlaylists() }
                     }
                 }.show()
         })
         adapter.submit(names.map {
             EntryAdapter.Entry(it, "${prefs.playlistTracks(it).size} songs", null, R.drawable.ic_playlist, prefs.playlistTracks(it).size)
         })
+        // Long-press a playlist to edit it: play stays on tap, editing needs one more
+        // gesture but is always one gesture away.
+        screen.listView.setOnItemLongClickListener { _, _, position, _ ->
+            val name = names.getOrNull(position - screen.listView.headerViewsCount)
+            if (name == null) {
+                false
+            } else {
+                openPlaylistEditor(name)
+                true
+            }
+        }
         screen.listView.adapter = adapter
         val header = com.lyricssync.app.ui.QuickChips.row(this, listOf(
             "New playlist" to { promptNewPlaylist() },
@@ -684,6 +696,20 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         if (names.isEmpty()) screen.showEmpty("No playlists yet.\nLong-press a song to add it to one.") else screen.hideEmpty()
         mount(screen)
         titleView.text = "Playlists"
+    }
+
+    /**
+     * Opens the playlist editor for [name].
+     *
+     * The editor owns the list, not this screen: it repaints itself after every edit
+     * rather than rebuilding the whole library view underneath, which would lose the
+     * scroll position and the header chips.
+     */
+    private fun openPlaylistEditor(name: String) {
+        com.lyricssync.app.ui.PlaylistEditor.onPlayAllRef = { list ->
+            playFrom(list, 0, name)
+        }
+        com.lyricssync.app.ui.PlaylistEditor.open(this, name, prefs, tracks)
     }
 
     /** Most played needs a play counter; feeds it from the queue history. */

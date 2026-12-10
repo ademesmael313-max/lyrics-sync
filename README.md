@@ -441,6 +441,33 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Playlists you can actually edit (3.14.0)
+
+A playlist could be created, added to one song at a time, and deleted. Nothing else.
+There was no way to **remove** a song from one, reorder it, or rename it —
+`Prefs.playlistTracks` was read in five places and written in two: "add this one song"
+and "replace the entire list". A playlist was either right the first time or it had to
+be thrown away and rebuilt.
+
+**Long-press a playlist to edit it** (or Playlists → ⋯ → Edit playlist):
+
+- **`✕` removes a song**, and leaves an **Undo** strip for four seconds. The remove
+  glyph sits where the song menu used to, and a mis-tap there is the classic way to
+  lose something in these apps. Undo restores the *whole previous order*, not the song
+  appended at the end.
+- **Long-press a row to drag it**, using the same gesture machinery as the queue.
+- **Rename** from the pencil in the header, refusing empty names and duplicates. The
+  tracks move with the name — it copies then deletes rather than leaving the songs
+  orphaned under the old key.
+- **Every edit saves immediately.** There is no Save button to forget, and no state to
+  lose by backing out.
+
+The edge cases are pure functions (`player/PlaylistEdit.kt`): removing the last song
+returns an empty list rather than "no change" — otherwise the removal would never be
+saved — a drag that lands where it started returns nothing so the list is not rewritten
+for an accidental long-press, and a reorder is asserted to be a permutation, so no
+entry can be dropped.
+
 ## Resume each song where you left it (3.13.1)
 
 The app remembered the last queue and the track you were on, so reopening started the
