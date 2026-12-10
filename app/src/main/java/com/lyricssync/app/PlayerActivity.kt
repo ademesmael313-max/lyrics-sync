@@ -305,8 +305,30 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 if (player.queue.isEmpty) restoreQueue()
                 renderMiniPlayer()
                 if (prefs.autoArt) runArtPass()
+                // Quietly fill in whatever the library is missing, and tell the
+                // user only if a pass actually added something.
+                startAutoFill()
             }
         }
+    }
+
+    /**
+     * Fills missing lyrics in the background after a library load.
+     *
+     * The pass has its own guard against running twice; the callback exists only so
+     * a finished pass can say one line, and only when it changed something. Someone
+     * with a fully covered library never sees or hears this.
+     */
+    private fun startAutoFill() {
+        if (!prefs.autoFillLyrics || !prefs.onlineLyrics) return
+        com.lyricssync.app.lrc.LyricAutoFill.onFinished = { result ->
+            com.lyricssync.app.lrc.LyricAutoFill.onFinished = null
+            if (!isFinishing) {
+                prefs.lyricFillLastSaved = result.saved
+                if (result.isWorthReporting) toast(result.summary())
+            }
+        }
+        com.lyricssync.app.lrc.LyricAutoFill.start(this)
     }
 
     /**
@@ -920,6 +942,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             "Album artwork" to R.drawable.ic_artwork,
             "Duplicate songs" to R.drawable.ic_queue,
             "Import audio" to R.drawable.ic_plus,
+            "Add missing lyrics" to R.drawable.ic_lyrics,
             "Settings" to R.drawable.ic_settings,
             "Help and info" to R.drawable.ic_help,
             "Close app" to R.drawable.ic_power
@@ -935,9 +958,10 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                     refreshLibrary(rescan = true)
                 }
                 6 -> launchImport()
-                7 -> startActivity(Intent(this, SettingsActivity::class.java))
-                8 -> startActivity(Intent(this, com.lyricssync.app.ui.HelpActivity::class.java))
-                9 -> {
+                7 -> com.lyricssync.app.ui.FillLyricsSheet.show(this)
+                8 -> startActivity(Intent(this, SettingsActivity::class.java))
+                9 -> startActivity(Intent(this, com.lyricssync.app.ui.HelpActivity::class.java))
+                10 -> {
                     player.pause()
                     PlaybackService.stop(this)
                     finish()

@@ -52,6 +52,15 @@ object LyricOptionsSheet {
         val wordSwitch = content.findViewById<Switch>(R.id.lyricWordSwitch)
         val row = content.findViewById<LinearLayout>(R.id.lyricMoreRows)
 
+        // Flat sheet switch, at the top of the sheet: this is the one setting that
+        // changes what the screen *is*, not how a detail of it looks.
+        val plainSwitch = content.findViewById<Switch>(R.id.lyricPlainSwitch)
+        plainSwitch.isChecked = prefs.plainLyrics
+        plainSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.plainLyrics = checked
+            onChanged()
+        }
+
         wordSwitch.isChecked = prefs.lyricWordByWord
         wordSwitch.setOnCheckedChangeListener { _, checked ->
             prefs.lyricWordByWord = checked

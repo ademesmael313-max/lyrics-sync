@@ -385,13 +385,66 @@ class SettingsActivity : Activity() {
 
     // --------------------------------------------------------------- lyrics
 
+    /** "12 songs · 3 days ago", or a plain "Not run yet". */
+    private fun lastFillLabel(): String {
+        val at = prefs.lyricFillFinishedAt
+        if (at <= 0L) return "Not run yet"
+        val days = ((System.currentTimeMillis() - at) / 86_400_000L).toInt()
+        val when_ = when {
+            days <= 0 -> "today"
+            days == 1 -> "yesterday"
+            else -> "$days days ago"
+        }
+        val saved = prefs.lyricFillLastSaved
+        return "$saved song${if (saved == 1) "" else "s"} · $when_"
+    }
+
+    /** Starts a fill now and says so; the work itself happens in the background. */
+    private fun startFillFromSettings() {
+        if (!prefs.onlineLyrics) {
+            AlertDialog.Builder(this)
+                .setTitle("Lyrics lookup is off")
+                .setMessage("Automatic lyrics uses the same online lookup as \"Find lyrics\". " +
+                    "Turn on online lyrics first, or the fill has nowhere to look.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        com.lyricssync.app.lrc.LyricAutoFill.start(this, delayMs = 0L)
+        Toast.makeText(
+            this,
+            "Looking for missing lyrics — the count updates here when it finishes",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
     private fun lyricRows(): List<SettingRow> = listOf(
+        SettingRow.Section("Sheet style"),
+        SettingRow.Toggle(
+            "Plain lyrics",
+            "Quiet text on a flat background: no scaling, no glow, one accent line. " +
+                "Turn this off for the animated, living lyric sheet.",
+            prefs.plainLyrics
+        ) { prefs.plainLyrics = it },
+        SettingRow.Section("Automatic lyrics"),
+        SettingRow.Toggle(
+            "Add missing lyrics automatically",
+            "After the library loads, look up every song that has no .lrc and no saved " +
+                "lyrics, a few at a time. Songs it cannot find are left alone for a few " +
+                "days instead of being retried on every launch.",
+            prefs.autoFillLyrics
+        ) { prefs.autoFillLyrics = it },
         SettingRow.Section("Online lyrics"),
         SettingRow.Toggle(
             "Fetch timed lyrics online",
             "LRCLIB then Lyrics.ovh when a song has no local .lrc. Sends title, artist and length.",
             prefs.onlineLyrics
         ) { on -> confirmOnlineLyrics(on) },
+        SettingRow.Value(
+            "Last fill",
+            lastFillLabel(),
+            "Fills run in the background; the count is how many songs gained lyrics"
+        ) { startFillFromSettings() },
         SettingRow.Section("Floating lyric card"),
         SettingRow.Toggle(
             "Floating lyric card",

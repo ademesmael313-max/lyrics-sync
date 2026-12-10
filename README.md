@@ -441,6 +441,68 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## A flat lyric sheet, and lyrics that fill themselves in (3.16.0)
+
+Two changes, both about the same complaint: the lyric screen was putting on a
+performance instead of showing the words, and it only ever fetched lyrics for the song
+you happened to be playing.
+
+### The sheet is plain now
+
+The old full-screen viewer was a piece of theatre. Rows sprang up in scale as they
+became active, each one faded with its distance from the middle of the screen, a mood
+engine tinted the active line and breathed a glow behind it, the blurred artwork
+cross-faded underneath, and a pulsing capsule counted down to the first line. It read
+as a demo of an animation, not as lyrics.
+
+`SpotifyLyricsView.plainStyle` keeps everything that makes the sheet *work* — the
+timing, the scroll, tap-a-line-to-seek, long-press selection, the per-song lyric
+offset, the remembered playhead — and removes everything that decorates it:
+
+- **No scaling.** Every row is drawn at the same size; the active line is not 5.5 %
+  larger.
+- **No distance fade.** Rows do not dim toward the edges of the screen.
+- **A flat background.** Solid surface colour, no blurred cover, no palette blooms.
+  The `MoodBackdrop`, its badge and its legend are not attached at all.
+- **One accent.** The active line is the accent colour; the rest is one grey.
+- **No cues.** The "♪ Lyrics start in 0:07" capsule and the pulsing instrumental dots
+  are not drawn. A blank line is a gap, as it is on paper.
+
+It is a switch, not a hard-coded change: **Lyrics sheet → Plain lyrics**, also in
+Settings. Turn it off and the animated sheet is exactly as it was — the mood engine
+setting is untouched, so nothing is lost by trying it.
+
+### Lyrics fill themselves in
+
+Before this, lyrics arrived one song at a time: play a song with no `.lrc`, and *that*
+song gets looked up. The other six hundred waited to be played. `lrc/LyricAutoFill.kt`
+runs the same lookups for the whole library, quietly, a few seconds after the library
+loads.
+
+What it will not do:
+
+- **Touch a song that already has lyrics.** A sibling `.lrc`, a saved copy in the app
+  store or bundled demo lyrics all count, and are checked *before* a request is made.
+- **Hammer the API.** One worker, 1.2 s between songs, at most 60 per pass, and a new
+  pass never starts on top of a running one.
+- **Retry a miss on every launch.** A failed lookup is remembered for three days —
+  a local file LRCLIB has never heard of would otherwise be re-requested forever.
+- **Save junk.** A result needs at least two timed lines to be kept, the same bar the
+  rest of the app uses for "this actually scrolls".
+- **Show itself.** No notification, no dialog. A pass that changed something ends with
+  one toast naming the count; a pass that found nothing says nothing.
+
+Filled lyrics are saved under the same store id the sheet and the floating card read,
+so a song opens with lyrics and nothing else has to know they were fetched in the
+background. **More → Add missing lyrics** opens a sheet with live progress and a Stop
+that is honoured after the current song; Settings has the switch and a "last fill"
+line. It follows the existing **Online lyrics** opt-in — the fill *is* an online
+lookup, so it never runs behind someone who turned the network off.
+
+The rules live in `lrc/LyricsCoverage.kt`, framework-free and covered by
+`LyricsCoverageTest` (16 tests): candidate selection, the failure memory window,
+"worth saving", and the exact summary wording.
+
 ## Import and export real playlists (3.15.0)
 
 The Playlists screen had an **"Import playlist"** button whose entire behaviour was a
