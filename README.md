@@ -441,6 +441,28 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Drag the queue into the order you want (3.13.0)
+
+The queue could be played, removed from, shuffled and saved — but not reordered. If
+you wanted song 9 next, the only way was to delete everything around it.
+
+**Long-press a row to lift it, then drag.** Rows swap under your finger. The lifted
+row goes translucent with a shadow so it reads as picked up, and the list does not
+scroll while you carry it.
+
+Two things made this more than a swipe handler:
+
+- **`Queue.moveTo` does not move anything.** Despite the name it is "jump to index" —
+  it was already used by next/previous. A real `reorder(from, to)` was added, and it
+  returns the **new index of the playing track**, because dragging a row across the
+  current one renumbers it. Get that wrong and the "now playing" arrow points at the
+  wrong song, which is worse than having no drag at all.
+- **Playback is not interrupted.** Reordering changes what comes *next*; reloading the
+  current track to reflect a moved row would restart the song you are listening to.
+
+The drag is previewed in the adapter and committed once, on release, so the controller
+is not rebuilt on every pixel of movement.
+
 ## The sleep timer fades instead of cutting (3.12.1)
 
 The sleep timer called `pause()` and nothing else. Playback stopped mid-word, and

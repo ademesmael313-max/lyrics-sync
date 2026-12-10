@@ -155,10 +155,40 @@ class Queue(
         }
     }
 
+    /**
+     * Makes [index] the current track. This is "jump to", not "move": despite the
+     * name it never reorders anything. [reorder] below is the one that moves rows.
+     */
     fun moveTo(index: Int): Boolean {
         if (index !in items.indices) return false
         position = index
         return true
+    }
+
+    /**
+     * Moves the row at [from] to [to], shifting everything between them.
+     *
+     * Returns the new index of the *playing* track, so the caller can keep the
+     * marker pointing at the right row — moving a row above the current one
+     * renumbers it, and the marker must follow rather than drift.
+     *
+     * Shuffle order is rebuilt around the playing track. Dragging rows only makes
+     * sense against the list you can see, and with shuffle on that list is not the
+     * play order, so the order is re-derived with the current track kept first.
+     */
+    fun reorder(from: Int, to: Int): Int {
+        if (from !in items.indices || to !in items.indices || from == to) return currentIndex()
+        val moved = items.removeAt(from)
+        items.add(to, moved)
+        // The playing row's index shifts if a row crossed over it.
+        position = when {
+            from == position -> to
+            from < position && to >= position -> position - 1
+            from > position && to <= position -> position + 1
+            else -> position
+        }
+        rebuildOrder()
+        return position
     }
 
     /** Re-applies the queue order after external edits, keeping the current track. */

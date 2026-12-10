@@ -168,6 +168,17 @@ class PlayerController(private val context: Context) {
         notifyQueue()
     }
 
+    /**
+     * Moves a queue row. Playback is **not** interrupted: reordering is a change to
+     * what comes next, and reloading the current track just to show a moved row
+     * would restart the song the user is listening to.
+     */
+    fun reorder(from: Int, to: Int) {
+        if (from == to) return
+        queue.reorder(from, to)
+        notifyQueue()
+    }
+
     fun toggleShuffle(): Boolean {
         val on = queue.toggleShuffle()
         notifyQueue()
