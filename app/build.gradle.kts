@@ -11,8 +11,8 @@ android {
         applicationId = "com.lyricssync.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 47
-        versionName = "3.13.1"
+        versionCode = 50
+        versionName = "3.15.0"
     }
 
     buildTypes {

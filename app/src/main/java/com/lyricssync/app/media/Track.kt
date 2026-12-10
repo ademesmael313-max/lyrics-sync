@@ -14,7 +14,11 @@ data class Track(
     val uri: String,
     val trackNumber: Int = 0,
     val year: Int = 0,
-    val hasLyricsTag: Boolean = false
+    val hasLyricsTag: Boolean = false,
+    /** Bits per second, or 0 when the file does not report one. */
+    val bitrate: Int = 0,
+    /** File size in bytes, or 0 when unknown. */
+    val sizeBytes: Long = 0L
 ) {
     /** Stable per-album key: real albums by id, loose files by folder. */
     val albumKey: String
@@ -62,7 +66,9 @@ object MediaRowMapper {
         uri: String?,
         trackNumber: Int,
         year: Int,
-        hasLyrics: Boolean
+        hasLyrics: Boolean,
+        bitrate: Int = 0,
+        sizeBytes: Long = 0L
     ): Track? {
         if (id <= 0L) return null
         if (uri.isNullOrBlank()) return null
@@ -81,7 +87,9 @@ object MediaRowMapper {
             uri = uri,
             trackNumber = trackNumber,
             year = year,
-            hasLyricsTag = hasLyrics
+            hasLyricsTag = hasLyrics,
+            bitrate = bitrate,
+            sizeBytes = sizeBytes
         )
     }
 }

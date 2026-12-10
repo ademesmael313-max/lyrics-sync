@@ -441,6 +441,95 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Import and export real playlists (3.15.0)
+
+The Playlists screen had an **"Import playlist"** button whose entire behaviour was a
+toast: *"Copy an .m3u file into Music/Playlists"*. Nothing in the app read that folder,
+and no code anywhere parsed an `.m3u`. The button explained a feature that did not exist.
+
+Now it opens the file picker and imports the file, and **Export** writes one back.
+
+Reading is forgiving in the specific ways real playlists are broken (`media/M3u.kt`):
+
+- **`#EXTM3U`, `#EXTINF` and every other `#` line** are directives, never filenames —
+  including `#EXT-X-…` lines that arrive from HLS streams.
+- **A UTF-8 BOM** is stripped. Otherwise `#EXTM3U` looks like a filename that does not
+  exist and the first entry is lost.
+- **CRLF** and **Windows `\` separators** are normalised, because half the `.m3u` files
+  in the world were written on a PC.
+- **Relative paths** resolve against the playlist's own folder, so a folder of music
+  plus its playlist stays portable.
+- **`#EXTINF` hints are used as a fallback match.** A playlist copied from another
+  machine has paths that mean nothing here — `/Users/someone/Music/01.mp3` — but the
+  artist and title in the hint still find the song. Exact path first, then file name,
+  then the hint.
+- **Unmatched entries are counted, not dropped silently**: the toast says
+  *"Imported "Name" · 12 songs (3 not found)"*.
+
+A dash inside a title does not split the hint twice (`Artist - Song - Live` keeps
+`Song - Live` as the title), an `#EXTINF` applies to exactly one file line, and an
+existing playlist with the same name is never overwritten — the import becomes
+`Name (2)`.
+
+Export writes extended M3U: absolute paths, and an `#EXTINF` line carrying artist and
+title so the file is still legible as text.
+
+## Find the songs you have twice (3.14.1)
+
+Nothing in the app looked for duplicates. A library scanned from two folders — `Music/`
+and a backup, or an album that was re-ripped — played doubles, and the only way to
+notice was spotting the same title while scrolling.
+
+**More → Duplicate songs** lists every song stored more than once, with each copy's
+folder, bitrate and size, the keeper marked, and one button at the bottom naming how
+many files it will delete. Nothing is removed without a confirmation that repeats the
+count.
+
+Matching (`media/Duplicates.kt`) is **conservative**, because a false positive offers to
+delete a song you only have one of. Copies must agree on all of:
+
+- **title**, after stripping case, punctuation and bracketed qualifiers — the
+  `(Remastered 2011)` suffix is exactly what makes a re-rip a duplicate;
+- **artist** — the same title by two artists is a cover, not a copy;
+- **length**, within 2 seconds — a VBR re-encode shifts the reported duration slightly,
+  while a live version is minutes away and stays separate.
+
+The keeper is the highest-bitrate copy, then the longest, then the largest file, then a
+tie-break on the URI. Two bugs in this came out of the tests: an apostrophe was
+normalised to a space so `Don't Stop Me Now` would never have matched `dont stop me
+now`, and without the URI tie-break two identical files compared equal and *which copy
+gets kept* depended on the order the library was read.
+
+Deletion reports what actually happened — files on a read-only card are counted and
+said out loud rather than silently skipped.
+
+## Playlists you can actually edit (3.14.0)
+
+A playlist could be created, added to one song at a time, and deleted. Nothing else.
+There was no way to **remove** a song from one, reorder it, or rename it —
+`Prefs.playlistTracks` was read in five places and written in two: "add this one song"
+and "replace the entire list". A playlist was either right the first time or it had to
+be thrown away and rebuilt.
+
+**Long-press a playlist to edit it** (or Playlists → ⋯ → Edit playlist):
+
+- **`✕` removes a song**, and leaves an **Undo** strip for four seconds. The remove
+  glyph sits where the song menu used to, and a mis-tap there is the classic way to
+  lose something in these apps. Undo restores the *whole previous order*, not the song
+  appended at the end.
+- **Long-press a row to drag it**, using the same gesture machinery as the queue.
+- **Rename** from the pencil in the header, refusing empty names and duplicates. The
+  tracks move with the name — it copies then deletes rather than leaving the songs
+  orphaned under the old key.
+- **Every edit saves immediately.** There is no Save button to forget, and no state to
+  lose by backing out.
+
+The edge cases are pure functions (`player/PlaylistEdit.kt`): removing the last song
+returns an empty list rather than "no change" — otherwise the removal would never be
+saved — a drag that lands where it started returns nothing so the list is not rewritten
+for an accidental long-press, and a reorder is asserted to be a permutation, so no
+entry can be dropped.
+
 ## Resume each song where you left it (3.13.1)
 
 The app remembered the last queue and the track you were on, so reopening started the

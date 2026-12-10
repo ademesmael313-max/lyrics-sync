@@ -51,7 +51,11 @@ class MediaRepository(private val context: Context) {
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.DATA,
             MediaStore.Audio.Media.TRACK,
-            MediaStore.Audio.Media.YEAR
+            MediaStore.Audio.Media.YEAR,
+            // Needed to tell two copies of one recording apart: the keeper is the
+            // one with the higher bitrate, then the larger file.
+            MediaStore.Audio.Media.BITRATE,
+            MediaStore.Audio.Media.SIZE
         )
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND " +
             "${MediaStore.Audio.Media.DURATION} > 5000"
@@ -70,6 +74,8 @@ class MediaRepository(private val context: Context) {
                 val dataCol = cursor.column("_data")
                 val trackCol = cursor.column("track")
                 val yearCol = cursor.column("year")
+                val bitrateCol = cursor.column("bitrate")
+                val sizeCol = cursor.column("_size")
 
                 while (cursor.moveToNext()) {
                     val id = cursor.long(idCol)
@@ -84,7 +90,9 @@ class MediaRepository(private val context: Context) {
                         uri = ContentUris.withAppendedId(collection, id).toString(),
                         trackNumber = cursor.int(trackCol),
                         year = cursor.int(yearCol),
-                        hasLyrics = false
+                        hasLyrics = false,
+                        bitrate = cursor.int(bitrateCol),
+                        sizeBytes = cursor.long(sizeCol)
                     )
                     if (row != null) tracks += row
                 }
@@ -119,7 +127,8 @@ class MediaRepository(private val context: Context) {
             albumId = 0L,
             durationMs = 0L, // filled in by the player once it is prepared
             folder = uri.toString(),
-            uri = uri.toString()
+            uri = uri.toString(),
+            sizeBytes = size
         )
     }
 
