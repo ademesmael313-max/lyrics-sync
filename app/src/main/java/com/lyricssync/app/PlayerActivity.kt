@@ -31,6 +31,7 @@ import com.lyricssync.app.player.PlayerController
 import com.lyricssync.app.player.RepeatMode
 import com.lyricssync.app.player.SleepTimer
 import com.lyricssync.app.storage.Prefs
+import com.lyricssync.app.ui.PermissionSheet
 import com.lyricssync.app.ui.Artwork
 import com.lyricssync.app.ui.ArtworkSheet
 import com.lyricssync.app.ui.EntryAdapter
@@ -133,7 +134,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         refreshLibrary(rescan = tracks.isEmpty(), firstRun = true)
         selectTab(Tab.SONGS)
         renderMiniPlayer()
-        maybeAskPermission()
+        askNotificationPermission()
+        askForLibrary(fromUser = false)
     }
 
     // ------------------------------------------------------------------ views
@@ -141,6 +143,11 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private fun bindViews() {
         titleView = findViewById(R.id.screenTitle)
         subtitleView = findViewById(R.id.screenSubtitle)
+        // In demo mode the header says so; making it tappable is the shortest route
+        // back to the permission panel without hunting through the menu.
+        subtitleView.setOnClickListener {
+            if (!media.hasPermission()) askForLibrary(fromUser = true)
+        }
         host = findViewById(R.id.screenHost)
         miniPlayer = findViewById(R.id.miniPlayer)
         miniTitle = findViewById(R.id.miniTitle)
@@ -235,11 +242,19 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         when (value) {
             // The reference's centre slot opens the player itself.
             Tab.NOW -> openNowPlaying()
-            Tab.SEARCH -> startActivity(Intent(this, SearchActivity::class.java))
+            Tab.SEARCH -> askForLibraryOr { startActivity(Intent(this, SearchActivity::class.java)) }
             Tab.MORE -> showMainMenu(findViewById(R.id.btnOverflow))
             else -> {
                 filter = null
-                selectTab(value)
+                // Every one of these tabs is built from the library, so tapping one
+                // without access now asks for it instead of opening an empty list:
+                // an empty "Albums" screen is indistinguishable from "you have no
+                // albums", which is how a missing permission used to read.
+                if (media.hasPermission()) {
+                    selectTab(value)
+                } else {
+                    askForLibrary(fromUser = true)
+                }
             }
         }
     }
@@ -434,15 +449,43 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             }
     }
 
-    private fun maybeAskPermission() {
-        askNotificationPermission()
+    /**
+     * Asks for the music library.
+     *
+     * [fromUser] is true when something the user just tapped needs the library (a
+     * scan, a tab, a search) — in that case the panel is shown even if it was
+     * dismissed before, because the tap *is* the request. On launch it is shown once,
+     * so the app does not open with a panel in your face every single time.
+     *
+     * The panel also knows the difference between "not asked yet" and "asked twice,
+     * Android will not show its sheet again": the second case used to keep offering
+     * an "Allow" button that did nothing at all, which is why this looked like a
+     * permission that was never requested.
+     */
+    private fun askForLibrary(fromUser: Boolean) {
         if (media.hasPermission()) return
-        AlertDialog.Builder(this)
-            .setTitle("Your music library")
-            .setMessage("Allow access to the audio files on this device to browse your songs, albums and artists.\n\nYou can keep using the demo tracks and import files without it.")
-            .setNegativeButton("Not now", null)
-            .setPositiveButton("Allow") { _, _ -> requestMediaPermission() }
-            .show()
+        val permanent = PermissionSheet.isPermanentDenial(this, media.requiredPermission())
+        if (!fromUser && prefs.permissionAsked) return
+        prefs.permissionAsked = true
+        // Stop the song under the panel: the sheet behind it is following a clock,
+        // and reading a lyrics screen while four lines scroll past is not a decision
+        // anybody wants to make.
+        player.holdWhile(true)
+        PermissionSheet.show(
+            this,
+            permanent,
+            onAllow = {
+                player.holdWhile(false)
+                requestMediaPermission()
+            },
+            // Whichever way the panel went, the song comes back.
+            onDismissed = { player.holdWhile(false) }
+        )
+    }
+
+    /** Entry points that genuinely need the library before they can do anything. */
+    private fun askForLibraryOr(action: () -> Unit) {
+        if (media.hasPermission()) action() else askForLibrary(fromUser = true)
     }
 
     /**
@@ -483,6 +526,11 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             if (granted) {
                 refreshLibrary(rescan = true)
                 restoreQueue()
+            } else if (PermissionSheet.isPermanentDenial(this, media.requiredPermission())) {
+                // Two refusals and Android stops asking. The old code showed the same
+                // toast for both cases, so the app looked like it was refusing to ask
+                // again for no reason; say what is actually true and offer the route.
+                PermissionSheet.show(this, permanent = true)
             } else {
                 toast("Showing demo songs and imports only")
             }
@@ -1008,7 +1056,17 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             when (index) {
                 0 -> Equalizer.show(this)
                 1 -> SleepSheet.show(this, sleep, prefs)
-                2 -> { refreshLibrary(rescan = true); toast("Scanning your library…") }
+                2 -> {
+                    // "Scan library" needs the library. It used to check nothing and
+                    // simply re-render the demo rows, which reads as a scan that
+                    // found nothing.
+                    if (media.hasPermission()) {
+                        refreshLibrary(rescan = true)
+                        toast("Scanning your library…")
+                    } else {
+                        askForLibrary(fromUser = true)
+                    }
+                }
                 3 -> startActivity(com.lyricssync.app.recap.RecapActivity.intent(this))
                 4 -> ArtworkSheet.show(this, tracks) { invalidateArt() }
                 5 -> com.lyricssync.app.ui.DuplicateSheet.open(this, tracks) {

@@ -68,6 +68,31 @@ class PlayerController(private val context: Context) {
     private var crossfading = false
 
     /**
+     * While true the current track is being previewed and its position is frozen, so
+     * a screen whose clock is driven by the player's state never advances past it —
+     * the sheet cannot run ahead of the song while the user is reading.
+     */
+    private var holding = false
+
+    /**
+     * Pauses or resumes playback *without* asking for audio focus.
+     *
+     * Used by the library-permission panel: that panel is momentary, not a real
+     * pause, and routing it through [pause] would abandon focus, tell the media
+     * session the user stopped, and take the notification out of the lock screen
+     * twice in ten seconds for a dialog. The position is kept where it was.
+     */
+    fun holdWhile(hold: Boolean) {
+        if (hold == holding) return
+        val mp = player ?: run { holding = hold; return }
+        holding = hold
+        runCatching { if (hold) mp.pause() else mp.start() }
+        if (hold) stopTicker() else startTicker()
+        isPlaying = !hold && runCatching { mp.isPlaying }.getOrDefault(false)
+        notifyState()
+    }
+
+    /**
      * Audio session of the current [MediaPlayer]. The equalizer must be attached
      * to this session — attaching it to session 0 (the old code) builds an
      * Equalizer that is not wired to any output, so every band change was lost.
