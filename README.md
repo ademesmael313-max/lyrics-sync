@@ -441,6 +441,53 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## The bold line lands on the wrong lyric (3.22.0)
+
+The report was "the active line doesn't bold properly". The bold itself was always
+there — `sans-serif` `BOLD` against `NORMAL`, a 5.5 % scale spring, pure white against
+`#60FFFFFF`. What was wrong was **which line** got it, and in a sheet that changes line
+every few seconds, a bold on the wrong row reads as "the highlighting is broken".
+
+### Three separate causes, found by writing the times down as tests
+
+**1. The bold started before singing did.** `indexAt` returns the last stamp that has
+passed, so line one is "active" from 0:00 until the first line arrives — a bold line
+sitting under a thirty-second intro, claiming the song is being sung when it has not
+started. The sheet now shows **no active line during an intro** and the row stays an
+ordinary idle weight.
+
+**2. A blank "♪" row swallowed the lyric before it.** Instrumental markers are rows with
+a timestamp and no words. Skipping them in the search (the obvious fix) walked the cursor
+*backwards past a written line* — which is why, mid-verse, the bold could disappear
+entirely. The row is now found by its stamp and the bold falls back to the last line with
+words, which is what that stamp actually means.
+
+**3. A tagger's correction was rendered as a line change.** When a sheet is 3 s out, the
+correction leaves two stamps a fraction of a second apart, and the sheet flashed a line
+nobody could read. A line that is replaced within 1.4 s no longer steals the bold; the
+line being read keeps it.
+
+All three now live in one place, `lrc/ActiveLine.kt`, Android-free, and are covered by
+`ActiveLineTest` — including the two bugs my own first draft introduced, which the tests
+caught before the build did.
+
+### What was actually missing from the look
+- **Three weights, not two.** Idle rows are `sans-serif-medium` and only the active row
+  is bold, so the bold one is the only heavy weight in the sheet. The old sheet mixed
+  bold and normal, which reads as inconsistent rather than as emphasis.
+- **Past and future are no longer the same grey.** Lines already sung keep more contrast
+  than the ones still coming, instead of both being `#60FFFFFF` and distinguishable only
+  by their position on screen.
+- **Word-by-word now works in the sheet**, not just the floating card, which was
+  backwards: the sheet is where you read along. The sung portion of the active line is
+  filled in the accent colour at word boundaries across the wrapped block, so a
+  two-row line lights up across its line break. It follows the existing
+  **Word by word** switch.
+- **The floating card's preview line uses the same rules** — the next thing that is
+  *sung*, never a "♪" row.
+
+**Tests:** `ActiveLineTest` 8, full suite **271 passed / 0 failed**. Build 57 / 3.22.0.
+
 ## Volume levelling from ReplayGain tags (3.21.0)
 
 The last item on the list, and the one that needed the smallest amount of new code and

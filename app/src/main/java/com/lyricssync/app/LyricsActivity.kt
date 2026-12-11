@@ -136,6 +136,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         }
         syncView.scale = prefs.lyricScale
         syncView.plainStyle = prefs.plainLyrics
+        syncView.wordByWord = prefs.lyricWordByWord
         bindMood()
         bindMemoryChip()
         applyBackdrop()
@@ -456,6 +457,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             return
         }
         syncView.plainStyle = prefs.plainLyrics
+        syncView.wordByWord = prefs.lyricWordByWord
         titleView.text = prefs.displayTitle(track.uri, track.title)
         // Pick up whatever correction this song earned on a previous listen.
         songOffsetMs = prefs.lyricOffset(track.uri)
@@ -627,10 +629,10 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             onChanged = {
                 syncView.scale = prefs.lyricScale
                 syncView.plainStyle = prefs.plainLyrics
+                syncView.wordByWord = prefs.lyricWordByWord
                 applyBackdrop()
-        bindMood()
-        bindMemoryChip()
-                applyBackdrop()
+                bindMood()
+                bindMemoryChip()
                 renderControls()
             },
             actions = listOf(

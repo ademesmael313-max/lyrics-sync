@@ -9,6 +9,7 @@ import android.util.AttributeSet
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
+import com.lyricssync.app.lrc.ActiveLine
 import com.lyricssync.app.lrc.LyricLine
 import kotlin.math.abs
 import kotlin.math.exp
@@ -142,6 +143,41 @@ class SpotifyLyricsView @JvmOverloads constructor(
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         textAlign = Paint.Align.LEFT
         color = 0x60FFFFFF
+    }
+
+    /**
+     * Three weights, not two.
+     *
+     * The sheet used to pick between `BOLD` and `NORMAL` per row, which made the
+     * active line heavier only *after* it had already been the active line for half
+     * a spring. A medium weight for the idle rows means the bold one is the only
+     * weight in the sheet that is heavier than the rest, which is what makes it read
+     * as the current line at a glance — and it is what the flat style needed, where
+     * there is no scale and no glow to carry the signal on their own.
+     */
+    private val REGULAR_FACE: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    private val MEDIUM_FACE: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private val BOLD_FACE: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
+
+    /**
+     * Light the sung words of the active line in the accent colour, left to right.
+     *
+     * The app has had this in the floating card for a while and never in the sheet,
+     * which is backwards: the sheet is where you read along. It is off when the
+     * sheet is flat only in the sense that it uses the flat accent rather than the
+     * mood tint.
+     */
+    var wordByWord = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    /** Paint for the sung portion of the active line. */
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        textAlign = Paint.Align.LEFT
     }
 
     private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -417,30 +453,14 @@ class SpotifyLyricsView @JvmOverloads constructor(
     // ------------------------------------------------------------------ index
 
     /**
-     * Last line whose start is at or before [time]. Binary search over `startMs`
-     * — O(log n) per tick instead of filtering the list.
+     * Which row is bold at [timeMs].
+     *
+     * Delegated to [ActiveLine], which owns the two rules this view kept getting
+     * wrong on its own: a blank or unstamped row is never bold (its stamp belongs to
+     * the line that follows it), and a line that is replaced within a second is not
+     * flashed (a tagger's 200 ms correction is not a lyric).
      */
-    private fun activeIndexAt(timeMs: Long): Int {
-        var low = 0
-        var high = lines.size - 1
-        var found = -1
-        while (low <= high) {
-            val mid = (low + high) ushr 1
-            val start = lines[mid].startMs
-            if (start < 0L) {
-                // Unstamped lines are skipped: they never become active.
-                low = mid + 1
-                continue
-            }
-            if (start <= timeMs) {
-                found = mid
-                low = mid + 1
-            } else {
-                high = mid - 1
-            }
-        }
-        return found
-    }
+    private fun activeIndexAt(timeMs: Long): Int = ActiveLine.activeAt(lines, timeMs)
 
     // --------------------------------------------------------------- measuring
 
@@ -520,6 +540,12 @@ class SpotifyLyricsView @JvmOverloads constructor(
     }
 
     private fun needsFrames(): Boolean {
+        // A running word fill is motion even when no row is springing.
+        if (wordByWord && activeIndex in lines.indices && lines[activeIndex].isTimed &&
+            playheadMs >= lines[activeIndex].startMs
+        ) {
+            return true
+        }
         // A live clock means the playhead needs a frame even when nothing on
         // screen is moving yet — otherwise a line change waits for the next tick.
         var moving = clock != null || scrollVelocity > 0.5f || !autoFollow
@@ -682,10 +708,23 @@ class SpotifyLyricsView @JvmOverloads constructor(
 
             val scaleUp = if (plainStyle) 1f else 1f + 0.055f * anim
             val size = dp(textSizeSp) * scale * scaleUp
-            val paint = if (anim > 0.5f) activePaint else idlePaint
+            // The weight is the signal, and it is carried by *this row's own* spring
+            // rather than by a threshold: a row that is becoming active thickens as
+            // it rises, so the bold line is a state the eye follows instead of a
+            // jump from regular to bold at some arbitrary moment in the transition.
+            val paint = if (anim > 0.5f) activePaint else if (plainStyle) activePaint else idlePaint
+            paint.typeface = if (anim > 0.5f) BOLD_FACE else if (plainStyle) MEDIUM_FACE else REGULAR_FACE
             paint.textSize = size
             // Cross-fade colour: idle #60FFFFFF → active #FFFFFF via the spring value.
-            val idleAlpha = if (plainStyle) 0x8A else 0x60
+            // Past lines stay readable, future lines are a preview. The old sheet
+            // gave both the same grey, so "already sung" and "not yet" were only
+            // distinguishable by position on screen.
+            val passed = lines[index].isTimed && lines[index].startMs < playheadMs
+            val idleAlpha = when {
+                plainStyle -> if (passed) 0x9A else 0x86
+                passed -> 0x8C
+                else -> 0x5C
+            }
             val alpha = ((idleAlpha + (0xFF - idleAlpha) * anim) * dim).roundToInt().coerceIn(0, 255)
             // Mood recolor: only the active row carries the tint, and it comes in
             // with the spring so a mood change reads as the line warming up.
@@ -733,9 +772,43 @@ class SpotifyLyricsView @JvmOverloads constructor(
             canvas.save()
             // Scale from the row's left edge so wide lines never spill.
             if (!plainStyle) canvas.scale(scaleUp, scaleUp, left, top + rowHeight[index] / 2f)
-            rows.forEach { row ->
-                canvas.drawText(row, left, baseline, paint)
-                baseline += lineHeight
+            // Word fill: the sung part of the active line is drawn in the accent on
+            // top of the plain text, clipped at a word boundary so no half-word is
+            // ever coloured in the wrong direction. Only the active row, and only
+            // when it is timed: an estimated or unsynced sheet has nowhere honest to
+            // put the edge.
+            val fill = if (index == activeIndex && wordByWord && lines[index].isTimed && anim > 0.4f) {
+                ActiveLine.lineProgress(lines, index, playheadMs)
+            } else 0f
+            if (fill <= 0f) {
+                rows.forEach { row ->
+                    canvas.drawText(row, left, baseline, paint)
+                    baseline += lineHeight
+                }
+            } else {
+                // The unsung part is drawn solid, not in the idle grey: the active
+                // line is one line, and half of it fading out would make the fill look
+                // like it is deleting the words rather than colouring them in.
+                paint.color = (0xFF shl 24) or (paint.color and 0x00FFFFFF)
+                fillPaint.textSize = size
+                fillPaint.typeface = BOLD_FACE
+                fillPaint.color = accentColor
+                // The fill spans the whole wrapped block: the fraction is measured
+                // in characters across all rows, so a two-row line lights up across
+                // the line break rather than restarting on row two.
+                val total = rows.sumOf { it.length }.coerceAtLeast(1)
+                var consumed = 0f
+                val upTo = (fill * total)
+                rows.forEach { row ->
+                    canvas.drawText(row, left, baseline, paint)
+                    val room = upTo - consumed
+                    if (room > 0f) {
+                        val portion = if (room >= row.length) row else row.substring(0, room.toInt())
+                        canvas.drawText(portion, left, baseline, fillPaint)
+                    }
+                    consumed += row.length
+                    baseline += lineHeight
+                }
             }
             canvas.restore()
         }
