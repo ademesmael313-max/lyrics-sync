@@ -441,6 +441,65 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Most played by period, and your listening as CSV (3.19.0)
+
+"Most played" was one lifetime number per song. A track played twelve times in 2019
+outranked whatever is on repeat this week, and it always would: the counter had no
+dates in it, so the *when* was gone the moment it was written.
+
+### The dated log
+`stats/PlayLog.kt` records each play against a **day**, not a timestamp:
+
+```
+20798:content://media/external/audio/media/1234:2
+20798:content://media/external/audio/media/999:1
+20801:content://media/external/audio/media/1234:3
+```
+
+`epochDay:uri:count`, pruned to a rolling five years on every write. A day is the
+finest granularity any period needs, a song played eleven times in an evening costs
+one line that grows a digit rather than eleven lines, and a library of a few hundred
+songs stays well inside a `SharedPreferences` value. Malformed lines are skipped,
+never fatal, and a clock that jumps into the future does not leave a play dated
+tomorrow sitting in the log.
+
+### Four periods
+The **Most played** chip now opens a period switcher instead of a pre-sorted list:
+
+- **Past week** — seven days, today included
+- **Past 12 months** — a rolling 365
+- **This year** — 1 January of the calendar year, not 365 days back
+- **Past 5 years** — the whole log
+
+Each is a separate ranking, with its own totals. A period with no plays says so; it
+does not quietly fall back to all-time, because an empty week is a true answer.
+`Recap` and the "Your listening" screen keep using the lifetime counter — they are
+about the whole relationship with the library, not a window.
+
+### CSV export
+Three tables, because they answer three questions and a spreadsheet user wants them
+apart rather than glued into one wide sheet:
+
+| file | rows |
+|---|---|
+| `lyrics-sync-songs-YYYY-MM-DD.csv` | one per song, a column per period, plus total |
+| `lyrics-sync-artists-YYYY-MM-DD.csv` | the same summed per artist |
+| `lyrics-sync-history-YYYY-MM-DD.csv` | the raw log: day, year, title, artist, plays |
+
+Escaping is real RFC 4180 — a title with a comma or a quote is quoted and its quotes
+doubled, and a newline inside a field is flattened so it cannot split a row. A broken
+CSV is silent: the file opens, the columns are just wrong afterwards.
+
+Files are written to the app's own `exports/` folder and handed to the share sheet,
+because writing into shared Downloads needs a `MediaStore` permission conversation
+and then the user cannot find the file. **Settings → Listening data** has the switch
+for a weekly automatic copy (written on launch once the interval has passed — no
+WorkManager, no background wake-up) and an "Export now" row.
+
+`PlayLogTest` (19) and `ListeningCsvTest` (11) cover the boundaries a statistic lives
+or dies by: the first and last day of a window, the first of January, leap days,
+pruning, the entry cap, and every escaping case.
+
 ## Multi artists and real genres (3.18.0)
 
 A tag is one string, but it often means several names. `Drake feat. Rihanna` filed a
