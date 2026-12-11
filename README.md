@@ -441,6 +441,46 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Multi-select in the library (3.26.0)
+
+Every bulk job used to be one song at a time: twelve tracks into a playlist meant twelve
+dialogs, and clearing the queue meant one "…" tap per row.
+
+**Long-press a song** to start selecting. The header becomes **"3 selected"**, taps now
+pick instead of play, and the filter glyph is replaced by an ✕ (the two are never on
+screen together, so the header keeps exactly one action in that corner). Back leaves
+selection before it leaves the list.
+
+The per-row `…` glyph hides while selecting and a **tick** takes its place, so there is
+still one glyph per screen. Picked rows are tinted rather than boxed — a border per row
+reads as a table.
+
+Tap the **count** in the header to open the actions:
+
+- **Play 3 songs** · **Play next** · **Add to queue**
+- **Add to playlist…** — existing or new
+- **Share 3 songs** — as text lines, `Title — Artist`
+- **Remove 3 from queue** — only offered when the list *is* the queue, and it names the
+  count before it does anything
+
+### The decisions behind it
+- **Selection is stored as uris, not positions or objects.** A song keeps its identity
+  when the list is re-sorted or filtered. This is the one rule that prevents a bulk
+  "remove" from acting on a song the user cannot see.
+- **Prune on every filter change.** Changing the filter rebuilds the list, so anything
+  picked that is no longer visible is dropped, and if that empties the set the mode ends.
+- **Unpicking the last song ends the mode.** A mode with an empty selection has no
+  actions and no meaning, and would quietly swallow every tap.
+- **"Select all" only adds.** A second press must not clear what was hand-picked; that is
+  what makes a select-all feel like a trap. (There is no range-pick: `ListView` has no
+  modifier key, so toggle plus select-all is the honest version.)
+- **Long-press was free.** `TrackListAdapter` only claimed a tap and a per-row menu, so
+  the gesture costs nothing and steals nothing.
+
+`ui/Selection.kt` holds the set and its rules as plain Kotlin, tested without a device.
+
+**Tests:** `SelectionTest` 11, full suite **313 passed / 0 failed**. Build 62 / 3.26.0.
+
 ## Trending, for you, and your artists (3.25.0)
 
 Three shelves, because they are three different questions:

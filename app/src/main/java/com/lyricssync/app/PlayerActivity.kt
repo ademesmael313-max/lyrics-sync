@@ -111,6 +111,18 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private var filter: Pair<String, List<Track>>? = null
     private var lastRows = ArrayList<Array<Pair<String, () -> Unit>>>()
 
+    /**
+     * The songs picked for a bulk action, and the instance that draws them.
+     *
+     * Held on the activity, not the adapter, so the header, the back button and the
+     * action sheet all read the same set.
+     */
+    private val selection = com.lyricssync.app.ui.Selection()
+    private var songAdapter: com.lyricssync.app.ui.TrackListAdapter? = null
+
+    /** What is on screen now, for "Select all" — the filtered list, not the library. */
+    private var shownSongs: List<Track> = emptyList()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_player)
@@ -166,6 +178,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         findViewById<ImageButton>(R.id.btnFilter).setOnClickListener {
             filterButtonAction?.invoke()
         }
+        findViewById<ImageButton>(R.id.btnSelectExit).setOnClickListener { exitSelection() }
         findViewById<View>(R.id.miniInfo).setOnClickListener { openNowPlaying() }
         // Lyrics were reachable only through Now Playing; the bar has them now.
         findViewById<View>(R.id.miniLyrics).setOnClickListener {
@@ -551,9 +564,19 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         } else null
         val screen = ListScreen(this)
         shelves?.let { screen.setHeader(it) }
-        val adapter = TrackListAdapter(TrackRow.Subtitle.ARTIST_ALBUM, { track, position ->
-            playFrom(list, position, filter?.first ?: "Songs")
-        }, { track -> TrackSheet.show(this, track, player, sleep, onLibraryChanged = { renderMiniPlayer() }) })
+        val adapter = TrackListAdapter(
+            TrackRow.Subtitle.ARTIST_ALBUM,
+            { track, position ->
+                if (selection.active) {
+                    selection.toggle(track.uri)
+                    renderSelection()
+                } else {
+                    playFrom(list, position, filter?.first ?: "Songs")
+                }
+            },
+            { track -> TrackSheet.show(this, track, player, sleep, onLibraryChanged = { renderMiniPlayer() }) },
+            { track -> startSelection(track) }
+        )
         adapter.updateNowPlaying(player.current()?.uri)
         screen.listView.adapter = adapter
         // No pill grid above the list: filters live behind the header button, so
@@ -566,6 +589,21 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         } else {
             screen.hideEmpty()
             adapter.submit(list)
+        }
+        songAdapter = adapter
+        shownSongs = list
+        // A filter change rebuilds this list, so anything picked that is no longer
+        // visible must not survive into a bulk action.
+        if (selection.active) {
+            selection.prune(list.map { it.uri })
+            if (selection.active) {
+                adapter.bindSelection(selection)
+                renderSelection()
+            } else {
+                exitSelection(redraw = false)
+            }
+        } else {
+            adapter.bindSelection(null)
         }
         mount(screen)
         titleView.text = filter?.first ?: "Songs"
@@ -679,6 +717,148 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             }
         })
         return column
+    }
+
+    // --------------------------------------------------------------- selection
+
+    /** Long-press: enter selection mode with this song picked. */
+    private fun startSelection(track: Track) {
+        if (tab == Tab.NOW) {
+            // Selection lives in the song list; the Play tab is the player.
+            selectTab(Tab.SONGS)
+            return
+        }
+        selection.start(track.uri)
+        songAdapter?.bindSelection(selection)
+        renderSelection()
+        // One short beat, so the mode change is felt rather than only seen.
+        findViewById<View>(R.id.screenTitle).animate().alpha(0.4f).setDuration(70L)
+            .withEndAction { findViewById<View>(R.id.screenTitle).animate().alpha(1f).setDuration(110L).start() }
+            .start()
+    }
+
+    /**
+     * Paints the header for selection mode.
+     *
+     * Title becomes the count and the filter glyph is replaced by the exit, so the
+     * header never gains a fourth control — and there is no way to open a filter card
+     * that would rebuild the list underneath a live selection.
+     */
+    private fun renderSelection() {
+        val picking = selection.active
+        titleView.text = if (picking) "${selection.count} selected" else (filter?.first ?: "Songs")
+        subtitleView.text = if (picking) "Tap songs to pick · long-press to start again" else librarySubtitle()
+        filterButtonVisible(!picking)
+        findViewById<View>(R.id.btnSelectExit).visibility = if (picking) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.btnSearch).visibility = if (picking) View.GONE else View.VISIBLE
+        titleView.isClickable = picking
+        titleView.setOnClickListener {
+            if (picking) showSelectionActions()
+        }
+    }
+
+    /** The subtitle the header already shows when nothing is picked. */
+    private fun librarySubtitle(): String = when {
+        !media.hasPermission() -> "Demo mode · allow music access to see your library"
+        else -> "${tracks.size} songs · ${Grouping.totalDuration(tracks)}"
+    }
+
+    private fun exitSelection(redraw: Boolean = true) {
+        selection.clear()
+        if (redraw) {
+            songAdapter?.bindSelection(null)
+            renderSelection()
+        }
+        findViewById<View>(R.id.btnSelectExit).visibility = View.GONE
+        findViewById<View>(R.id.btnSearch).visibility = View.VISIBLE
+        filterButtonVisible(true)
+    }
+
+    /** The bulk action sheet. Every label names the count, per the destructive rule. */
+    private fun showSelectionActions() {
+        if (selection.isEmpty) return
+        val chosen = shownSongs.filter { selection.contains(it.uri) }
+        if (chosen.isEmpty()) return
+        val n = chosen.size
+        val shots = arrayListOf<String>()
+        shots += "Play $n song" + if (n == 1) "" else "s"
+        shots += "Play next"
+        shots += "Add to queue"
+        shots += "Add to playlist…"
+        shots += "Share $n song" + if (n == 1) "" else "s"
+        if (filter?.first == "Queue") shots += "Remove $n from queue"
+        AlertDialog.Builder(this)
+            .setTitle("$n selected")
+            .setItems(shots.toTypedArray()) { _, index ->
+                when (shots[index]) {
+                    shots[0] -> { exitSelection(); playFrom(chosen, 0, "Selection") }
+                    shots[1] -> { player.enqueueNext(chosen); exitSelection(); toast("$n song" + (if (n == 1) "" else "s") + " up next") }
+                    shots[2] -> { player.append(chosen); exitSelection(); toast("Added $n to queue") }
+                    shots[3] -> addSelectionToPlaylist(chosen)
+                    shots[4] -> shareSongs(chosen)
+                    else -> removeSelectionFromQueue(chosen)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun addSelectionToPlaylist(chosen: List<Track>) {
+        val names = prefs.playlistNames().toMutableList()
+        names += "New playlist…"
+        AlertDialog.Builder(this)
+            .setTitle("Add ${chosen.size} to playlist")
+            .setItems(names.toTypedArray()) { _, index ->
+                if (index == names.lastIndex) {
+                    promptPlaylistName { name ->
+                        prefs.savePlaylist(name, chosen.map { it.uri })
+                        exitSelection()
+                        toast("Created \"$name\" with ${chosen.size}")
+                    }
+                } else {
+                    val name = names[index]
+                    prefs.savePlaylist(name, prefs.playlistTracks(name) + chosen.map { it.uri })
+                    exitSelection()
+                    toast("Added ${chosen.size} to $name")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Shares the picked songs as text — file sharing of many tracks is a different job. */
+    private fun shareSongs(chosen: List<Track>) {
+        val body = chosen.joinToString("\n") { song ->
+            val title = prefs.displayTitle(song.uri, song.title)
+            val artist = prefs.displayArtist(song.uri, song.artist)
+            "$title — $artist"
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "${chosen.size} song" + if (chosen.size == 1) "" else "s")
+            putExtra(Intent.EXTRA_TEXT, body)
+        }
+        runCatching { startActivity(Intent.createChooser(send, "Share songs")) }
+        exitSelection()
+    }
+
+    private fun removeSelectionFromQueue(chosen: List<Track>) {
+        // A destructive action names the count, and does not guess.
+        AlertDialog.Builder(this)
+            .setTitle("Remove ${chosen.size} from queue?")
+            .setMessage("They stop playing after the current song. Nothing is deleted from your device.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Remove") { _, _ ->
+                val uris = chosen.map { it.uri }.toHashSet()
+                // Backwards, so the index of every row still to be removed is valid.
+                val inQueue = player.queue.all()
+                for (index in inQueue.indices.reversed()) {
+                    if (inQueue[index].uri in uris) player.removeAt(index)
+                }
+                exitSelection()
+                selectTab(Tab.QUEUE)
+            }
+            .show()
     }
 
     /**
@@ -1387,6 +1567,31 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }
     }
 
+    /** Name prompt used by the bulk "Add to playlist…" path, then hands the name back. */
+    private fun promptPlaylistName(onName: (String) -> Unit) {
+        val input = EditText(this).apply {
+            hint = "Playlist name"
+            background = Theme.rounded(colors.surfaceAlt, Headers.dp(this@PlayerActivity, 14).toFloat(), colors.divider)
+            setPadding(Headers.dp(this@PlayerActivity, 14), Headers.dp(this@PlayerActivity, 12),
+                Headers.dp(this@PlayerActivity, 14), Headers.dp(this@PlayerActivity, 12))
+        }
+        val wrapper = FrameLayout(this).apply {
+            setPadding(Headers.dp(this@PlayerActivity, 20), Headers.dp(this@PlayerActivity, 8),
+                Headers.dp(this@PlayerActivity, 20), 0)
+            addView(input, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("New playlist")
+            .setView(wrapper)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Create") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) onName(name) else toast("Please enter a name")
+            }
+            .show()
+    }
+
     private fun promptNewPlaylist() {
         val input = EditText(this).apply {
             hint = "Playlist name"
@@ -1514,6 +1719,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     @Deprecated("Framework back handling")
     override fun onBackPressed() {
+        if (selection.active) {
+            // Back leaves selection before it leaves the list: the mode is a detour,
+            // not a place.
+            exitSelection()
+            return
+        }
         if (filter != null) {
             filter = null
             selectTab(tab)
