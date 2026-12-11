@@ -316,6 +316,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                     }
                 }
                 com.lyricssync.app.media.TagIndex.start(this, tracks)
+                // Same one-off read for ReplayGain tags, only when levelling is on.
+                com.lyricssync.app.media.ReplayGainIndex.start(this, tracks)
                 // Weekly CSV copy of the listening data, when the user turned it on.
                 maybeAutoExport()
                 // Quietly fill in whatever the library is missing, and tell the

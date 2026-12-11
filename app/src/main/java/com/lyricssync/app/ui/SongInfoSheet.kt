@@ -8,6 +8,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.lyricssync.app.media.MediaRepository
+import com.lyricssync.app.media.ReplayGain
 import com.lyricssync.app.media.TagReader
 import com.lyricssync.app.media.Track
 import com.lyricssync.app.player.PlayerController
@@ -108,6 +109,26 @@ object SongInfoSheet {
         field(activity, column, "Channels", value(frame?.channels), colors, ::dp)
         field(activity, column, "Size", sizeLabel(media["Size"], file), colors, ::dp)
         field(activity, column, "MIME type", value(media["MIME type"]), colors, ::dp)
+
+        // --- levelling
+        // Shown only when the file carries the tags: a row of "[unknown]" under every
+        // untagged song would read as a fault rather than as "this file has none".
+        val fromId3 = ReplayGain.readings(id3)
+        val hasId3Gain = fromId3.first != null || fromId3.second != null
+        val gainTags = if (hasId3Gain) {
+            fromId3
+        } else {
+            file?.let { ReplayGain.readings(ReplayGain.fromFile(it)) }
+        }?.takeIf { it.first != null || it.second != null }
+        if (gainTags != null) {
+            section(activity, column, "Level", colors, ::dp)
+            gainTags.first?.let {
+                field(activity, column, "ReplayGain (track)", ReplayGain.label(it), colors, ::dp)
+            }
+            gainTags.second?.let {
+                field(activity, column, "ReplayGain (album)", ReplayGain.label(it), colors, ::dp)
+            }
+        }
 
         // --- library
         section(activity, column, "Library", colors, ::dp)

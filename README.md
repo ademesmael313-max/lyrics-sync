@@ -441,6 +441,58 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Volume levelling from ReplayGain tags (3.21.0)
+
+The last item on the list, and the one that needed the smallest amount of new code and
+the largest amount of restraint.
+
+The app now reads `REPLAYGAIN_TRACK_GAIN` / `REPLAYGAIN_ALBUM_GAIN` — the values
+ReplayGain, mp3gain, foobar2000, Quod Libet and Picard have been writing into files since
+2001 — and uses them to play the library at a consistent level. Off by default: a player
+that quietly changes how your music sounds is the thing people complain about.
+
+**What it does not do: analyse audio.** Computing ReplayGain means decoding the file,
+running the equal-loudness filter, RMS over 50 ms windows and a histogram curve — seconds
+per song, over an entire library, before it does anything at all. Reading the tags a
+tagger already wrote is a 256 KB read per file, needs no dependency, and gives exactly the
+same number. A song with no tags plays exactly as mastered, which is what the app did
+before this existed.
+
+### The details that decide whether it sounds right
+- **Track vs. album mode.** Track mode makes every song equally loud, which flattens a
+  quiet piano interlude into the chorus after it. Album mode moves a whole album together
+  so that contrast survives — that is the mode people who care about this use. Track gain
+  still wins in track mode and album gain wins in album mode, with the other as fallback,
+  because a file tagged only with an album gain is common.
+- **Clamped to −18 … +12 dB.** A tag asking for +40 dB clips the output into distortion;
+  one asking for −40 dB silences the song. Both are corrupt data far more often than real
+  mastering, so the reading is clamped, not obeyed.
+- **A broken tag is null, not zero.** Zero means "leave this song alone". A tag reading
+  `-inf`, `nan` or `loud` must not be read as an instruction to not change anything, or
+  worse as a real number — so the parser returns null and the song plays untouched.
+- **Localised decimals parse.** `-1,5 dB` from a tagger running in a comma-decimal locale
+  is a real thing, and it used to be the difference between "this works" and "this does
+  nothing" on a German or French machine.
+- **Loudness-only files are converted.** ReplayGain 2.0 tools often write only
+  `REPLAYGAIN_TRACK_LOUDNESS` (BS.1770 LUFS). The gain is one subtraction from the −18 LUFS
+  target, so those files level too.
+- **The gain is its own multiplier.** It sits beside volume, ducking and the sleep fade
+  rather than being written into the volume value — otherwise the volume slider would move
+  by itself between songs, and turning levelling off would leave the last song's offset
+  behind.
+- **Both sides of a crossfade are levelled.** The outgoing and incoming players are two
+  different files; levelling only the one the queue points at would make the hand-over
+  louder in one half than the other, which is the exact problem it exists to fix.
+
+`Song info` shows the readings the file carries, but only when it carries them — a row of
+`[unknown]` under every untagged song reads as a fault rather than as "this file has none".
+
+**Where it lives:** `media/ReplayGain.kt` (parsing, picking, dB maths — Android-free),
+`media/ReplayGainIndex.kt` (the background pass and the per-URI / per-album cache),
+`PlayerController.levelFactor`, Settings → **Volume levelling**.
+
+**Tests:** `ReplayGainTest` 15, full suite **263 passed / 0 failed**.
+
 ## Crossfade: two songs, one hand-over (3.20.0)
 
 The app has had a **DJ filter sweep** — the last seven seconds high-passed away so the

@@ -8,6 +8,8 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import com.lyricssync.app.media.ReplayGain
+import com.lyricssync.app.media.ReplayGainIndex
 import com.lyricssync.app.media.Track
 import java.io.File
 
@@ -382,6 +384,16 @@ class PlayerController(private val context: Context) {
     private var fadeLevel = 1f
 
     /**
+     * ReplayGain level factor, 1 while levelling is off or the song has no tags.
+     *
+     * Kept as its own multiplier for the same reason as [fadeLevel]: it belongs to the
+     * *song*, not to the user's volume setting, so a song change must not write it
+     * into [volumeLevel] (the volume slider would then move by itself) and turning
+     * levelling off must restore the original level without touching anything else.
+     */
+    private var levelFactor = 1f
+
+    /**
      * Where the next lyric line starts, in ms from the current track's beginning,
      * or -1 when nothing is loaded. The lyric screen keeps this up to date so the
      * sleep fade can end on a line rather than in the middle of a word.
@@ -425,12 +437,31 @@ class PlayerController(private val context: Context) {
         applyOutputGains()
     }
 
-    /** Single place that turns volume, balance and ducking into the two gains. */
+    /** Single place that turns volume, balance, ducking and levelling into the two gains. */
     private fun applyOutputGains() {
-        val base = volumeLevel * duckFactor * fadeLevel
+        val base = volumeLevel * duckFactor * fadeLevel * levelFactor
         val left = base * (if (balanceLevel > 0f) 1f - balanceLevel else 1f)
         val right = base * (if (balanceLevel < 0f) 1f + balanceLevel else 1f)
         runCatching { player?.setVolume(left, right) }
+    }
+
+    // ---------------------------------------------------------- replay gain
+
+    /** The track's playback level multiplier, 1 when levelling is off or untagged. */
+    private fun levelFor(track: Track?): Float {
+        if (track == null) return 1f
+        if (!prefs.replayGain) return 1f
+        val basis = if (prefs.replayGainAlbum) ReplayGain.Basis.ALBUM else ReplayGain.Basis.TRACK
+        return ReplayGainIndex.linear(track.uri, track.albumId, basis)
+    }
+
+    /**
+     * Re-applies the level to the playing song, for when the setting changes while
+     * something is playing. Does not need a reload: only a gain multiplier moves.
+     */
+    fun refreshReplayGain() {
+        levelFactor = levelFor(current())
+        applyOutputGains()
     }
 
     /** Remembered position for a track, 0 when there is none worth using. */
@@ -504,6 +535,7 @@ class PlayerController(private val context: Context) {
         balanceLevel = store.eqBalance
         speedLevel = store.playbackSpeed
         duckFactor = 1f
+        levelFactor = levelFor(track)
         applyOutputGains()
         EqEngine.onSession(context, audioSessionId)
         handlers.toList().forEach { runCatching { it.onAudioSession(audioSessionId) } }
@@ -636,7 +668,7 @@ class PlayerController(private val context: Context) {
         val outGain = Crossfade.outgoingGain(elapsed, crossfadeLengthMs)
         val inGain = Crossfade.incomingGain(elapsed, crossfadeLengthMs)
         applyGain(mp, outGain)
-        incoming?.let { applyGain(it, inGain) }
+        incoming?.let { applyGain(it, inGain, incomingTrack) }
         if (Crossfade.finished(elapsed, crossfadeLengthMs)) endCrossfade(complete = true)
     }
 
@@ -707,6 +739,8 @@ class PlayerController(private val context: Context) {
             // is the current song it has to be able to, or the queue stops dead at
             // the end of the first crossfaded track.
             runCatching { inMp.setOnCompletionListener { onCompleted() } }
+            // The promoted player is now the current song, so its own reading applies.
+            levelFactor = levelFor(current())
             applyGain(inMp, 1f)
             EqEngine.onSession(context, audioSessionId)
             handlers.toList().forEach { runCatching { it.onAudioSession(audioSessionId) } }
@@ -760,9 +794,20 @@ class PlayerController(private val context: Context) {
         }
     }
 
-    /** Volume for one player, keeping the user's own level and the sleep fade intact. */
-    private fun applyGain(mp: MediaPlayer, gain: Float) {
-        val base = volumeLevel * duckFactor * fadeLevel * gain.coerceIn(0f, 1f)
+    /**
+     * Volume for one player, keeping the user's own level and the sleep fade intact.
+     *
+     * [track] only matters when it differs from the current song: during a crossfade
+     * the two players are two different files, and level two songs against one gain
+     * and the whole point (they should be equally loud) is lost.
+     */
+    private fun applyGain(mp: MediaPlayer, gain: Float, track: Track? = null) {
+        val level = when {
+            track == null -> levelFactor
+            current()?.sameAs(track) == true -> levelFactor
+            else -> levelFor(track)
+        }
+        val base = volumeLevel * duckFactor * fadeLevel * level * gain.coerceIn(0f, 1f)
         val left = base * (if (balanceLevel > 0f) 1f - balanceLevel else 1f)
         val right = base * (if (balanceLevel < 0f) 1f + balanceLevel else 1f)
         runCatching { mp.setVolume(left, right) }

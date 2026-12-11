@@ -379,6 +379,30 @@ class Prefs(private val context: Context) {
         get() = prefs.getLong(KEY_TAG_PASS_DONE, 0L)
         set(value) = prefs.edit().putLong(KEY_TAG_PASS_DONE, value).apply()
 
+    // ----------------------------------------------------------- replay gain
+
+    /**
+     * Level every song against the ReplayGain tags already in its file.
+     *
+     * Off by default: it changes what you hear, and a player that quietly alters the
+     * output of the music you chose is the thing people complain about. On, it only
+     * acts on files that carry the tags — an untagged file plays exactly as mastered.
+     */
+    var replayGain: Boolean
+        get() = prefs.getBoolean(KEY_REPLAYGAIN, false)
+        set(value) = prefs.edit().putBoolean(KEY_REPLAYGAIN, value).apply()
+
+    /**
+     * Album mode: one gain per album instead of one per song.
+     *
+     * The difference is not subtle. Track mode makes every song equally loud, which
+     * flattens a quiet piano interlude into the loud chorus after it; album mode moves
+     * the whole album together and keeps that contrast.
+     */
+    var replayGainAlbum: Boolean
+        get() = prefs.getBoolean(KEY_REPLAYGAIN_ALBUM, false)
+        set(value) = prefs.edit().putBoolean(KEY_REPLAYGAIN_ALBUM, value).apply()
+
     // ------------------------------------------------------------ lyric style
 
     /**
@@ -711,6 +735,8 @@ class Prefs(private val context: Context) {
         const val KEY_REMEMBER_QUEUE = "remember_queue"
         const val KEY_LIBRARY_PATH = "library_path"
         const val KEY_TRACK_COUNT = "track_count"
+        const val KEY_REPLAYGAIN = "replaygain"
+        const val KEY_REPLAYGAIN_ALBUM = "replaygain_album"
         const val KEY_VOLUME = "volume"
         const val KEY_CARD_Y = "card_y"
         const val KEY_CARD_HEIGHT = "card_height"
