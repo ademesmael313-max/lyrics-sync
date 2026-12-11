@@ -94,6 +94,19 @@
             android:visibility="gone" />
     </LinearLayout>
 
+    <!-- Selection tick. A ring in the same slot family as the menu glyph, shown
+         only in selection mode; it is a plain TextView so the check needs no asset. -->
+    <TextView
+        android:id="@+id/trackPick"
+        android:layout_width="22dp"
+        android:layout_height="22dp"
+        android:layout_marginEnd="8dp"
+        android:gravity="center"
+        android:textSize="13sp"
+        android:textColor="#0B0F14"
+        android:fontFamily="sans-serif-medium"
+        android:visibility="gone" />
+
     <ImageButton
         android:id="@+id/trackMore"
         android:layout_width="40dp"

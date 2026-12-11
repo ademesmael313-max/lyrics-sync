@@ -105,12 +105,26 @@ object RowColors {
 class TrackListAdapter(
     private val subtitleMode: TrackRow.Subtitle = TrackRow.Subtitle.ARTIST_ALBUM,
     private val onTrack: (Track, Int) -> Unit,
-    private val onMore: (Track) -> Unit
+    private val onMore: (Track) -> Unit,
+    /**
+     * Long-press on a row. This gesture was unused until multi-select existed, so it
+     * costs nothing to claim: the row tap and the per-row menu keep working.
+     */
+    private val onLongPress: ((Track) -> Unit)? = null
 ) : BaseAdapter() {
 
     private val items = ArrayList<Track>()
     private val artCache = HashMap<String, Bitmap?>()
     var playingUri: String? = null
+
+    /** The picked set, or null outside selection mode. */
+    private var selection: Selection? = null
+
+    /** Draws the picked/not-picked state. Called on every bind while selecting. */
+    fun bindSelection(selection: Selection?) {
+        this.selection = selection
+        notifyDataSetChanged()
+    }
 
     fun submit(list: List<Track>) {
         items.clear()
@@ -156,9 +170,66 @@ class TrackListAdapter(
                 )
             }
         }
-        view.setOnClickListener { onTrack(track, position) }
+        val picking = selection
+        if (picking != null && picking.active) {
+            val chosen = picking.contains(track.uri)
+            // A tap changes meaning inside selection mode — it picks instead of
+            // playing. That is only honest because the header says "3 selected".
+            view.setOnClickListener {
+                picking.toggle(track.uri)
+                notifyDataSetChanged()
+            }
+            view.setOnLongClickListener(null)
+            selectionRow(view, chosen)
+        } else {
+            view.setOnClickListener { onTrack(track, position) }
+            view.setOnLongClickListener(null)
+            if (onLongPress != null) {
+                view.setOnLongClickListener {
+                    onLongPress.invoke(track)
+                    true
+                }
+            }
+            plainRow(view)
+        }
         view.findViewById<ImageButton>(R.id.trackMore).setOnClickListener { onMore(track) }
         return view
+    }
+
+    /**
+     * Selection chrome, kept in one place so the recycled row cannot keep the
+     * previous song's tick.
+     *
+     * The ring is a `trackPick` view that exists only in the row layout; the menu
+     * glyph hides while selecting, which also honours the one-glyph-per-screen rule.
+     */
+    private fun selectionRow(view: View, chosen: Boolean) {
+        val colors = Theme.colors(view.context)
+        val density = view.resources.displayMetrics.density
+        val pick = view.findViewById<TextView>(R.id.trackPick)
+        pick.visibility = View.VISIBLE
+        pick.background = Theme.rounded(
+            if (chosen) colors.accent else Theme.withAlpha(colors.textPrimary, 0x22),
+            (density * 14f),
+            if (chosen) colors.accent else Theme.withAlpha(colors.textPrimary, 0x55)
+        )
+        pick.text = if (chosen) "\u2713" else ""
+        view.findViewById<ImageButton>(R.id.trackMore).visibility = View.GONE
+        // The picked row is tinted rather than boxed: a border per row would read as a
+        // table, and the tick already says which rows are in.
+        view.setBackgroundColor(if (chosen) Theme.withAlpha(colors.accent, 0x1F) else 0)
+    }
+
+    /**
+     * Puts a row back the way the plain list draws it — including the touch ripple,
+     * which `setBackgroundColor` throws away while selecting.
+     */
+    private fun plainRow(view: View) {
+        view.findViewById<TextView>(R.id.trackPick).visibility = View.GONE
+        view.findViewById<ImageButton>(R.id.trackMore).visibility = View.VISIBLE
+        val value = android.util.TypedValue()
+        view.context.theme.resolveAttribute(android.R.attr.selectableItemBackground, value, true)
+        view.setBackgroundResource(value.resourceId)
     }
 }
 
