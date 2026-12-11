@@ -441,6 +441,48 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Asking for the music library, properly (3.23.0)
+
+Two reports in one: *"tap sync library, if there is no permission, ask"* and *"make the
+permission ask modern"*. The second was easier than the first, because the first turned
+out to be a real bug with three parts.
+
+### Why it seemed to never ask
+1. **The ask only ever happened on launch.** Dismiss it once and every library screen —
+   albums, artists, genres, a scan, search — quietly showed nothing. An empty *Albums*
+   list is indistinguishable from *you have no albums*, so the app looked broken rather
+   than unpermitted.
+2. **"Scan library" never checked anything.** It re-rendered the demo rows and announced
+   "Scanning your library…", so the one control with *scan* in its name was the least
+   honest about it.
+3. **The second refusal is permanent and the app didn't know.** Android stops showing its
+   own sheet after two denials; the old dialog kept offering **Allow**, which then did
+   nothing at all — forever. That is "it never asks again", exactly.
+
+Now: anything that needs the library asks for it — each library tab, search, scan, and
+the demo-mode header line. Launch shows it once, never again unless something was
+tapped that needs it. And when Android will no longer show its sheet, the panel says so
+and its button becomes **Open app settings** instead of a dead **Allow**.
+
+### The panel
+A rising glass card, not a platform dialog: a drawn ring artwork in the theme accent
+(there are four accents; a PNG would be wrong in three of them), the title, one sentence
+about what is read, then three scannable facts — *reads / never sent / without it* — one
+accent button, and **Not now** underneath. Tapping the scrim is also "not now": a panel
+that traps you until you answer is what this was written to remove.
+
+**The song pauses while it is up.** The lyric sheet follows a clock; reading four lines
+scroll past while deciding whether to grant access is not a decision anybody wants. This
+uses `PlayerController.holdWhile()` rather than the normal `pause()` — a momentary panel
+should not abandon audio focus or take the notification out of the lock screen twice in
+ten seconds — and every exit from the panel restores playback.
+
+Settings gained a **Music library access** row that reports *Allowed* / *Not allowed* /
+*Blocked · tap to open settings*, so the state is visible somewhere other than a silence.
+
+**Tests:** suite **271 passed / 0 failed** (unchanged; this release is UI and permission
+flow, verified by build). Build 58 / 3.23.0.
+
 ## The bold line lands on the wrong lyric (3.22.0)
 
 The report was "the active line doesn't bold properly". The bold itself was always

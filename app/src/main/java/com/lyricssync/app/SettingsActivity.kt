@@ -408,7 +408,30 @@ class SettingsActivity : Activity() {
 
     private fun libraryRows(): List<SettingRow> = listOf(
         SettingRow.Section("Scan"),
+        SettingRow.Entry(
+            "Music library access",
+            libraryAccessState(),
+            R.drawable.ic_search
+        ) {
+            val repo = MediaRepository(this)
+            if (repo.hasPermission()) {
+                toast("Music access is on")
+                return@Entry
+            }
+            com.lyricssync.app.ui.PermissionSheet.show(
+                this,
+                com.lyricssync.app.ui.PermissionSheet.isPermanentDenial(this, repo.requiredPermission())
+            ) {
+                requestPermissions(arrayOf(repo.requiredPermission()), REQ_MEDIA_SETTINGS)
+            }
+        },
         SettingRow.Entry("Rescan device library", "Picks up files added since the last scan", R.drawable.ic_search) {
+            // Sending the user to the player and hoping it scans was a guess. Say
+            // whether there is anything to scan with, and ask if there is not.
+            if (!MediaRepository(this).hasPermission()) {
+                toast("Allow music access first, then rescan")
+                return@Entry
+            }
             startActivity(Intent(this, PlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
             finish()
         },
@@ -500,6 +523,17 @@ class SettingsActivity : Activity() {
             tagged <= 0 -> "None of your $total songs carry a ReplayGain tag"
             total <= 0 -> "$tagged songs levelled"
             else -> "$tagged of $total songs carry a ReplayGain tag"
+        }
+    }
+
+    /** What the music-access row says: granted, or the two ways it can be refused. */
+    private fun libraryAccessState(): String {
+        val repo = MediaRepository(this)
+        if (repo.hasPermission()) return "Allowed"
+        return if (com.lyricssync.app.ui.PermissionSheet.isPermanentDenial(this, repo.requiredPermission())) {
+            "Blocked · tap to open settings"
+        } else {
+            "Not allowed · tap to ask"
         }
     }
 
@@ -944,6 +978,14 @@ class SettingsActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        // The library row reports the new state either way.
+        if (requestCode == REQ_MEDIA_SETTINGS) {
+            render()
+            if (grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) {
+                toast("Music access allowed · rescan to pick up new files")
+            }
+            return
+        }
         if (requestCode != REQ_HAPTICS) return
         val granted = grantResults.isNotEmpty() &&
             grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
@@ -969,5 +1011,8 @@ class SettingsActivity : Activity() {
 
         /** Request code for RECORD_AUDIO + VIBRATE (the haptic bass engine). */
         private const val REQ_HAPTICS = 2002
+
+        /** Asking for the music library from Settings, not from the player. */
+        private const val REQ_MEDIA_SETTINGS = 2003
     }
 }

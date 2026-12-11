@@ -319,6 +319,17 @@ class Prefs(private val context: Context) {
         get() = prefs.getString(KEY_LIBRARY_PATH, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_LIBRARY_PATH, value).apply()
 
+    /**
+     * Whether the library-permission panel has ever been shown.
+     *
+     * Only used to keep it off the *launch* path after the first time. It never
+     * suppresses a panel the user asked for by tapping something that needs the
+     * library — that is a request, not a nag.
+     */
+    var permissionAsked: Boolean
+        get() = prefs.getBoolean(KEY_PERMISSION_ASKED, false)
+        set(value) = prefs.edit().putBoolean(KEY_PERMISSION_ASKED, value).apply()
+
     /** Number of songs the last scan found, for the Advanced page. */
     var lastTrackCount: Int
         get() = prefs.getInt(KEY_TRACK_COUNT, 0)
@@ -735,6 +746,7 @@ class Prefs(private val context: Context) {
         const val KEY_REMEMBER_QUEUE = "remember_queue"
         const val KEY_LIBRARY_PATH = "library_path"
         const val KEY_TRACK_COUNT = "track_count"
+        const val KEY_PERMISSION_ASKED = "permission_asked"
         const val KEY_REPLAYGAIN = "replaygain"
         const val KEY_REPLAYGAIN_ALBUM = "replaygain_album"
         const val KEY_VOLUME = "volume"
