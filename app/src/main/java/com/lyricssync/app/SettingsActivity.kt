@@ -253,6 +253,37 @@ class SettingsActivity : Activity() {
                 com.lyricssync.app.player.PlayerController.get(this).setSpeed(prefs.playbackSpeed)
             }
         },
+        SettingRow.Section("Volume levelling"),
+        SettingRow.Toggle(
+            "ReplayGain level matching",
+            "Play every song at the level its file says it should be, using the " +
+                "ReplayGain tags a tagger already wrote. Off by default; a song without " +
+                "the tags plays exactly as mastered",
+            prefs.replayGain
+        ) { on ->
+            prefs.replayGain = on
+            val player = com.lyricssync.app.player.PlayerController.get(this)
+            if (on) {
+                // Read the library now rather than waiting for the next scan: the
+                // answer to "did that do anything?" is the count in the row below.
+                val tracks = runCatching { MediaRepository(this).loadLibrary() }.getOrDefault(emptyList())
+                levellingScan(tracks)
+            }
+            player.refreshReplayGain()
+            render()
+            if (!on) toast("Level matching off")
+        },
+        SettingRow.Toggle(
+            "One level per album",
+            "Move a whole album together instead of matching every song to the same " +
+                "level, so a quiet interlude stays quieter than the chorus after it." +
+                "\n\n" + levellingStatus(),
+            prefs.replayGainAlbum
+        ) { on ->
+            prefs.replayGainAlbum = on
+            com.lyricssync.app.player.PlayerController.get(this).refreshReplayGain()
+            render()
+        },
         SettingRow.Section("Volume"),
         SettingRow.Toggle(
             "Pause when headphones are unplugged",
@@ -437,6 +468,40 @@ class SettingsActivity : Activity() {
 
     private fun crosfadeLengthIndex(): Int =
         listOf(3, 6, 8, 12, 20).indexOfFirst { it >= prefs.crossfadeSeconds }.let { if (it < 0) 4 else it }
+
+    /**
+     * Starts the ReplayGain pass and refreshes the status line when it ends.
+     *
+     * The library is loaded on the main thread here (this screen has no library of its
+     * own) and handed to the worker, which does the file reads.
+     */
+    private fun levellingScan(tracks: List<com.lyricssync.app.media.Track>) {
+        com.lyricssync.app.media.ReplayGainIndex.onFinished = { found ->
+            com.lyricssync.app.media.ReplayGainIndex.onFinished = null
+            if (!isFinishing) {
+                render()
+                toast(
+                    if (found == 0) "No ReplayGain tags found in your files"
+                    else "Levelling on — $found song${if (found == 1) "" else "s"} tagged"
+                )
+            }
+        }
+        com.lyricssync.app.media.ReplayGainIndex.start(this, tracks)
+    }
+
+    /** "12 of 840 songs carry a ReplayGain tag", read from the index after a pass. */
+    private fun levellingStatus(): String {
+        if (!prefs.replayGain) return "Turn level matching on to read the tags"
+        if (com.lyricssync.app.media.ReplayGainIndex.isRunning) return "Reading your files…"
+        val tagged = com.lyricssync.app.media.ReplayGainIndex.count()
+        val total = prefs.lastTrackCount
+        return when {
+            tagged <= 0 && total <= 0 -> "No ReplayGain tags read yet"
+            tagged <= 0 -> "None of your $total songs carry a ReplayGain tag"
+            total <= 0 -> "$tagged songs levelled"
+            else -> "$tagged of $total songs carry a ReplayGain tag"
+        }
+    }
 
     /** "today" / "3 days ago" for the export row. */
     private fun exportAgo(): String {
