@@ -147,6 +147,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         // here and it does not belong two taps deep inside an options menu.
         findViewById<View>(R.id.npInfo).setOnClickListener { current()?.let { showSongInfo(it) } }
         attachSheetSwipe()
+        attachCoverSwipe()
         findViewById<View>(R.id.npArt).setOnClickListener { current()?.let { showCoverActions(it) } }
         findViewById<View>(R.id.npArt).setOnLongClickListener {
             openLyrics()
@@ -270,7 +271,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         scroll.setOnScrollChangeListener { _, _, top, _, _ ->
             // 0 → cover still at the top of the page; grows into a slow drift.
             val drift = (-top * PARALLAX_DRIFT).coerceIn(-overflow, overflow)
-            art.translationY = drift
+            // A swipe is moving the cover on purpose; a scroll-set translation in the
+            // middle of it would snap the artwork back under the finger.
+            if (!coverSwipeActive) art.translationY = drift
             // The cover also eases out of focus as it leaves, which sells the depth.
             val fade = (1f - (-top / (coverSize * 1.6f)).coerceIn(0f, 0.28f))
             art.alpha = fade
@@ -279,6 +282,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         art.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_MOVE -> {
+                    if (coverSwipeActive) return@setOnTouchListener true
                     val dx = ((event.x / coverSize) - 0.5f) * 2f
                     val dy = ((event.y / coverSize) - 0.5f) * 2f
                     view.translationX = (-dx * overflow * 0.55f)
@@ -323,6 +327,10 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         val host = findViewById<DragLayout>(R.id.npDragHost)
         host.direction = DragLayout.DOWN
         host.canStart = { !scroll.canScrollVertically(-1) }
+        // A downward press that starts on the cover means "previous song", not
+        // "close the sheet". Without this the close-drag claims it first, because it
+        // is higher in the tree and both gestures are downward.
+        host.excludeStart = { x, y -> inside(artFrame, x, y) }
         host.onDrag = { dy ->
             val traveled = dy.coerceAtLeast(0f)
             root.translationY = traveled
@@ -339,6 +347,105 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
                     .setDuration(240L)
                     .setInterpolator(android.view.animation.OvershootInterpolator(1.4f))
                     .start()
+            }
+        }
+    }
+
+    /** True when a raw screen point lands inside [view]. */
+    private fun inside(view: View, rawX: Float, rawY: Float): Boolean {
+        if (view.visibility != View.VISIBLE || view.width == 0) return false
+        val point = IntArray(2)
+        view.getLocationOnScreen(point)
+        return rawX >= point[0] && rawX <= point[0] + view.width &&
+            rawY >= point[1] && rawY <= point[1] + view.height
+    }
+
+    /** Set while a cover swipe is animating, so parallax does not fight the drag. */
+    private var coverSwipeActive = false
+
+    /**
+     * Swipe up on the cover for the next song, down for the previous one.
+     *
+     * The gesture lives on the artwork, not on the page: the page already has a
+     * downward drag for closing, and a vertical swipe anywhere else would be asking
+     * to be confused with scrolling. On the sleeve it is unambiguous — nothing else
+     * there uses a vertical drag.
+     *
+     * Behaviour while the finger is down (`ui/SwipePicker` holds the arithmetic):
+     * the cover lifts with the drag, damped, fading a little, and a small pill on
+     * top names the song the swipe is pointing at, with a chevron for the direction.
+     * On release the jump is clamped to what the queue actually has, so pulling
+     * past the last song simply lands on it instead of doing nothing.
+     */
+    private fun attachCoverSwipe() {
+        val host = findViewById<com.lyricssync.app.ui.CoverSwipeLayout>(R.id.npArtFrame)
+        val pill = findViewById<View>(R.id.npSwipePreview)
+        val label = findViewById<TextView>(R.id.npSwipeLabel)
+        val arrow = findViewById<ImageView>(R.id.npSwipeArrow)
+        val cover = { artFrame.height.toFloat().coerceAtLeast(1f) }
+
+        host.onSwipeStart = {
+            coverSwipeActive = true
+            // Kill any in-flight parallax animation so the drag owns the cover.
+            art.animate().cancel()
+            pill.visibility = View.VISIBLE
+            pill.alpha = 0f
+            pill.animate().alpha(1f).setDuration(120L).start()
+        }
+        host.onSwipeProgress = { dy ->
+            val fraction = com.lyricssync.app.ui.SwipePicker.offsetFraction(dy, cover())
+            art.translationY = fraction * cover() * 0.55f
+            art.alpha = com.lyricssync.app.ui.SwipePicker.offsetAlpha(fraction)
+            // Which song this would land on, named before the finger lifts.
+            val wanted = com.lyricssync.app.ui.SwipePicker.clamp(
+                com.lyricssync.app.ui.SwipePicker.songsAway(dy, cover()),
+                next = player.queue.nextCount(),
+                previous = player.queue.previousCount()
+            )
+            val target = if (wanted == 0) null else player.queue.peek(wanted)
+            if (wanted == 0 || target == null) {
+                label.text = "Release to stay"
+                arrow.visibility = View.GONE
+                pill.alpha = 0.72f
+            } else {
+                arrow.visibility = View.VISIBLE
+                // Down for "previous", up for "next": the chevron turns to match.
+                arrow.rotation = if (wanted > 0) 180f else 0f
+                val count = kotlin.math.abs(wanted)
+                label.text = if (count == 1) target.title else "\u00d7$count · ${target.title}"
+                pill.alpha = 1f
+            }
+        }
+        host.onSwipeEnd = { dy ->
+            val wanted = com.lyricssync.app.ui.SwipePicker.clamp(
+                com.lyricssync.app.ui.SwipePicker.songsAway(dy, cover()),
+                next = player.queue.nextCount(),
+                previous = player.queue.previousCount()
+            )
+            val leaving = resources.displayMetrics.heightPixels * 0.6f * if (wanted >= 0) -1f else 1f
+            val settle: () -> Unit = {
+                coverSwipeActive = false
+                // The new song is in place by now (skip() loads it synchronously), so
+                // bring the fresh cover back from the opposite edge and let render()
+                // fade it in. A song change also fires onTrackChanged, which does its
+                // own cross-fade; this only puts the artwork back where it belongs.
+                art.translationY = -leaving * 0.5f
+                art.alpha = 0f
+                art.animate().translationY(0f).alpha(1f)
+                    .setDuration(260L)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.5f))
+                    .start()
+                pill.animate().alpha(0f).setDuration(140L)
+                    .withEndAction { pill.visibility = View.GONE }.start()
+            }
+            if (wanted == 0) {
+                settle()
+            } else {
+                art.animate().translationY(leaving).alpha(0f).setDuration(130L)
+                    .withEndAction {
+                        player.skip(wanted)
+                        settle()
+                    }.start()
             }
         }
     }

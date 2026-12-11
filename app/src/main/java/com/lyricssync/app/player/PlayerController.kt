@@ -147,6 +147,28 @@ class PlayerController(private val context: Context) {
         loadCurrent(autoPlay = true)
     }
 
+    /**
+     * Moves [steps] songs forward (positive) or back (negative) in one go, and starts
+     * playing.
+     *
+     * Different from calling [next] repeatedly: the destination comes from the same
+     * ordered walk the queue controls already use, so shuffle and repeat behave
+     * identically, and the songs in between are never started — each of which would
+     * fire a listener callback, load an audio file and write a resume point.
+     *
+     * Deliberately does **not** apply [previous]'s "restart if past 3 seconds" rule: a
+     * swipe down means "the song before this one", not "start this one again". When
+     * there is nothing in that direction it does nothing, which is what makes a swipe
+     * past the end of the queue safe.
+     */
+    fun skip(steps: Int) {
+        if (steps == 0) return
+        val destination = queue.destination(steps) ?: return
+        queue.moveTo(destination)
+        virtualMode = false
+        loadCurrent(autoPlay = true)
+    }
+
     fun jumpTo(index: Int) {
         if (!queue.moveTo(index)) return
         virtualMode = false
