@@ -441,6 +441,49 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Multi artists and real genres (3.18.0)
+
+A tag is one string, but it often means several names. `Drake feat. Rihanna` filed a
+song under an artist called literally that; `Rock; Alternative` was one genre; and the
+Genres tab had no genres at all — it guessed from album, folder and song names, so a
+file that happened to live in `Music/Rock/` was "Rock" whatever its tags said.
+
+**Splitting (`media/TagSplit.kt`).** One file, several artist pages. The rules are
+pure text, and most of the design is about *not* splitting:
+
+| field | default | why |
+|---|---|---|
+| `A; B` | splits | unambiguous |
+| `A feat. B` | splits | unambiguous |
+| `A & B` | **stays whole** | `Simon & Garfunkel` is one artist |
+| `A, B` | **stays whole** | `Tyler, The Creator` |
+| `A/B` | **stays whole** | `AC/DC` |
+
+Every separator can be turned on in **Settings → Tags**, and the sheet shows what each
+one would do to a real example before you enable it. Even when a separator is on, the
+false positives stay out: a comma does not split before an article (`Tyler, The
+Creator`) or when a piece contains `&` (`Earth, Wind & Fire`), and a slash does not
+split acronyms (`AC/DC`, `R&B`). Duplicates collapse case- and accent-insensitively,
+so `Drake; drake` is one artist.
+
+The Artists tab builds one row per *name*, so a featured artist gets their own page and
+the song appears under both. Turning splitting off restores the old single field
+everywhere at once.
+
+**Real genres (`media/TagIndex.kt`).** After the library loads, a low-priority pass
+reads `TCON` (ID3v2, through the reader that already existed for Song info) or
+`genre=` (Vorbis/FLAC) out of each file and stores it by URI. The Genres tab then groups
+by the tag, and a song can be in several genres. Only songs whose file carries no genre
+fall back to the old name-guessing, and the header says which case you are looking at
+(`12 songs with a genre tag in the file` vs `No genre tags in your files yet — these
+names are inferred from folders`) instead of presenting a guess as a tag.
+
+ID3's numeric genre codes (`(17)`, `17`, `RX`, `CR`) are resolved through the standard
+genre table on the way in, so a file tagged with a number shows `Rock`, not `17`.
+
+`TagSplitTest` adds 24 tests, mostly negative cases: everything above that must not
+split. Full suite **202 passed / 0 failed**.
+
 ## Swipe the cover to change songs (3.17.0)
 
 Swipe **up on the album cover** for the next song, **down** for the previous one.

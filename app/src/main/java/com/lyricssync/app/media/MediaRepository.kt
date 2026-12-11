@@ -217,6 +217,24 @@ class MediaRepository(private val context: Context) {
             if (albumId > 0) Uri.parse("content://media/external/audio/albumart/$albumId") else null
 
         /** Recursively finds `<name>.lrc` next to an audio file. */
+        /**
+         * Real filesystem path for a track, when it has one.
+         *
+         * [Track.folder] is the path MediaStore reported, but imported files carry a
+         * `content://` or `file://` URI there instead, so this strips a scheme before
+         * handing the value on. Returns null when there is nothing to open.
+         */
+        fun pathOf(track: Track): String? {
+            val raw = track.folder.ifBlank { track.uri }
+            if (raw.isBlank()) return null
+            val path = when {
+                raw.startsWith("file://") -> Uri.parse(raw).path.orEmpty()
+                raw.startsWith("content://") -> null
+                else -> raw
+            }
+            return path?.takeIf { it.isNotBlank() }
+        }
+
         fun siblingLrc(path: String?): File? {
             if (path.isNullOrBlank()) return null
             val audio = File(path)

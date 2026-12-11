@@ -8,6 +8,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import com.lyricssync.app.media.MediaRowMapper
+import com.lyricssync.app.media.TagSplit
 import com.lyricssync.app.media.Track
 import kotlin.math.max
 
@@ -27,12 +28,30 @@ object Grouping {
             }
             .sortedBy { it.name.lowercase() }
 
-    fun artists(tracks: List<Track>): List<Group> =
-        tracks.groupBy { it.artist }
-            .map { (name, list) ->
-                Group(name, list.sortedBy { it.title.lowercase() }, list.firstOrNull { it.albumId > 0 })
+    /**
+     * Artists, one row per artist.
+     *
+     * A song tagged `Drake feat. Rihanna` used to appear under a single artist called
+     * literally that — a name nobody has ever searched for. With splitting on, the
+     * song appears under both Drake and Rihanna, which is what "multi artists" means:
+     * one file, several artist pages. [TagSplit] keeps the false positives out
+     * (`Simon & Garfunkel` stays one artist by default).
+     *
+     * Splitting uses the user's own separator set, so turning a separator off in
+     * Settings puts the field back in one piece everywhere at once.
+     */
+    fun artists(tracks: List<Track>, rules: TagSplit.Rules = TagSplit.Rules.DEFAULT): List<Group> {
+        val buckets = LinkedHashMap<String, MutableList<Track>>()
+        for (track in tracks) {
+            val names = TagSplit.split(track.artist, rules).ifEmpty { listOf(track.subtitle) }
+            for (name in names) {
+                buckets.getOrPut(name) { ArrayList() }.add(track)
             }
-            .sortedBy { it.name.lowercase() }
+        }
+        return buckets.map { (name, list) ->
+            Group(name, list.sortedBy { it.title.lowercase() }, list.firstOrNull { it.albumId > 0 })
+        }.sortedBy { it.name.lowercase() }
+    }
 
     fun folders(tracks: List<Track>): List<Group> =
         tracks.groupBy { it.folder.substringBeforeLast('/') }
@@ -46,16 +65,43 @@ object Grouping {
             .sortedBy { it.name.lowercase() }
 
     /**
-     * Genres come from MediaStore, which [Track] does not carry yet, so they are
-     * derived from the folder/album names the user actually sees. Cheap and
-     * offline; a real genre column can replace this later.
+     * Genres, from the file's own tags first.
+     *
+     * [tagged] maps a track URI to the genre the background [com.lyricssync.app.media.TagIndex]
+     * pass read out of the file. When it has an entry, that is the truth and a song
+     * can appear under several genres at once (`Rock; Alternative`). Only songs
+     * whose file carried no genre at all fall back to the old name-guessing, which
+     * stays because an untagged library still deserves a usable screen — but it is
+     * now the exception, labelled as a guess, rather than the whole feature.
      */
-    fun genres(context: android.content.Context, tracks: List<Track>): List<Group> =
-        tracks.groupBy { genreOf(it) }
-            .map { (name, list) ->
-                Group(name, list.sortedBy { it.title.lowercase() }, list.firstOrNull { it.albumId > 0 })
+    fun genres(
+        context: android.content.Context,
+        tracks: List<Track>,
+        tagged: Map<String, String> = emptyMap(),
+        rules: TagSplit.Rules = TagSplit.Rules.DEFAULT
+    ): List<Group> {
+        val buckets = LinkedHashMap<String, MutableList<Track>>()
+        for (track in tracks) {
+            val raw = tagged[track.uri]?.takeIf { it.isNotBlank() }
+            val names = if (raw != null) {
+                TagSplit.splitGenres(raw, rules)
+            } else {
+                // No tag in the file: use the name-based guess rather than dropping
+                // the song out of the screen entirely.
+                listOf(genreOf(track))
             }
-            .sortedBy { it.name.lowercase() }
+            for (name in names.ifEmpty { listOf(GUESSED_GENRE) }) {
+                buckets.getOrPut(name) { ArrayList() }.add(track)
+            }
+        }
+        // "Other" at the end: it is the bucket for "nothing matched", not a genre.
+        return buckets.map { (name, list) ->
+            Group(name, list.sortedBy { it.title.lowercase() }, list.firstOrNull { it.albumId > 0 })
+        }.sortedWith(compareBy({ it.name == GUESSED_GENRE }, { it.name.lowercase() }))
+    }
+
+    /** Name of the bucket for songs whose file carries no genre tag. */
+    const val GUESSED_GENRE = "Unsorted"
 
     private fun genreOf(track: Track): String {
         val haystack = (track.album + " " + track.folder + " " + track.title).lowercase()
@@ -67,7 +113,8 @@ object Grouping {
             listOf("edm", "house", "techno", "dance", "remix").any { haystack.contains(it) } -> "Electronic"
             listOf("amharic", "ethiop", "habesha", "tizita").any { haystack.contains(it) } -> "Ethiopian"
             listOf("pop", "single").any { haystack.contains(it) } -> "Pop"
-            else -> "Other"
+            // Nothing in the names: not a genre, just "no genre tag in the file".
+            else -> GUESSED_GENRE
         }
     }
 

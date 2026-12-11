@@ -385,6 +385,24 @@ class SettingsActivity : Activity() {
 
     // --------------------------------------------------------------- lyrics
 
+    /** " ; feat." — the separators currently in force, for the row's value. */
+    private fun splitSummary(): String {
+        val on = prefs.tagSeparators
+        if (on.isEmpty()) return "No separators"
+        return com.lyricssync.app.media.TagSplit.Separator.entries
+            .filter { it.name in on }
+            .joinToString(", ") { it.label }
+    }
+
+    private fun openSplitSheet() {
+        // The song on screen is the best example to try the rules against.
+        val player = com.lyricssync.app.player.PlayerController.get(this)
+        val sample = player.current()?.artist
+        com.lyricssync.app.ui.TagSplitSheet.show(this, prefs, sample) {
+            render()
+        }
+    }
+
     /** "12 songs · 3 days ago", or a plain "Not run yet". */
     private fun lastFillLabel(): String {
         val at = prefs.lyricFillFinishedAt
@@ -419,6 +437,13 @@ class SettingsActivity : Activity() {
     }
 
     private fun lyricRows(): List<SettingRow> = listOf(
+        SettingRow.Section("Tags"),
+        SettingRow.Value(
+            "Split multiple artists and genres",
+            if (prefs.splitTags) splitSummary() else "Off",
+            "One tag can hold several names: \"Drake feat. Rihanna\" is two artists, " +
+                "\"Rock; Alternative\" is two genres. Choose which separators count."
+        ) { openSplitSheet() },
         SettingRow.Section("Sheet style"),
         SettingRow.Toggle(
             "Plain lyrics",

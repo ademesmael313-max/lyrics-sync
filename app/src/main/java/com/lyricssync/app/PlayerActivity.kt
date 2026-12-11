@@ -305,6 +305,17 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 if (player.queue.isEmpty) restoreQueue()
                 renderMiniPlayer()
                 if (prefs.autoArt) runArtPass()
+                // Read the genre out of every file once, so the Genres tab stops
+                // guessing from folder names. Cheap after the first pass: it only
+                // visits songs with no genre recorded yet.
+                com.lyricssync.app.media.TagIndex.onFinished = { found ->
+                    com.lyricssync.app.media.TagIndex.onFinished = null
+                    if (!isFinishing && found > 0) {
+                        // The open screen was built from the old (empty) genre map.
+                        if (tab == Tab.GENRES) showGroups(Tab.GENRES)
+                    }
+                }
+                com.lyricssync.app.media.TagIndex.start(this, tracks)
                 // Quietly fill in whatever the library is missing, and tell the
                 // user only if a pass actually added something.
                 startAutoFill()
@@ -330,6 +341,11 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }
         com.lyricssync.app.lrc.LyricAutoFill.start(this)
     }
+
+    /** The user's separator rules, or "do not split" when they turned splitting off. */
+    private fun tagRules(): com.lyricssync.app.media.TagSplit.Rules =
+        if (!prefs.splitTags) com.lyricssync.app.media.TagSplit.Rules.NONE
+        else com.lyricssync.app.media.TagSplit.Rules.fromNames(prefs.tagSeparators)
 
     /**
      * Automatic artwork pass. Runs quietly after the library loads: shares a
@@ -616,10 +632,13 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         // filter belongs to the song list only.
         filterButtonVisible(false)
         filterButtonAction = null
+        // One read of the separator rules and the genre store per screen build,
+        // rather than per row: both are SharedPreferences-backed.
+        val rules = tagRules()
         val groups = when (which) {
             Tab.ALBUMS -> Grouping.albums(tracks)
-            Tab.ARTISTS -> Grouping.artists(tracks)
-            Tab.GENRES -> Grouping.genres(this, tracks)
+            Tab.ARTISTS -> Grouping.artists(tracks, rules)
+            Tab.GENRES -> Grouping.genres(this, tracks, prefs.genreEntries(), rules)
             else -> Grouping.folders(tracks)
         }
         val screen = ListScreen(this)
@@ -645,6 +664,16 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         if (groups.isEmpty()) {
             screen.showEmpty("Nothing here yet. Allow music access to fill your library.")
         } else {
+            // The Genres tab is the one screen built partly from guesses; say so
+            // instead of quietly presenting an inferred genre as a tag.
+            if (which == Tab.GENRES) {
+                val tagged = prefs.genreEntries().size
+                subtitleView.text = if (tagged == 0) {
+                    "No genre tags in your files yet — these names are inferred from folders"
+                } else {
+                    "$tagged songs with a genre tag in the file"
+                }
+            }
             screen.hideEmpty()
             adapter.submit(groups.map {
                 EntryAdapter.Entry(
