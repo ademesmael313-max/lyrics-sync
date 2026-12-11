@@ -405,6 +405,10 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                     // next tick — which is exactly the "it does not sync" symptom.
                     smooth.reset(progress.toLong())
                     syncView.setPosition(progress.toLong())
+                    // The sheet's own clock follows the smoother, so it has to be told
+                    // about the jump even when the frame loop is not running — a seek
+                    // while paused used to leave the words where they were.
+                    syncView.clockNow(progress.toLong() + songOffsetMs)
                     syncView.jumpTo(Lrc.indexAt(lines, progress.toLong() + songOffsetMs))
                 }
             }
@@ -419,6 +423,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                 player.seekTo(timeMs)
                 smooth.reset(timeMs)
                 syncView.setPosition(timeMs)
+                syncView.clockNow(timeMs + songOffsetMs)
                 syncView.jumpTo(Lrc.indexAt(lines, timeMs + songOffsetMs))
             }
         }

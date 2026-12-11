@@ -329,14 +329,13 @@ class SpotifyLyricsView @JvmOverloads constructor(
         val index = activeIndexAt(playheadMs)
         if (index != activeIndex) {
             // A big jump is a seek or a fresh screen: land on the line instead of
-            // gliding through twenty rows to reach it.
-            if (jump && autoFollow) {
-                activeIndex = index
-                jumpTo(index)
-            } else {
-                activeIndex = index
-            }
-            if (autoFollow) ensureFrames()
+            // gliding through twenty rows to reach it. A normal step just re-targets
+            // the row spring, which is what makes the bold *travel* between lines
+            // rather than appear.
+            val wasSeek = jump
+            activeIndex = index
+            if (wasSeek && autoFollow) jumpTo(index)
+            ensureFrames()
         }
         if (needsFrames()) ensureFrames()
     }
@@ -361,7 +360,7 @@ class SpotifyLyricsView @JvmOverloads constructor(
         val index = activeIndexAt(now)
         if (index != activeIndex) {
             activeIndex = index
-            if (autoFollow) ensureFrames()
+            ensureFrames()
         }
     }
 
@@ -432,6 +431,33 @@ class SpotifyLyricsView @JvmOverloads constructor(
         scrollY = -rowTop[index]
         scrollVelocity = 0f
         scrollY = clamp(scrollY, minScroll(), maxScroll())
+        invalidate()
+    }
+
+    /**
+     * Sets the sheet's playhead from a clock reading *now*, without waiting for the
+     * player's next tick.
+     *
+     * The frame loop advances the playhead by itself while it is running, but a seek
+     * is a discontinuity the loop cannot infer — and when the song is paused the loop
+     * is not running at all, so the words would stay on the line you seeked away from.
+     * Callers that move the audio deliberately (a seek bar drag, a tap on a line) call
+     * this with the smoother's new value.
+     */
+    fun clockNow(timeMs: Long) {
+        if (lines.isEmpty()) return
+        playheadMs = timeMs
+        val index = activeIndexAt(timeMs)
+        val changed = index != activeIndex
+        activeIndex = index
+        // A deliberate move snaps the scroll; the rows still spring, so the bold
+        // arrives with the movement instead of already being there.
+        if (changed) {
+            scrollY = if (index in rowTop.indices) -rowTop[index] else scrollY
+            scrollVelocity = 0f
+            clampScroll()
+        }
+        ensureFrames()
         invalidate()
     }
 
@@ -525,18 +551,38 @@ class SpotifyLyricsView @JvmOverloads constructor(
 
     // ------------------------------------------------------------------ frames
 
+    /**
+     * The frame driver.
+     *
+     * **This runnable was never posted.** `ensureFrames()` used to set the flag and
+     * call `postInvalidateOnAnimation()`, which schedules a *draw* — not this runnable
+     * — so `stepNow()` was never reached from the frame loop and the sheet's entire
+     * animation engine was dead code:
+     *
+     *  - the playhead never interpolated, so the sheet followed the 250 ms ticker
+     *    and jumped;
+     *  - and worse, [setPosition] only adopted a new index when the reported position
+     *    moved more than [STALE_JUMP_MS] (700 ms) — the "this is a seek" guard — so
+     *    normal playback, where ticks are 250 ms apart, *never* changed the active
+     *    row. The bold line only moved when the user seeked. That is exactly "the
+     *    current verse is not bold in the full screen viewer".
+     *
+     * Posting the runnable is the fix. The invalidation inside [stepNow] still does
+     * the drawing.
+     */
     private val tick = object : Runnable {
         override fun run() {
             running = false
-            if (!isAttachedToWindow) return
-            if (stepNow()) ensureFrames()
+            if (!isAttachedToWindow || visibility != VISIBLE) return
+            if (!stepNow()) return
+            ensureFrames()
         }
     }
 
     private fun ensureFrames() {
         if (running || !isAttachedToWindow || visibility != VISIBLE) return
         running = true
-        postInvalidateOnAnimation()
+        postOnAnimation(tick)
     }
 
     private fun needsFrames(): Boolean {
@@ -571,7 +617,11 @@ class SpotifyLyricsView @JvmOverloads constructor(
         val last = lastFrameMs
         lastFrameMs = now
         if (last == 0L) {
-            postInvalidateOnAnimation()
+            // First frame after a start: draw once so the playhead is adopted, then
+            // report "still running" — the caller posts the next frame, and this must
+            // never invalidate without the loop continuing or the sheet freezes.
+            stepPlayhead()
+            invalidate()
             return true
         }
         val dtMs = (now - last).coerceIn(0L, 64L)
@@ -925,6 +975,7 @@ class SpotifyLyricsView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         running = false
+        lastFrameMs = 0L
         removeCallbacks(tick)
         super.onDetachedFromWindow()
     }
@@ -933,7 +984,12 @@ class SpotifyLyricsView @JvmOverloads constructor(
         super.onWindowVisibilityChanged(visibility)
         if (visibility != VISIBLE) {
             running = false
+            lastFrameMs = 0L
             removeCallbacks(tick)
+        } else if (clock != null) {
+            // Coming back to the screen: resume interpolation immediately rather than
+            // waiting for the first tick after the screen was hidden.
+            ensureFrames()
         }
     }
 

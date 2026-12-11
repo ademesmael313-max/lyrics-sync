@@ -441,6 +441,50 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## The full-screen sheet was running on a dead frame loop (3.24.1)
+
+The report: *"make sure the full-screen viewer shows the lyric verse equal to the music
+and bolds the current verse — not the preview, not the floating card, the full screen
+viewer."*
+
+It was not one bug, it was two, and both were in the sheet's animation engine:
+
+### 1. The frame runnable was never posted
+`ensureFrames()` set its guard flag and called `postInvalidateOnAnimation()` — which
+schedules a **draw**, not the frame runnable — and nothing anywhere called
+`postOnAnimation(tick)`. So `stepNow()` never ran. Everything inside it was dead code:
+the playhead interpolation, the per-row emphasis spring, the auto-scroll spring. The
+sheet still painted, which is why it looked fine; it just never advanced anything on its
+own.
+
+### 2. The active row only changed on a seek
+With the frame loop dead, the sheet's position came only from the player's 250 ms tick —
+and `setPosition()` adopted a new active index **only when the reported position had
+moved more than 700 ms** since the last one. That guard exists to distinguish "this is a
+seek" from "this is a tick", but it was gating the index itself rather than only the
+scroll decision. Normal playback ticks are 250 ms apart, so while a song played the bold
+line never moved at all. It only moved when you dragged the seek bar, which is precisely
+"the current verse is not bold".
+
+Both are fixed: `ensureFrames()` posts the runnable, `setPosition()` always adopts the
+computed index and uses the jump only to decide whether to snap the scroll, and the
+frame loop stops cleanly on detach/hide and resumes on show.
+
+### What that gives back
+- the bold **travels** between verses on a spring instead of appearing;
+- the sheet scrolls continuously rather than snapping in 700 ms steps;
+- the word-by-word fill runs at the speed of the audio rather than in quarter-second
+  chunks;
+- a seek (bar drag or tapping a line) now also moves the sheet's own clock immediately
+  via `clockNow()`, so a seek while paused no longer leaves the words behind.
+
+`PlayheadSmootherTest` pins the two properties the sheet depends on — it must move
+forward between ticks, and it must never run backwards — plus an end-to-end check that
+every verse in a 4-line sheet takes its turn as the bold one over a normal playback
+walk.
+
+**Tests:** `PlayheadSmootherTest` 5, full suite **287 passed / 0 failed**. Build 60 / 3.24.1.
+
 ## Six floating-card styles, previewed (3.24.0)
 
 The floating card had two knobs — *transparency* and *text size* — that really answered
