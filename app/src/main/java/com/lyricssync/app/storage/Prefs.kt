@@ -529,6 +529,13 @@ class Prefs(private val context: Context) {
             .mapNotNull { (key, value) -> (value as? Int)?.let { key.removePrefix("plays:") to it } }
             .toMap()
 
+    /**
+     * Records one play: the lifetime counter, the recent list, and the dated log.
+     *
+     * The lifetime counter alone could not answer "what did I play last week" — it
+     * has no dates in it. The log is written here, in the same edit, so the two can
+     * never disagree about whether a play happened.
+     */
     fun notePlay(uri: String) {
         val key = "plays:$uri"
         val next = (prefs.getInt(key, 0) + 1)
@@ -540,8 +547,39 @@ class Prefs(private val context: Context) {
         prefs.edit()
             .putInt(key, next)
             .putString(KEY_RECENT, recent.joinToString("\n"))
+            .putString(KEY_PLAY_LOG, com.lyricssync.app.stats.PlayLog.note(rawPlayLog, uri, System.currentTimeMillis()))
             .apply()
     }
+
+    // --------------------------------------------------------- dated play log
+
+    /** The stored play log, exactly as [com.lyricssync.app.stats.PlayLog] writes it. */
+    var rawPlayLog: String
+        get() = prefs.getString(KEY_PLAY_LOG, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_PLAY_LOG, value).apply()
+
+    /** Parsed entries, newest history first is *not* guaranteed — the readers sort. */
+    fun playLog(): List<com.lyricssync.app.stats.PlayLog.Entry> =
+        com.lyricssync.app.stats.PlayLog.parse(rawPlayLog)
+
+    /** Plays per song inside one of the Most-played periods. */
+    fun playsIn(period: com.lyricssync.app.stats.PlayLog.Period): Map<String, Int> {
+        val entries = playLog()
+        val start = com.lyricssync.app.stats.PlayLog.startDay(period, System.currentTimeMillis())
+        return com.lyricssync.app.stats.PlayLog.counts(entries, start)
+    }
+
+    /** True once any play has been logged, so a screen can tell "nothing yet". */
+    val hasPlayHistory: Boolean get() = rawPlayLog.isNotBlank()
+
+    var listeningExportFinishedAt: Long
+        get() = prefs.getLong(KEY_EXPORT_DONE, 0L)
+        set(value) = prefs.edit().putLong(KEY_EXPORT_DONE, value).apply()
+
+    /** Write the three CSVs automatically once a week. */
+    var autoExportListening: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_EXPORT, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_EXPORT, value).apply()
 
     /**
      * Search phrases worth remembering: recent ones, newest first, capped so the
@@ -631,6 +669,9 @@ class Prefs(private val context: Context) {
         const val KEY_ONLINE_ART = "online_art"
         const val KEY_ONLINE_LYRICS = "online_lyrics"
         const val KEY_PLAIN_LYRICS = "plain_lyrics"
+        const val KEY_PLAY_LOG = "play_log"
+        const val KEY_EXPORT_DONE = "listening_export_at"
+        const val KEY_AUTO_EXPORT = "listening_auto_export"
         const val KEY_TAG_SEPARATORS = "tag_separators"
         const val KEY_SPLIT_TAGS = "split_tags"
         const val KEY_TAG_PASS_DONE = "tag_pass_done_at"

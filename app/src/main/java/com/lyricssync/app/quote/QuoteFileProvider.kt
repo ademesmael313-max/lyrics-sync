@@ -33,7 +33,7 @@ class QuoteFileProvider : ContentProvider() {
     }
 
     /**
-     * The provider now serves PNG and PDF, so the type has to come from the name.
+     * The provider serves PNG, PDF and CSV, so the type has to come from the name.
      * Hard-coding "image/png" made every shared PDF claim to be an image, which made
      * some receiving apps reject the attachment or render it as a broken picture.
      */
@@ -41,6 +41,7 @@ class QuoteFileProvider : ContentProvider() {
         val name = uri.lastPathSegment?.lowercase().orEmpty()
         return when {
             name.endsWith(".pdf") -> "application/pdf"
+            name.endsWith(".csv") -> "text/csv"
             name.endsWith(".jpg") || name.endsWith(".jpeg") -> "image/jpeg"
             else -> "image/png"
         }

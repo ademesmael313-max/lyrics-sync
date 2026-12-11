@@ -385,6 +385,36 @@ class SettingsActivity : Activity() {
 
     // --------------------------------------------------------------- lyrics
 
+    /** "today" / "3 days ago" for the export row. */
+    private fun exportAgo(): String {
+        val at = prefs.listeningExportFinishedAt
+        if (at <= 0L) return "never"
+        val days = ((System.currentTimeMillis() - at) / 86_400_000L).toInt()
+        return when {
+            days <= 0 -> "today"
+            days == 1 -> "yesterday"
+            else -> "$days days ago"
+        }
+    }
+
+    /**
+     * Writes the CSVs and opens the share sheet.
+     *
+     * This screen has no library of its own, so it loads one the same way the player
+     * does and passes it in: the export needs titles and artists to put in the table,
+     * not just URIs.
+     */
+    private fun exportListeningNow() {
+        val library = runCatching { MediaRepository(this).loadLibrary() }.getOrDefault(emptyList())
+        val result = com.lyricssync.app.stats.ListeningExport.write(this, prefs, library)
+        render()
+        if (result.files.isEmpty()) {
+            toast("Nothing to export yet — play a song first")
+            return
+        }
+        com.lyricssync.app.stats.ListeningExport.share(this, result.files)
+    }
+
     /** " ; feat." — the separators currently in force, for the row's value. */
     private fun splitSummary(): String {
         val on = prefs.tagSeparators
@@ -437,6 +467,18 @@ class SettingsActivity : Activity() {
     }
 
     private fun lyricRows(): List<SettingRow> = listOf(
+        SettingRow.Section("Listening data"),
+        SettingRow.Toggle(
+            "Write the listening CSVs automatically",
+            "Once a week, save songs, artists and the dated play log as CSV into the " +
+                "app's exports folder. Nothing leaves the device until you share it.",
+            prefs.autoExportListening
+        ) { prefs.autoExportListening = it },
+        SettingRow.Value(
+            "Export now",
+            if (prefs.listeningExportFinishedAt > 0L) "Last: ${exportAgo()}" else "Never",
+            "Three CSV files, then a share sheet — Drive, Files, mail, a spreadsheet app"
+        ) { exportListeningNow() },
         SettingRow.Section("Tags"),
         SettingRow.Value(
             "Split multiple artists and genres",

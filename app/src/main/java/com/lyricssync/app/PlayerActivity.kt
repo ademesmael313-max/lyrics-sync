@@ -316,6 +316,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                     }
                 }
                 com.lyricssync.app.media.TagIndex.start(this, tracks)
+                // Weekly CSV copy of the listening data, when the user turned it on.
+                maybeAutoExport()
                 // Quietly fill in whatever the library is missing, and tell the
                 // user only if a pass actually added something.
                 startAutoFill()
@@ -340,6 +342,27 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             }
         }
         com.lyricssync.app.lrc.LyricAutoFill.start(this)
+    }
+
+    /**
+     * Writes the listening CSVs at most once a week, if the user asked for it.
+     *
+     * Deliberately not scheduled with WorkManager (no dependencies): the app writes
+     * on launch once the interval has passed, which is when the data is freshest
+     * anyway and needs no background wake-up.
+     */
+    private fun maybeAutoExport() {
+        if (!prefs.autoExportListening) return
+        val last = prefs.listeningExportFinishedAt
+        if (last > 0L && System.currentTimeMillis() - last < AUTOMATIC_EXPORT_INTERVAL_MS) return
+        if (!prefs.hasPlayHistory) return
+        worker.execute {
+            val library = tracks
+            val result = com.lyricssync.app.stats.ListeningExport.write(this, prefs, library)
+            if (result.files.isNotEmpty()) {
+                runOnUiThread { toast("Listening data saved · ${result.songs} songs") }
+            }
+        }
     }
 
     /** The user's separator rules, or "do not split" when they turned splitting off. */
@@ -510,7 +533,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 ) { showSorted(tracks, "A → Z", Sort.TITLE) },
                 com.lyricssync.app.ui.FiltersSheet.Choice(
                     "Most played", current == "Most played"
-                ) { showMostPlayed(tracks) },
+                ) { showMostPlayedByPeriod() },
                 com.lyricssync.app.ui.FiltersSheet.Choice(
                     "Recently played", current == "Recently played"
                 ) { showRecentlyPlayed() },
@@ -764,15 +787,18 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         com.lyricssync.app.ui.PlaylistEditor.open(this, name, prefs, tracks)
     }
 
-    /** Most played needs a play counter; feeds it from the queue history. */
-    private fun showMostPlayed(list: List<Track>) {
-        val counts = playCounts()
-        val ordered = list.sortedByDescending { counts[it.uri] ?: 0 }
-        if (ordered.all { (counts[it.uri] ?: 0) == 0 }) {
-            toast("No plays counted yet — play a few songs first")
+    /**
+     * Most played, per period.
+     *
+     * The chip used to sort by a lifetime counter: a song played twelve times in 2019
+     * outranked whatever is on repeat this week, forever. The dated play log can
+     * answer "this week" properly, so the chip opens a period switcher instead of a
+     * pre-sorted song list.
+     */
+    private fun showMostPlayedByPeriod() {
+        com.lyricssync.app.ui.MostPlayedSheet.open(this, tracks, prefs) { playable ->
+            playFrom(playable, 0, "Most played")
         }
-        filter = "Most played" to ordered
-        selectTab(Tab.SONGS)
     }
 
     private fun showRecentlyPlayed() {
@@ -1329,6 +1355,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     companion object {
+        /** A week between automatic CSV writes. */
+        private const val AUTOMATIC_EXPORT_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
+
         /** Drag distance, in dp, that expands the bar into Now Playing. */
         private const val MINI_SWIPE_UP_DP = 42f
 
