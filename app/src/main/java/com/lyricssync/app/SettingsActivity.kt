@@ -293,13 +293,51 @@ class SettingsActivity : Activity() {
                 render()
             }
         ),
+        SettingRow.Section("Track transition"),
+        SettingRow.Value(
+            "Crossfade",
+            crossfadeLabel(),
+            "Overlap plays the next song on top of the last few seconds of this one, " +
+                "both fading — a real mix. Join cuts this song early and starts the next " +
+                "one immediately with a short fade. Off ends the song first."
+        ) {
+            choose(
+                "Crossfade",
+                listOf("Overlap", "Join", "Off"),
+                crossfadeIndex()
+            ) { index ->
+                prefs.crossfadeMode = listOf("OVERLAP", "JOIN", "OFF")[index]
+                // The two transitions cannot both run: an overlap is already a
+                // hand-over, and sweeping the bass out of it too is the "two
+                // transitions fighting" sound. The filter sweep is kept for people
+                // who want it instead of a crossfade.
+                if (prefs.crossfadeMode != "OFF" && prefs.djCrossfade) prefs.djCrossfade = false
+                render()
+            }
+        },
+        SettingRow.Value(
+            "Crossfade length",
+            "${prefs.crossfadeSeconds} s",
+            "How long the hand-over lasts. One to twenty seconds; a song shorter than " +
+                "this is left alone, because fading it from its first second sounds broken"
+        ) {
+            choose("Crossfade length", listOf("3 s", "6 s", "8 s", "12 s", "20 s"), crosfadeLengthIndex()) {
+                prefs.crossfadeSeconds = listOf(3, 6, 8, 12, 20)[it]
+                render()
+            }
+        },
         SettingRow.Section("DJ transition"),
         SettingRow.Toggle(
             "Filter crossfade",
             "In the last 7 seconds, cut the bass and sweep the highs down so the " +
-                "next track drops in clean",
+                "next track drops in clean. Takes priority over the crossfade above, " +
+                "which is switched off when this is on",
             prefs.djCrossfade
-        ) { prefs.djCrossfade = it },
+        ) {
+            prefs.djCrossfade = it
+            if (it && prefs.crossfadeMode != "OFF") prefs.crossfadeMode = "OFF"
+            render()
+        },
         SettingRow.Section("Resume"),
         SettingRow.Toggle(
             "Resume where you left off",
@@ -384,6 +422,21 @@ class SettingsActivity : Activity() {
     }
 
     // --------------------------------------------------------------- lyrics
+
+    private fun crossfadeLabel(): String = when (prefs.crossfadeMode) {
+        "OVERLAP" -> "Overlap · ${prefs.crossfadeSeconds} s"
+        "JOIN" -> "Join · ${prefs.crossfadeSeconds} s"
+        else -> "Off"
+    }
+
+    private fun crossfadeIndex(): Int = when (prefs.crossfadeMode) {
+        "OVERLAP" -> 0
+        "JOIN" -> 1
+        else -> 2
+    }
+
+    private fun crosfadeLengthIndex(): Int =
+        listOf(3, 6, 8, 12, 20).indexOfFirst { it >= prefs.crossfadeSeconds }.let { if (it < 0) 4 else it }
 
     /** "today" / "3 days ago" for the export row. */
     private fun exportAgo(): String {

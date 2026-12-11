@@ -183,7 +183,11 @@ class PlaybackService : Service(), PlayerController.Listener {
         publishState()
         if (player.isPlaying) replay.onPosition(positionMs, android.os.SystemClock.elapsedRealtime())
         // DJ filter sweep: only near the end of a track that will hand over.
-        dj.enabled = prefs.djCrossfade
+        // One transition at a time. A crossfade is already handing the song over, so
+        // sweeping the bass out of it as well is the "two effects fighting" sound the
+        // DJ sweep was written to avoid. The user's own priority: DJ sweep wins if it
+        // is the one switched on, and the crossfade steps aside in that case.
+        dj.enabled = prefs.djCrossfade && prefs.crossfadeMode == "OFF"
         if (player.isPlaying) {
             dj.onProgress(
                 positionMs = positionMs,

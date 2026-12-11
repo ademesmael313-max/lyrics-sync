@@ -204,6 +204,20 @@ class Prefs(private val context: Context) {
         get() = prefs.getFloat("haptic_intensity", 0.7f)
         set(value) = prefs.edit().putFloat("haptic_intensity", value.coerceIn(0f, 1f)).apply()
 
+    /**
+     * How one song hands over to the next: Overlap (a real crossfade), Join (cut
+     * early with a short fade) or Off. Stored by name, so an enum reordering cannot
+     * silently change a user's setting.
+     */
+    var crossfadeMode: String
+        get() = prefs.getString(KEY_CROSSFADE_MODE, "OFF").orEmpty()
+        set(value) = prefs.edit().putString(KEY_CROSSFADE_MODE, value).apply()
+
+    /** Hand-over length in seconds, 1–20. */
+    var crossfadeSeconds: Int
+        get() = prefs.getInt(KEY_CROSSFADE_SECONDS, 6)
+        set(value) = prefs.edit().putInt(KEY_CROSSFADE_SECONDS, value.coerceIn(1, 20)).apply()
+
     /** DJ filter sweep over the last 7 seconds of a track. */
     var djCrossfade: Boolean
         get() = prefs.getBoolean("dj_crossfade", false)
@@ -669,6 +683,8 @@ class Prefs(private val context: Context) {
         const val KEY_ONLINE_ART = "online_art"
         const val KEY_ONLINE_LYRICS = "online_lyrics"
         const val KEY_PLAIN_LYRICS = "plain_lyrics"
+        const val KEY_CROSSFADE_MODE = "crossfade_mode"
+        const val KEY_CROSSFADE_SECONDS = "crossfade_seconds"
         const val KEY_PLAY_LOG = "play_log"
         const val KEY_EXPORT_DONE = "listening_export_at"
         const val KEY_AUTO_EXPORT = "listening_auto_export"
