@@ -148,6 +148,19 @@ class ListScreen(context: Context) : FrameLayout(context) {
         emptyView.setTextColor(Theme.colors(context).textSecondary)
     }
 
+    /**
+     * Puts [header] above the list.
+     *
+     * It is a real ListView header, so it scrolls away with the rows instead of
+     * eating a fixed band of the screen — a recommendation shelf that never leaves is
+     * a wall between you and your library, not a suggestion.
+     */
+    fun setHeader(header: android.view.View?) {
+        // addHeaderView throws once an adapter is set, so the caller sets this before
+        // the adapter; clearing is only used when there is none.
+        if (header != null && listView.adapter == null) listView.addHeaderView(header, null, true)
+    }
+
     fun showEmpty(message: String) {
         emptyView.text = message
         listView.visibility = View.GONE

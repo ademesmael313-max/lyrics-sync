@@ -441,6 +441,47 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Trending, for you, and your artists (3.25.0)
+
+Three shelves, because they are three different questions:
+
+- **Trending on this device** — what you have had on repeat lately. That is the honest
+  local reading of "trending": there is no server here, and inventing a chart out of
+  nothing would be a lie. Weighted to the last **two weeks**, with a bonus for songs in
+  your recently-played list, so the shelf actually moves instead of only reordering
+  when a counter changes.
+- **For you** — songs near what you already play, that you have **not** played yet. This
+  is the shelf that surfaces the track you own and have never touched.
+- **Your artists** — one row per artist you liked or play heavily, expanded into their
+  songs, most-played first.
+
+### The rules that decide whether it is useful
+- **The recommendation must not be the seed.** "For you" excludes every song you have
+  played or liked. A shelf that repeats trending is not a recommendation, it is the same
+  list twice.
+- **A bookmark is a statement about a song, not an album.** Album affinity runs on
+  *plays* only. With the bookmark weight included, one favourite made every other track
+  on its album look like a match — which is how "for you" turns into "track 2 of an album
+  you tapped once". (Found by a test, not by looking at it.)
+- **Artist affinity beats album affinity** (×0.6), because owning one song from an album
+  is a weaker signal than playing that artist's catalogue.
+- **A bookmarked artist outranks a heavily-played one.** Bookmarking is an explicit
+  statement; plays are an inference. A single play of one song is not a preference — the
+  artist shelf needs at least two.
+- **Two windows, on purpose:** 14 days for "what you are playing", 365 for "what you
+  like". A song you loved in March belongs in the second, not the first.
+
+### Where it lives in the app
+The **Play tab** opens with a compact header — trending covers, your artists, and a
+"See everything for you" line — as a real `ListView` header, so it scrolls away instead
+of eating a fixed band of the screen. The full three-shelf sheet opens from **More →
+For you**. Tapping a cover plays that song with the shelf queued behind it.
+
+Everything is local: nothing is uploaded and no network is used. The ranking lives in
+`recs/Recommendations.kt` as pure functions, so it is tested without a device.
+
+**Tests:** `RecommendationsTest` 16, full suite **302 passed / 0 failed**. Build 61 / 3.25.0.
+
 ## The full-screen sheet was running on a dead frame loop (3.24.1)
 
 The report: *"make sure the full-screen viewer shows the lyric verse equal to the music
