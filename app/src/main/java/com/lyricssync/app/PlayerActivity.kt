@@ -32,6 +32,7 @@ import com.lyricssync.app.player.RepeatMode
 import com.lyricssync.app.player.SleepTimer
 import com.lyricssync.app.storage.Prefs
 import com.lyricssync.app.ui.PermissionSheet
+import com.lyricssync.app.ui.RecommendationsSheet
 import com.lyricssync.app.ui.Artwork
 import com.lyricssync.app.ui.ArtworkSheet
 import com.lyricssync.app.ui.EntryAdapter
@@ -541,7 +542,15 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     private fun showSongs() {
         val list = filter?.second ?: tracks
+        // The Play tab opens with the recommendation shelves above the songs, because
+        // "what should I play" is the question a Play tab exists to answer. It is a
+        // ListView header, not a separate screen, so the full list is one scroll below
+        // it and the shelf scrolls away.
+        val shelves = if (filter == null && list.isNotEmpty() && tab == Tab.NOW) {
+            recommendationsHeader(list)
+        } else null
         val screen = ListScreen(this)
+        shelves?.let { screen.setHeader(it) }
         val adapter = TrackListAdapter(TrackRow.Subtitle.ARTIST_ALBUM, { track, position ->
             playFrom(list, position, filter?.first ?: "Songs")
         }, { track -> TrackSheet.show(this, track, player, sleep, onLibraryChanged = { renderMiniPlayer() }) })
@@ -560,6 +569,116 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }
         mount(screen)
         titleView.text = filter?.first ?: "Songs"
+    }
+
+    /**
+     * The strip of recommendation shelves that sits above the songs on the Play tab.
+     *
+     * Deliberately compact: a horizontal shelf of up to eight picks for *trending*,
+     * one row for the artists you like, and a single "See all" that opens the full
+     * sheet. Three vertical sections here would push the library off the first screen,
+     * which is the opposite of what a Play tab is for.
+     */
+    private fun recommendationsHeader(library: List<Track>): View {
+        fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+        val signals = com.lyricssync.app.recs.Recommendations.signals(
+            log = prefs.playLog(),
+            bookmarks = prefs.bookmarks(),
+            recentlyPlayed = prefs.recentlyPlayedUri(),
+            nowMs = System.currentTimeMillis()
+        )
+        val trending = com.lyricssync.app.recs.Recommendations.trending(library, signals, limit = 8)
+        val artists = com.lyricssync.app.recs.Recommendations.likedArtists(library, signals, limit = 8)
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(6))
+        }
+
+        fun heading(title: String, caption: String) {
+            val block = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(10), dp(20), dp(4))
+            }
+            block.addView(TextView(this).apply {
+                text = title
+                textSize = 15f
+                setTextColor(colors.textPrimary)
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+            })
+            block.addView(TextView(this).apply {
+                text = caption
+                textSize = 11.5f
+                setTextColor(colors.textSecondary)
+                setPadding(0, dp(1), 0, 0)
+            })
+            column.addView(block)
+        }
+
+        // --- trending: a horizontal run of covers
+        heading(
+            "Trending on this device",
+            if (trending.tracks.isEmpty()) "Play a few songs and this fills up" else "Your repeat plays, last two weeks"
+        )
+        if (trending.tracks.isEmpty()) {
+            column.addView(TextView(this).apply {
+                text = "Nothing yet — the shelf appears after a few plays."
+                textSize = 12f
+                setTextColor(colors.textSecondary)
+                setPadding(dp(20), dp(2), dp(20), dp(8))
+            })
+        } else {
+            val row = com.lyricssync.app.ui.Discover.artistRow(
+                this,
+                trending.tracks.map { it.artist to it },
+                { name ->
+                    // Tapping a cover plays that song and queues the shelf behind it.
+                    val index = trending.tracks.indexOfFirst { it.artist == name }.coerceAtLeast(0)
+                    playFrom(trending.tracks, index, "Trending")
+                }
+            )
+            val horizontal = android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                clipToPadding = false
+                setPadding(dp(20), 0, dp(20), 0)
+                addView(row)
+            }
+            column.addView(horizontal, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+
+        // --- liked artists
+        if (artists.isNotEmpty()) {
+            heading("Your artists", "Liked first, then the ones you play most")
+            val row = com.lyricssync.app.ui.Discover.artistRow(
+                this,
+                artists.map { it.name to it.tracks.first() },
+                { name -> artists.firstOrNull { it.name == name }?.let { playFrom(it.tracks, 0, it.name) } }
+            )
+            val horizontal = android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                clipToPadding = false
+                setPadding(dp(20), 0, dp(20), 0)
+                addView(row)
+            }
+            column.addView(horizontal, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+
+        column.addView(TextView(this).apply {
+            text = "See everything for you  ›"
+            textSize = 13f
+            setTextColor(colors.accent)
+            setPadding(dp(20), dp(10), dp(20), dp(8))
+            isClickable = true
+            setOnClickListener {
+                com.lyricssync.app.ui.RecommendationsSheet.show(this@PlayerActivity, tracks, prefs) { list, index ->
+                    playFrom(list, index, "For you")
+                }
+            }
+        })
+        return column
     }
 
     /**
@@ -1043,6 +1162,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             "Equalizer" to R.drawable.ic_equalizer,
             "Sleep timer" to R.drawable.ic_sleep,
             "Scan library" to R.drawable.ic_rescan,
+            "For you" to R.drawable.ic_play,
             "Your listening" to R.drawable.ic_heat,
             "Album artwork" to R.drawable.ic_artwork,
             "Duplicate songs" to R.drawable.ic_queue,
@@ -1067,16 +1187,21 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                         askForLibrary(fromUser = true)
                     }
                 }
-                3 -> startActivity(com.lyricssync.app.recap.RecapActivity.intent(this))
-                4 -> ArtworkSheet.show(this, tracks) { invalidateArt() }
-                5 -> com.lyricssync.app.ui.DuplicateSheet.open(this, tracks) {
+                // The recommendation shelves sit above the listening recap: "what
+                // should I play" comes before "what did I play".
+                3 -> com.lyricssync.app.ui.RecommendationsSheet.show(this, tracks, prefs) { list, index ->
+                    playFrom(list, index, "For you")
+                }
+                4 -> startActivity(com.lyricssync.app.recap.RecapActivity.intent(this))
+                5 -> ArtworkSheet.show(this, tracks) { invalidateArt() }
+                6 -> com.lyricssync.app.ui.DuplicateSheet.open(this, tracks) {
                     refreshLibrary(rescan = true)
                 }
-                6 -> launchImport()
-                7 -> com.lyricssync.app.ui.FillLyricsSheet.show(this)
-                8 -> startActivity(Intent(this, SettingsActivity::class.java))
-                9 -> startActivity(Intent(this, com.lyricssync.app.ui.HelpActivity::class.java))
-                10 -> {
+                7 -> launchImport()
+                8 -> com.lyricssync.app.ui.FillLyricsSheet.show(this)
+                9 -> startActivity(Intent(this, SettingsActivity::class.java))
+                10 -> startActivity(Intent(this, com.lyricssync.app.ui.HelpActivity::class.java))
+                11 -> {
                     player.pause()
                     PlaybackService.stop(this)
                     finish()
