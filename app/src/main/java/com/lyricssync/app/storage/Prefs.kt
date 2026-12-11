@@ -143,6 +143,29 @@ class Prefs(private val context: Context) {
             announceCardStyle()
         }
 
+    /**
+     * The floating card's style, as a [com.lyricssync.app.ui.CardStyle] key.
+     *
+     * Replaces the three transparency levels as the *primary* choice, because they
+     * answered only half of the question: "how much panel" without saying what the
+     * panel is. One key, one broadcast, and an upgrade keeps its old look through
+     * [com.lyricssync.app.ui.CardStyle.fromLegacyTransparency].
+     */
+    var cardStyle: String
+        get() {
+            val stored = prefs.getString(KEY_CARD_STYLE, null)
+            if (stored != null) return stored
+            // First run after the upgrade: derive the style from the level this
+            // install had chosen, then store it so the choice stops moving.
+            val derived = com.lyricssync.app.ui.CardStyle.fromLegacyTransparency(cardTransparency)
+            prefs.edit().putString(KEY_CARD_STYLE, derived).apply()
+            return derived
+        }
+        set(value) {
+            prefs.edit().putString(KEY_CARD_STYLE, value).apply()
+            announceCardStyle()
+        }
+
     /** Fade the card out while a song is playing, and back in when it pauses. */
     var cardAutoFade: Boolean
         get() = prefs.getBoolean(KEY_CARD_AUTOFADE, false)
@@ -762,6 +785,7 @@ class Prefs(private val context: Context) {
         const val KEY_LYRIC_BG = "lyric_bg"
         const val KEY_LYRIC_POPUP = "lyric_popup"
         const val KEY_CARD_TRANSPARENCY = "card_transparency"
+        const val KEY_CARD_STYLE = "card_style"
 
         /** Internal broadcast: the floating card's transparency changed. */
         const val ACTION_CARD_STYLE = "com.lyricssync.app.action.CARD_STYLE"

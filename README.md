@@ -441,6 +441,50 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Six floating-card styles, previewed (3.24.0)
+
+The floating card had two knobs — *transparency* and *text size* — that really answered
+one question badly: what kind of object is floating over your other apps? "Solid" and
+"Ghost" were never two settings, they were two answers. So they are styles now, six of
+them, each deciding the panel, the border, the typeface and how many lines are shown.
+
+| Style | Panel | Border | Type | Lines |
+|---|---|---|---|---|
+| **Glass** | frosted | travelling aurora | medium | three |
+| **Ghost** | none | hairline | medium | three |
+| **Letterbox** | solid bar | none | medium | one |
+| **Cassette** | warm dark | accent frame | serif | three |
+| **Terminal** | almost none | accent frame | mono | three |
+| **Studio** | none | none | light | one |
+
+### What makes this more than a colour swatch
+- **The picker draws the styles, it does not name them.** Six rows of *Glass, Ghost,
+  Letterbox…* would be meaningless until seen, so each row is a live thumbnail painted
+  by the same rules the real card uses — same fill alpha, same border, same typeface,
+  same three lyric lines at the same relative sizes. A style cannot be added and then be
+  missing from the picker, because the picker reads the list.
+- **Transparency still works, as a modifier.** It can only make a style *lighter*, never
+  heavier: `min()`, not `max()`. "Solid" must not be able to turn a Ghost into a glass
+  panel — that is what neither name means — but it can deepen a Letterbox.
+- **A style with no panel always keeps a scrim.** The one way a feature like this can
+  make the app worse is putting words straight on top of the page you are reading, so
+  `Studio` and `Ghost` carry a stronger plate behind the text than the old default, and
+  a test asserts no fill-less style has a weak scrim.
+- **Two families of style, not six random ones.** Glass and Ghost are *karaoke*: three
+  lines, word fill, a card you glance at. Letterbox, Cassette, Terminal and Studio are
+  *reading*: no word fill — colouring words inside a serif or a mono fights the type —
+  and they behave like a subtitle track.
+- **Only aurora animates.** The frame loop stops for every other style, so an idle
+  Letterbox costs nothing; the old shell redrew forever whether or not anything moved.
+- **An upgrade keeps its look.** The old three levels map to Glass / Studio / Ghost by
+  appearance, derived once and then stored, and a test pins that mapping — a wrong entry
+  there changes people's screens on update.
+
+One tap from the card's own menu cycles the style, because the card is where you notice
+you want a different one; Settings → **Floating card style** opens the full picker.
+
+**Tests:** `CardStyleTest` 11, full suite **282 passed / 0 failed**. Build 59 / 3.24.0.
+
 ## Asking for the music library, properly (3.23.0)
 
 Two reports in one: *"tap sync library, if there is no permission, ask"* and *"make the

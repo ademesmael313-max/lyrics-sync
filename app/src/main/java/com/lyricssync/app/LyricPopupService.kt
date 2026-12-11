@@ -346,6 +346,12 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private fun applyTransparency(animate: Boolean) {
         if (!shown) return
         val level = com.lyricssync.app.ui.CardTransparency.clamp(prefs.cardTransparency)
+        // The style goes on first, then the transparency level on top of it: the
+        // level is a modifier, and applying it last is what lets a style keep its
+        // own identity while the level lightens it.
+        val style = com.lyricssync.app.ui.CardStyle.of(prefs.cardStyle)
+        runCatching { shell.setStyle(style) }
+        runCatching { linesView.setStyle(style) }
         com.lyricssync.app.ui.CardTransparency.apply(card, linesView, level, shell)
         com.lyricssync.app.ui.CardTransparency.tintActions(cardRoot, tintFor(level))
         lastLevel = level
@@ -711,6 +717,10 @@ class LyricPopupService : Service(), PlayerController.Listener {
                     linesView.scale = prefs.lyricScale
                     showTextOptions()
                 },
+                "Style: ${com.lyricssync.app.ui.CardStyle.of(prefs.cardStyle).label}" to {
+                    cycleStyle()
+                    showTextOptions()
+                },
                 "See-through: $level" to {
                     cycleTransparency()
                     showTextOptions()
@@ -739,6 +749,21 @@ class LyricPopupService : Service(), PlayerController.Listener {
             },
             Toast.LENGTH_SHORT
         ).show()
+    }
+
+    /**
+     * Steps to the next card style, naming the one it landed on.
+     *
+     * The style is the interesting choice now, so it is one tap from the card rather
+     * than three taps into Settings — the card is where you notice you want a
+     * different one.
+     */
+    private fun cycleStyle() {
+        val styles = com.lyricssync.app.ui.CardStyle.STYLES
+        val index = (com.lyricssync.app.ui.CardStyle.indexOf(prefs.cardStyle) + 1) % styles.size
+        prefs.cardStyle = styles[index].key
+        applyTransparency(animate = true)
+        Toast.makeText(this, "Card style: ${styles[index].label}", Toast.LENGTH_SHORT).show()
     }
 
     /** Turns the playing-time fade on or off; the words dim, they never vanish. */
