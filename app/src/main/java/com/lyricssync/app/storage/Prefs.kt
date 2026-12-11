@@ -315,6 +315,56 @@ class Prefs(private val context: Context) {
         get() = prefs.getBoolean(KEY_ONLINE_LYRICS, false)
         set(value) = prefs.edit().putBoolean(KEY_ONLINE_LYRICS, value).apply()
 
+    // ---------------------------------------------------------- tag splitting
+
+    /**
+     * Which separators split a multi-value tag into several names.
+     *
+     * Stored as one CSV of separator names so a new [com.lyricssync.app.media.TagSplit.Separator]
+     * added later cannot break an old value: unknown names are ignored, and a
+     * missing preference means "the defaults".
+     */
+    var tagSeparators: Set<String>
+        get() {
+            val raw = prefs.getString(KEY_TAG_SEPARATORS, null) ?: return DEFAULT_SEPARATORS
+            return raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        }
+        set(value) = prefs.edit()
+            .putString(KEY_TAG_SEPARATORS, value.sorted().joinToString(","))
+            .apply()
+
+    /** Splitting turned off entirely: every field is shown exactly as it is tagged. */
+    var splitTags: Boolean
+        get() = prefs.getBoolean(KEY_SPLIT_TAGS, true)
+        set(value) = prefs.edit().putBoolean(KEY_SPLIT_TAGS, value).apply()
+
+    /**
+     * Genres read from the file's own tags, keyed by track URI, filled by the
+     * background tag pass.
+     *
+     * MediaStore has no genre column in the library projection (and on many devices
+     * no usable one at all), so the app reads ID3/Vorbis frames itself. Kept beside
+     * the other small stores rather than in a file per track: it is one short string
+     * per song and it has to be read for the whole library at once.
+     */
+    fun genreFor(uri: String): String? = prefs.getString("genre:" + uri, null)
+
+    fun setGenre(uri: String, genre: String) {
+        val editor = prefs.edit()
+        if (genre.isBlank()) editor.remove("genre:$uri") else editor.putString("genre:$uri", genre)
+        editor.apply()
+    }
+
+    /** Every known genre string, for the one-off migration when the pass finishes. */
+    fun genreEntries(): Map<String, String> =
+        prefs.all.filterKeys { it.startsWith("genre:") }
+            .mapNotNull { (key, value) -> (value as? String)?.let { key.removePrefix("genre:") to it } }
+            .toMap()
+
+    var tagPassFinishedAt: Long
+        get() = prefs.getLong(KEY_TAG_PASS_DONE, 0L)
+        set(value) = prefs.edit().putLong(KEY_TAG_PASS_DONE, value).apply()
+
     // ------------------------------------------------------------ lyric style
 
     /**
@@ -581,6 +631,12 @@ class Prefs(private val context: Context) {
         const val KEY_ONLINE_ART = "online_art"
         const val KEY_ONLINE_LYRICS = "online_lyrics"
         const val KEY_PLAIN_LYRICS = "plain_lyrics"
+        const val KEY_TAG_SEPARATORS = "tag_separators"
+        const val KEY_SPLIT_TAGS = "split_tags"
+        const val KEY_TAG_PASS_DONE = "tag_pass_done_at"
+
+        /** Separators that are on before the user has chosen any. */
+        val DEFAULT_SEPARATORS = setOf("SEMICOLON", "FEATURING")
         const val KEY_AUTOFILL = "autofill_lyrics"
         const val KEY_AUTOFILL_DONE = "autofill_done_at"
         const val KEY_AUTOFILL_SAVED = "autofill_saved"

@@ -228,7 +228,12 @@ class SearchActivity : Activity() {
             discoverBody.addView(Discover.gap(this, 22))
         }
 
-        val genres = com.lyricssync.app.ui.Grouping.genres(this, library)
+        // Real genre tags where the background pass has read them, and the
+        // name-based guess only for songs whose file carries none.
+        val tags = com.lyricssync.app.storage.Prefs(this)
+        val rules = if (!tags.splitTags) com.lyricssync.app.media.TagSplit.Rules.NONE
+            else com.lyricssync.app.media.TagSplit.Rules.fromNames(tags.tagSeparators)
+        val genres = com.lyricssync.app.ui.Grouping.genres(this, library, tags.genreEntries(), rules)
             .sortedByDescending { it.tracks.size }
             .take(6)
             .map { it.name }
