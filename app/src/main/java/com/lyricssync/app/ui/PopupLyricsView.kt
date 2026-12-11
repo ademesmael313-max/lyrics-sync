@@ -107,6 +107,9 @@ class PopupLyricsView @JvmOverloads constructor(
     /** Accent used by the sung text, the bloom and the motes. */
     private var accent = 0xFF7C5CFF.toInt()
 
+    /** The look the card is drawn in; see [CardStyle]. */
+    private var style: CardStyle.Style = CardStyle.STYLES.first()
+
     private var textSizeSp = 22f
 
     var scale = 1f
@@ -134,6 +137,30 @@ class PopupLyricsView @JvmOverloads constructor(
     }
 
     val transparencyLevel: Int get() = transparency
+
+    /**
+     * The card style: type family, line count and whether the words fill.
+     *
+     * Set as a whole style rather than three separate properties, because a serif
+     * letterbox with a word fill is not a design anyone asked for — the combinations
+     * that look right are the ones listed in [CardStyle.STYLES].
+     */
+    fun setStyle(style: CardStyle.Style) {
+        this.style = style
+        val family = Typeface.create(CardStyle.typefaceName(style.type), Typeface.NORMAL)
+        val heavy = Typeface.create(CardStyle.typefaceName(style.type), Typeface.BOLD)
+        sungPaint.typeface = heavy
+        unsungPaint.typeface = heavy
+        pastPaint.typeface = family
+        nextPaint.typeface = family
+        // The scrim belongs to the style now: a letterbox is solid and needs none, a
+        // bare-word style needs a stronger plate than the old fixed value gave it.
+        scrim.setScrimAlpha(style.scrimAlpha)
+        wordByWord = style.wordFill
+        ensureFrames()
+        invalidate()
+    }
+
 
     /** The card's palette: the bloom, motes and sung text all lean on this. */
     fun setAccent(color: Int) {
@@ -287,8 +314,15 @@ class PopupLyricsView @JvmOverloads constructor(
         // The neighbours are found by the same rule the index uses, so a blank
         // "♪" row or an unstamped row never becomes the preview line: the card
         // promises the next thing that is *sung*, not the next row in the file.
-        val past = lines.getOrNull(ActiveLine.previousBefore(lines, activeIndex))?.text?.ifBlank { null }
-        val next = lines.getOrNull(ActiveLine.nextAfter(lines, activeIndex))?.text?.ifBlank { null }
+        // Single-line styles (a subtitle bar) show the current line only: the words
+        // above and below are what makes a card chatty, and a letterbox is not.
+        val showContext = style.lines == CardStyle.Lines.CONTEXT
+        val past = if (showContext) {
+            lines.getOrNull(ActiveLine.previousBefore(lines, activeIndex))?.text?.ifBlank { null }
+        } else null
+        val next = if (showContext) {
+            lines.getOrNull(ActiveLine.nextAfter(lines, activeIndex))?.text?.ifBlank { null }
+        } else null
 
         // The window is laid out from the current line outwards, then the whole
         // block is centred: a two-line card and a five-line card both look right.

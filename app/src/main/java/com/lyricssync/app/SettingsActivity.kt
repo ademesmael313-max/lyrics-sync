@@ -689,6 +689,23 @@ class SettingsActivity : Activity() {
                 "back to the cover colours without it.",
             prefs.moodEngine
         ) { prefs.moodEngine = it },
+        SettingRow.Section("Card style"),
+        SettingRow.Value(
+            "Floating card style",
+            com.lyricssync.app.ui.CardStyle.of(prefs.cardStyle).label,
+            com.lyricssync.app.ui.CardStyle.of(prefs.cardStyle).summary +
+                "\n\nSix styles, previewed live: glass, ghost, letterbox, cassette, " +
+                "terminal and studio. Tap one to apply it to the running card."
+        ) {
+            com.lyricssync.app.ui.StyleSheetPicker.show(
+                this,
+                prefs.cardStyle
+            ) { key ->
+                prefs.cardStyle = key
+                render()
+                toast("Card style: ${com.lyricssync.app.ui.CardStyle.of(key).label}")
+            }
+        },
         SettingRow.Section("See-through card"),
         SettingRow.Value(
             "Transparency",

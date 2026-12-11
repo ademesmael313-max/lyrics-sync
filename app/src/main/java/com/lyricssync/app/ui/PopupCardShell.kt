@@ -46,6 +46,7 @@ class PopupCardShell @JvmOverloads constructor(
     private var energy = 0f
     private var bloom = 0f
     private var level = CardTransparency.CLEAR
+    private var style: CardStyle.Style = CardStyle.STYLES.first()
     private var running = false
     private var lastFrameMs = 0L
 
@@ -56,9 +57,30 @@ class PopupCardShell @JvmOverloads constructor(
         setWillNotDraw(false)
     }
 
-    /** See-through level: how much fill the panel keeps. */
+    /**
+     * See-through level: how much fill the panel keeps.
+     *
+     * Still honoured *on top of* the style, because it is a modifier people have been
+     * using for a while: a Ghost with the level set to Solid is a solid Ghost, which is
+     * a perfectly reasonable thing to want.
+     */
     fun setCardLevel(value: Int) {
         level = CardTransparency.clamp(value)
+        invalidate()
+    }
+
+    /** Applies a card style. All of the look comes from here. */
+    fun setStyle(value: CardStyle.Style) {
+        if (style == value) return
+        style = value
+        // A style with no animation does not need the frame loop; stop it so an idle
+        // letterbox card costs nothing.
+        if (value.border != CardStyle.Border.AURORA) {
+            running = false
+            removeCallbacks(tick)
+        } else {
+            startFrames()
+        }
         invalidate()
     }
 
@@ -125,17 +147,24 @@ class PopupCardShell @JvmOverloads constructor(
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        val radius = dp(26f)
+        // Letterbox is the one style that is not a rounded card: a subtitle bar runs
+        // edge to edge, so its radius is a fraction of the height rather than a pill.
+        val radius = if (style.key == "LETTERBOX") dp(14f) else dp(26f)
 
         path.reset()
         path.addRoundRect(1f, 1f, w - 1f, h - 1f, radius, radius, Path.Direction.CW)
 
-        // Fill: the level decides how much panel there is.
-        val fillAlpha = when (level) {
+        // Fill: the style decides how much panel there is; the transparency level can
+        // push it down further (never up, so a style stays recognisable).
+        val styleAlpha = style.fillAlpha
+        val levelAlpha = when (level) {
             CardTransparency.GHOST -> 0
             CardTransparency.SOLID -> 235
             else -> 74
         }
+        // min(): the level can make a style lighter, never heavier. max() would let
+        // "Solid" turn a Ghost into a glass panel, which is not what either name means.
+        val fillAlpha = if (styleAlpha == 0) 0 else minOf(styleAlpha, levelAlpha)
         if (fillAlpha > 0) {
             fillPaint.shader = LinearGradient(
                 0f, 0f, 0f, h,
@@ -150,9 +179,10 @@ class PopupCardShell @JvmOverloads constructor(
             fillPaint.shader = null
         }
 
-        // Bloom: a soft accent light in the upper third, swelling with the beat.
+        // Bloom: a soft accent light in the upper third, swelling with the beat. The
+        // styles that are "nothing but words" do not get one: it would be a panel.
         val strength = 0.05f + 0.16f * bloom
-        if (strength > 0.012f) {
+        if (strength > 0.012f && style.fillAlpha > 0) {
             bloomPaint.shader = RadialGradient(
                 w * 0.5f, h * 0.18f, w * 0.85f,
                 intArrayOf(withAlpha(accent, (255 * strength).toInt()), Color.TRANSPARENT),
@@ -163,25 +193,46 @@ class PopupCardShell @JvmOverloads constructor(
             bloomPaint.shader = null
         }
 
-        // Aurora border: a gradient whose phase travels around the panel.
-        val phase = (SystemClock.uptimeMillis() % 6200L) / 6200f
-        val head = accent
-        val tail = mixWith(accent, 0xFF7BD8FF.toInt(), 0.55f)
-        val start = w * phase
-        borderPaint.shader = LinearGradient(
-            start, 0f, start + w, h,
-            intArrayOf(
-                withAlpha(head, 0xB0),
-                withAlpha(tail, 0x55),
-                withAlpha(0xFFFFFFFF.toInt(), 0x24),
-                withAlpha(head, 0xB0)
-            ),
-            floatArrayOf(0f, 0.35f, 0.7f, 1f),
-            Shader.TileMode.MIRROR
-        )
-        borderPaint.alpha = if (level == CardTransparency.GHOST) 190 else 255
-        canvas.drawPath(path, borderPaint)
-        borderPaint.shader = null
+        when (style.border) {
+            CardStyle.Border.NONE -> Unit
+            CardStyle.Border.HAIRLINE -> {
+                borderPaint.strokeWidth = dp(CardStyle.strokeDp(style.border))
+                borderPaint.alpha = 0x66
+                borderPaint.shader = null
+                borderPaint.color = 0xFFFFFFFF.toInt()
+                canvas.drawPath(path, borderPaint)
+            }
+            CardStyle.Border.FRAME -> {
+                borderPaint.strokeWidth = dp(CardStyle.strokeDp(style.border))
+                borderPaint.alpha = 0xFF
+                borderPaint.shader = null
+                borderPaint.color = withAlpha(accent, 0xCC)
+                canvas.drawPath(path, borderPaint)
+            }
+            CardStyle.Border.AURORA -> {
+                borderPaint.strokeWidth = dp(CardStyle.strokeDp(style.border))
+                val phase = (SystemClock.uptimeMillis() % 6200L) / 6200f
+                val head = accent
+                val tail = mixWith(accent, 0xFF7BD8FF.toInt(), 0.55f)
+                val start = w * phase
+                borderPaint.shader = LinearGradient(
+                    start, 0f, start + w, h,
+                    intArrayOf(
+                        withAlpha(head, 0xB0),
+                        withAlpha(tail, 0x55),
+                        withAlpha(0xFFFFFFFF.toInt(), 0x24),
+                        withAlpha(head, 0xB0)
+                    ),
+                    floatArrayOf(0f, 0.35f, 0.7f, 1f),
+                    Shader.TileMode.MIRROR
+                )
+                borderPaint.alpha = if (level == CardTransparency.GHOST) 190 else 255
+                canvas.drawPath(path, borderPaint)
+                borderPaint.shader = null
+            }
+        }
+        // Aurora is the only style that needs a clock, and the tick keeps it moving.
+        if (style.border == CardStyle.Border.AURORA) startFrames()
     }
 
     private fun withAlpha(color: Int, alpha: Int): Int =
