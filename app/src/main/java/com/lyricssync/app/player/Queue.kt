@@ -144,6 +144,74 @@ class Queue(
         return out
     }
 
+    /**
+     * The row [steps] songs away from the current one in play order, or null when
+     * there is no such row.
+     *
+     * Walks `order` one link at a time so shuffle, repeat-queue and the end of a
+     * repeating-off queue all behave exactly as [nextIndex] / [previousIndex] do,
+     * without moving the marker or loading anything on the way.
+     */
+    /** How many songs exist forward from here, honouring repeat and shuffle. */
+    fun nextCount(max: Int = 50): Int {
+        if (items.isEmpty()) return 0
+        var at = order.indexOf(position).let { if (it < 0) position else it }
+        val loops = repeatMode == RepeatMode.ALL || shuffleEnabled
+        // A looping queue has no last song, so "how far forward can I go" is the
+        // length of one full cycle rather than an open-ended walk: past that the
+        // swipe would only revisit rows it already offered.
+        if (loops) return items.size.coerceAtMost(max)
+        var count = 0
+        while (count < max) {
+            at++
+            if (at > order.lastIndex) break
+            count++
+        }
+        return count
+    }
+
+    /** How many songs exist backward from here. */
+    fun previousCount(max: Int = 50): Int {
+        if (items.isEmpty()) return 0
+        var at = order.indexOf(position).let { if (it < 0) position else it }
+        if (repeatMode == RepeatMode.ALL) return items.size.coerceAtMost(max)
+        var count = 0
+        while (count < max) {
+            at--
+            if (at < 0) break
+            count++
+        }
+        return count
+    }
+
+    /**
+     * The track [steps] away without moving anything — what the swipe preview names.
+     */
+    fun peek(steps: Int): Track? = destination(steps)?.let { index -> items.getOrNull(index) }
+
+    fun destination(steps: Int): Int? {
+        if (steps == 0 || items.isEmpty()) return null
+        var at = order.indexOf(position)
+        if (at < 0) at = position
+        val forward = steps > 0
+        // Shuffle wraps like repeat does in nextIndex(); repeat-queue wraps the other
+        // way, which is the only place "previous" at the top has somewhere to go.
+        val wrapsForward = repeatMode == RepeatMode.ALL || shuffleEnabled
+        val wrapsBackward = repeatMode == RepeatMode.ALL
+        var left = kotlin.math.abs(steps)
+        while (left > 0) {
+            val next = if (forward) (at + 1) else (at - 1)
+            at = when {
+                next in order.indices -> next
+                forward && wrapsForward -> order.first()
+                !forward && wrapsBackward -> order.lastIndex
+                else -> return null
+            }
+            left--
+        }
+        return at
+    }
+
     fun previousIndex(): Int? {
         if (items.isEmpty()) return null
         val at = order.indexOf(position)

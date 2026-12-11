@@ -441,6 +441,51 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Swipe the cover to change songs (3.17.0)
+
+Swipe **up on the album cover** for the next song, **down** for the previous one.
+
+The gesture is on the artwork, not the page, and that is the whole design decision.
+Now Playing already owns a downward drag — it closes the sheet — and the lyric sheet
+owns vertical scrolling. A third vertical gesture anywhere on the page would be a
+guess at what the finger meant. The sleeve is empty of vertical gestures, so there it
+is unambiguous.
+
+Two things had to be built rather than wired:
+
+- **`ui/CoverSwipeLayout`** — a `FrameLayout` around the cover. An `OnTouchListener`
+  on the image is not enough, because the `ScrollView` above can claim the same
+  vertical drag and because a listener only sees events no child consumed. This
+  claims the drag in `onInterceptTouchEvent` (a parent is *offered* the gesture
+  first), only after the touch slop and only when the movement is clearly vertical,
+  and then asks the `ScrollView` to stop intercepting so one gesture is never split
+  between "the page scrolled a bit" and "the song changed". Taps and long-presses on
+  the cover still reach the image, because nothing is claimed until the finger moves.
+- **`DragLayout.excludeStart`** — Now Playing's close-drag is higher in the tree, so
+  it would win a downward swipe on the cover every time. It now asks, once on the
+  press, whether the gesture started on the cover, and stands down if so.
+
+**The gesture is proportional, not per-swipe** (`ui/SwipePicker`). Travel is divided
+by the cover's own height and every whole cover crossed is one song, rounded to
+nearest — so a flick that goes nowhere changes nothing and a long deliberate drag can
+skip three. The jump then goes through `Queue.destination(steps)`, which walks the
+same order `nextIndex()`/`previousIndex()` do: shuffle and repeat-queue behave
+identically, the songs in between are never started, and pulling past the end of a
+non-looping queue lands on the last reachable song instead of doing nothing.
+
+While the finger is down the cover lifts with the drag — one cover of travel moves it
+one cover, then damping takes over — fades slightly, and a small pill on the sleeve
+names the song it is pointing at (`↑ Title`, or `×3 · Title` for a long drag). Release
+sends the cover off the way the finger was going and the new one settles back in.
+
+A swipe down means "the song before this one" — it does **not** inherit the transport
+button's "restart if past 3 seconds" rule, which would make the gesture do something
+different depending on where in the song you are.
+
+Covered by `SwipePickerTest` (11 tests) and `QueueJumpTest` (14 tests): thresholds,
+multi-song drags, clamping at both ends of the queue, repeat wrapping, `peek()`
+never moving the marker, and a jump landing exactly where walking step by step does.
+
 ## A flat lyric sheet, and lyrics that fill themselves in (3.16.0)
 
 Two changes, both about the same complaint: the lyric screen was putting on a

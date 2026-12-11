@@ -72,6 +72,20 @@ class DragLayout @JvmOverloads constructor(
      */
     var canStart: (() -> Boolean)? = null
 
+    /**
+     * Optional veto by *where* the press began, in raw screen coordinates.
+     *
+     * Needed because one screen can own two vertical gestures on different parts of
+     * itself: Now Playing closes when dragged down from the page, but the same
+     * downward drag on the album cover means "previous song". `canStart` alone cannot
+     * tell them apart — by the time it runs the finger has already moved, and the
+     * press could have started anywhere. This is asked once, on the press.
+     */
+    var excludeStart: ((x: Float, y: Float) -> Boolean)? = null
+
+    /** True when the current press began in a region that must keep its own gesture. */
+    private var startExcluded = false
+
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     private var downY = 0f
@@ -84,6 +98,7 @@ class DragLayout @JvmOverloads constructor(
                 downY = ev.rawY
                 downX = ev.rawX
                 claimed = false
+                startExcluded = excludeStart?.invoke(ev.rawX, ev.rawY) == true
             }
             MotionEvent.ACTION_MOVE -> {
                 val dy = ev.rawY - downY
@@ -94,7 +109,7 @@ class DragLayout @JvmOverloads constructor(
                         DOWN -> dy > 0f
                         else -> true
                     }
-                    if (allowed && (canStart?.invoke() ?: true)) {
+                    if (allowed && !startExcluded && (canStart?.invoke() ?: true)) {
                         claimed = true
                         onDragStart?.invoke()
                     } else if (!allowed) {

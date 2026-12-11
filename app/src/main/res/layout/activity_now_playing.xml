@@ -125,7 +125,11 @@
                 android:layout_marginBottom="2dp"
                 android:visibility="gone" />
 
-            <FrameLayout
+            <!-- Swipe up on the cover = next song, swipe down = previous. The
+                 container claims a clearly vertical drag before the ScrollView
+                 above can turn it into a scroll; a tap or long-press on the
+                 cover itself still reaches the ImageView inside. -->
+            <com.lyricssync.app.ui.CoverSwipeLayout
                 android:id="@+id/npArtFrame"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
@@ -152,7 +156,47 @@
                     android:src="@drawable/ic_lyrics"
                     android:tint="@color/text_primary"
                     android:contentDescription="Lyrics" />
-            </FrameLayout>
+
+                <!-- Which song the swipe is pointing at. Rises in while the cover
+                     is being pulled and names the track before the finger lifts,
+                     so the gesture says what it will do. Never clickable: it is
+                     part of the cover, not a control. -->
+                <LinearLayout
+                    android:id="@+id/npSwipePreview"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="top|center_horizontal"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_glass_pill"
+                    android:elevation="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="12dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="7dp"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:id="@+id/npSwipeArrow"
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:src="@drawable/ic_chevron_down"
+                        android:tint="@color/text_primary"
+                        android:contentDescription="Direction" />
+
+                    <TextView
+                        android:id="@+id/npSwipeLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:maxWidth="220dp"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12.5sp" />
+                </LinearLayout>
+            </com.lyricssync.app.ui.CoverSwipeLayout>
 
             <!-- Title row: titles left, like · + on the right -->
             <LinearLayout
