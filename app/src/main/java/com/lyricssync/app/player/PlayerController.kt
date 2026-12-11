@@ -39,9 +39,31 @@ class PlayerController(private val context: Context) {
     /** Restored settings, needed by the sleep timer's fade toggle. */
     private val prefs = com.lyricssync.app.storage.Prefs(context)
 
+    /** The transition the user picked (Overlap / Join / Off). */
+    private val crossfadeMode: Crossfade.Mode
+        get() = runCatching { Crossfade.Mode.valueOf(prefs.crossfadeMode) }
+            .getOrDefault(Crossfade.Mode.OFF)
+
+    private val crossfadeMs: Long
+        get() = Crossfade.durationMs(crossfadeMode, prefs.crossfadeSeconds)
+
+    /** True while two players are handing over, so the UI can say "next up". */
+    val isCrossfading: Boolean get() = crossfading
+
     private val handlers = ArrayList<Listener>()
     private val main = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
+
+    /**
+     * The *incoming* player during a crossfade. A crossfade needs two decoders, and
+     * the app has always had exactly one `MediaPlayer`; this is the second one, alive
+     * only for the duration of a hand-over and released immediately after.
+     */
+    private var incoming: MediaPlayer? = null
+    private var incomingTrack: Track? = null
+    private var crossfadeStartedAt = 0L
+    private var crossfadeLengthMs = 0L
+    private var crossfading = false
 
     /**
      * Audio session of the current [MediaPlayer]. The equalizer must be attached
@@ -129,6 +151,7 @@ class PlayerController(private val context: Context) {
     }
 
     fun next() {
+        if (crossfading) endCrossfade(complete = false)
         val index = queue.nextIndex() ?: return stopAtEnd()
         queue.moveTo(index)
         virtualMode = false
@@ -136,6 +159,7 @@ class PlayerController(private val context: Context) {
     }
 
     fun previous() {
+        if (crossfading) endCrossfade(complete = false)
         // Standard behaviour: restart the song unless we are in the first 3 s.
         if (positionMs > 3_000L) {
             seekTo(0)
@@ -163,6 +187,7 @@ class PlayerController(private val context: Context) {
      */
     fun skip(steps: Int) {
         if (steps == 0) return
+        if (crossfading) endCrossfade(complete = false)
         val destination = queue.destination(steps) ?: return
         queue.moveTo(destination)
         virtualMode = false
@@ -170,6 +195,7 @@ class PlayerController(private val context: Context) {
     }
 
     fun jumpTo(index: Int) {
+        if (crossfading) endCrossfade(complete = false)
         if (!queue.moveTo(index)) return
         virtualMode = false
         loadCurrent(autoPlay = true)
@@ -251,6 +277,8 @@ class PlayerController(private val context: Context) {
 
     fun pause() {
         if (!isPlaying) return
+        // A paused hand-over would leave two players parked mid-fade.
+        if (crossfading) endCrossfade(complete = false)
         if (virtualMode) {
             virtualPosition = positionMs
         } else {
@@ -265,6 +293,8 @@ class PlayerController(private val context: Context) {
 
     fun stop() {
         stopTicker()
+        if (crossfading) endCrossfade(complete = false)
+        releaseIncoming()
         isPlaying = false
         runCatching { player?.stop() }
         runCatching { player?.reset() }
@@ -274,6 +304,8 @@ class PlayerController(private val context: Context) {
     }
 
     fun seekTo(ms: Long) {
+        // Seeking out of the fade window means the user does not want the hand-over.
+        if (crossfading) endCrossfade(complete = false)
         if (virtualMode) {
             virtualPosition = ms.coerceIn(0L, virtualDuration)
             virtualStartedAt = System.currentTimeMillis() - virtualPosition
@@ -407,6 +439,8 @@ class PlayerController(private val context: Context) {
     fun release() {
         stopTicker()
         abandonFocus()
+        if (crossfading) endCrossfade(complete = false)
+        releaseIncoming()
         releasePlayer()
         EqEngine.release()
         handlers.clear()
@@ -414,15 +448,12 @@ class PlayerController(private val context: Context) {
 
     // ----------------------------------------------------------------- internals
 
-    private fun loadCurrent(autoPlay: Boolean) {
-        val track = queue.current()
-        if (track == null) {
-            stop()
-            notifyTrack()
-            return
-        }
-        releasePlayer()
-        audioSessionId = 0
+    /**
+     * A prepared, silent `MediaPlayer` for [track], or null when the file cannot be
+     * opened. One place builds players, so the crossfade's second decoder is wired
+     * exactly like the first one.
+     */
+    private fun prepareFor(track: Track, onCompletion: (() -> Unit)? = null): MediaPlayer? {
         val mp = MediaPlayer()
         val prepared = runCatching {
             mp.setAudioAttributes(
@@ -438,12 +469,28 @@ class PlayerController(private val context: Context) {
             } else {
                 mp.setDataSource(context, uri)
             }
-            mp.setOnCompletionListener { onCompleted() }
+            if (onCompletion != null) mp.setOnCompletionListener { onCompletion() }
             mp.prepare()
         }.isSuccess
         if (!prepared) {
-            // Broken file: skip ahead instead of dying silently.
             runCatching { mp.release() }
+            return null
+        }
+        return mp
+    }
+
+    private fun loadCurrent(autoPlay: Boolean) {
+        val track = queue.current()
+        if (track == null) {
+            stop()
+            notifyTrack()
+            return
+        }
+        releasePlayer()
+        audioSessionId = 0
+        val mp = prepareFor(track) { onCompleted() }
+        if (mp == null) {
+            // Broken file: skip ahead instead of dying silently.
             notifyTrack()
             if (queue.size > 1) main.post { next() } else stop()
             return
@@ -479,6 +526,10 @@ class PlayerController(private val context: Context) {
             isPlaying = false
             notifyState()
         }
+        // With overlap on, the next song is opened now rather than at the moment it
+        // is needed: the crossfade has to start on a tick, and a file open on that
+        // tick drops the first beat.
+        main.post { runCatching { preloadNext() } }
     }
 
     /** Called when a track reaches its end (also by sleep-timer bookkeeping). */
@@ -518,6 +569,9 @@ class PlayerController(private val context: Context) {
     private val ticker = object : Runnable {
         override fun run() {
             if (!isPlaying) return
+            // The hand-over runs before the UI hears about progress, so the seek bar
+            // and the queue never describe a song that is already fading out.
+            runCatching { crossfadeTick() }
             notifyProgress()
             recordResumePoint()
             main.postDelayed(this, 250L)
@@ -531,7 +585,193 @@ class PlayerController(private val context: Context) {
 
     private fun stopTicker() = main.removeCallbacks(ticker)
 
+    // ------------------------------------------------------------- crossfade
+
+    /**
+     * Progress tick hook for the crossfade.
+     *
+     * Called from the same 250 ms ticker that drives the UI, so the transition
+     * advances on the clock the rest of the app already trusts. Kept separate from
+     * the ticker body so the (long) explanation lives with the code it explains.
+     */
+    private fun crossfadeTick() {
+        val mode = crossfadeMode
+        if (mode == Crossfade.Mode.OFF) {
+            if (crossfading) endCrossfade(complete = true)
+            return
+        }
+        val mp = player ?: return
+        if (virtualMode || !isPlaying) return
+        val duration = durationMs
+        if (duration <= 0L) return
+        val remaining = duration - positionMs
+        val length = crossfadeMs
+
+        if (!crossfading) {
+            // Overlap starts the hand-over early and lets both songs run. Join cuts the
+            // current one and starts the next on the same tick, so it never needs a
+            // second player at all — that is the difference between the two modes.
+            val next = queue.nextIndex(auto = true)
+            if (mode == Crossfade.Mode.JOIN) {
+                if (remaining <= length && next != null) {
+                    handOverJoin(next)
+                }
+                return
+            }
+            if (!Crossfade.shouldStart(
+                    mode = mode,
+                    remainingMs = remaining,
+                    transitionMs = length,
+                    trackMs = duration,
+                    alreadyRunning = false,
+                    hasNext = next != null
+                )
+            ) return
+            beginOverlap(next ?: return, length)
+            return
+        }
+
+        // --- mid overlap
+        val elapsed = android.os.SystemClock.elapsedRealtime() - crossfadeStartedAt
+        val outGain = Crossfade.outgoingGain(elapsed, crossfadeLengthMs)
+        val inGain = Crossfade.incomingGain(elapsed, crossfadeLengthMs)
+        applyGain(mp, outGain)
+        incoming?.let { applyGain(it, inGain) }
+        if (Crossfade.finished(elapsed, crossfadeLengthMs)) endCrossfade(complete = true)
+    }
+
+    /** Starts the second player on the next track, quietly, and moves the queue. */
+    private fun beginOverlap(nextIndex: Int, length: Long) {
+        val mp = incoming
+        if (mp == null) {
+            // Previewing and preparing the next song costs a decoder and a file open;
+            // doing it on the tick that needs it would drop the first beat, so it is
+            // prepared as soon as the queue knows what is next (see preloadNext).
+            return
+        }
+        val track = incomingTrack ?: return
+        if (!queue.moveTo(nextIndex)) return
+        crossfadeStartedAt = android.os.SystemClock.elapsedRealtime()
+        crossfadeLengthMs = length
+        crossfading = true
+        runCatching {
+            mp.setVolume(0f, 0f)
+            mp.start()
+        }
+        // The queue now points at the new song; the *outgoing* audio keeps playing
+        // under it until the fade completes, which is why the swap of `player` and
+        // `incoming` happens at the end rather than here.
+        notifyTrack()
+    }
+
+    /**
+     * Join mode: the current song is cut and the next one starts at once.
+     *
+     * No second decoder is involved. The outgoing player is faded over ~90 ms while
+     * the new one is already loading, which is enough to stop the click at the cut
+     * without shortening the song any further than the setting says.
+     */
+    private fun handOverJoin(nextIndex: Int) {
+        val mp = player
+        if (mp != null) {
+            // Three quick steps down; releasing at full volume is the click.
+            listOf(0.55f, 0.22f, 0f).forEachIndexed { index, gain ->
+                main.postDelayed({ runCatching { applyGain(mp, gain) } }, index * 30L)
+            }
+        }
+        if (!queue.moveTo(nextIndex)) return
+        loadCurrent(autoPlay = true)
+    }
+
+    /**
+     * Completes a crossfade: the incoming player becomes the current one, and the
+     * outgoing one is released.
+     */
+    private fun endCrossfade(complete: Boolean) {
+        val inMp = incoming
+        val outMp = player
+        if (!crossfading) {
+            releaseIncoming()
+            return
+        }
+        crossfading = false
+        crossfadeStartedAt = 0L
+        crossfadeLengthMs = 0L
+        if (inMp != null && complete) {
+            player = inMp
+            incoming = null
+            incomingTrack = null
+            audioSessionId = runCatching { inMp.audioSessionId }.getOrDefault(0)
+            // The preloaded player was built without a completion listener — a
+            // preload must not be able to advance the queue on its own. Now that it
+            // is the current song it has to be able to, or the queue stops dead at
+            // the end of the first crossfaded track.
+            runCatching { inMp.setOnCompletionListener { onCompleted() } }
+            applyGain(inMp, 1f)
+            EqEngine.onSession(context, audioSessionId)
+            handlers.toList().forEach { runCatching { it.onAudioSession(audioSessionId) } }
+            // The outgoing player is faded out, then freed. Releasing it before its
+            // gain reaches zero is an audible click on most devices.
+            outMp?.let { old ->
+                applyGain(old, 0f)
+                main.postDelayed({ runCatching { old.stop(); old.reset(); old.release() } }, 120L)
+            }
+            applySpeed()
+            notifyTrack()
+            notifyProgress()
+            notifyState()
+        } else {
+            // Cancelled mid-fade: the outgoing song carries on, so its gain has to
+            // come back to full or it stays stuck at whatever the fade reached.
+            outMp?.let { applyGain(it, 1f) }
+            releaseIncoming()
+            notifyState()
+        }
+    }
+
+    /**
+     * Prepares the next song's player ahead of time, so the crossfade can start on the
+     * tick that needs it instead of waiting for a file open.
+     */
+    fun preloadNext() {
+        if (crossfadeMode != Crossfade.Mode.OVERLAP) return
+        if (incoming != null) return
+        val next = queue.upcoming(limit = 1).firstOrNull() ?: return
+        if (queue.repeatMode == RepeatMode.ONE) return
+        val mp = runCatching { prepareFor(next) }.getOrNull() ?: return
+        runCatching { mp.setVolume(0f, 0f) }
+        incoming = mp
+        incomingTrack = next
+    }
+
+    /** Releases the preloaded player, e.g. when the queue changed underneath it. */
+    fun cancelPreload() {
+        releaseIncoming()
+    }
+
+    private fun releaseIncoming() {
+        val mp = incoming ?: return
+        incoming = null
+        incomingTrack = null
+        runCatching {
+            mp.stop()
+            mp.reset()
+            mp.release()
+        }
+    }
+
+    /** Volume for one player, keeping the user's own level and the sleep fade intact. */
+    private fun applyGain(mp: MediaPlayer, gain: Float) {
+        val base = volumeLevel * duckFactor * fadeLevel * gain.coerceIn(0f, 1f)
+        val left = base * (if (balanceLevel > 0f) 1f - balanceLevel else 1f)
+        val right = base * (if (balanceLevel < 0f) 1f + balanceLevel else 1f)
+        runCatching { mp.setVolume(left, right) }
+    }
+
     private fun releasePlayer() {
+        // The incoming player is separate state: a track change during a preload must
+        // not leave a second decoder running with nothing pointing at it.
+        releaseIncoming()
         val mp = player ?: return
         runCatching {
             mp.stop()

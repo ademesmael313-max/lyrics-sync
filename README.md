@@ -441,6 +441,56 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Crossfade: two songs, one hand-over (3.20.0)
+
+The app has had a **DJ filter sweep** — the last seven seconds high-passed away so the
+next track drops in clean — but never two songs playing at the same time. That is what
+a crossfade is, and it is the one item on the list the app was genuinely missing rather
+than doing badly.
+
+### Two modes, because they are different things
+- **Overlap** — a real crossfade. The next song starts *early*, on top of the last few
+  seconds of the current one, both fading across a configurable 3–20 s. The current
+  song is never shortened: its remaining time is the bed the next one is laid on.
+- **Join** — the current song is cut `n` seconds early and the next starts immediately,
+  with a ~90 ms fade on the way out so there is no click. One decoder, no overlap.
+- **Off** — songs end, then the next starts, as before.
+
+### What had to be built
+`PlayerController` owned **one** `MediaPlayer`, and a crossfade needs two. So:
+
+- A **preload**: with overlap on, the next track is opened and prepared (silent,
+  paused) as soon as a track settles, because the hand-over has to start on a tick and
+  a file open on that tick drops the first beat.
+- A **promotion path** at the end of the fade: the incoming player becomes the current
+  one, gets a completion listener (a preloaded player deliberately has none), inherits
+  the audio session and re-applies speed; the outgoing one is faded to zero and only
+  then released, since releasing at volume is an audible click.
+- **Cancellation everywhere it matters**: pause, stop, release, next, previous, skip,
+  jumpTo, seek and a queue change all end a fade cleanly — and restore the outgoing
+  song to full volume rather than leaving it stuck at whatever the fade reached.
+
+### The rules, and why they are in one place
+All the timing lives in `player/Crossfade.kt`, free of Android:
+
+- **Equal-power gains**, not linear. Two correlated signals at 50 % do not sum to the
+  same loudness, so a linear crossfade has an audible dip in the middle; `cos`/`sin`
+  keeps the mix level. The test asserts both curves are 0.7071 at the midpoint.
+- **A song shorter than the transition is left alone.** Fading a four-second track from
+  its first second sounds like a fault, not a mix.
+- **The incoming song always starts at 0**, ignoring resume points: starting the next
+  track forty seconds in, where it was left last week, would delete the first verse of
+  the fade.
+
+**One transition at a time.** The DJ sweep and the crossfade cannot both run — sweeping
+the bass out of a song that is already handing over is the "two effects fighting"
+sound. The DJ sweep takes priority: switching it on turns the crossfade off, and
+switching a crossfade mode on turns the sweep off, both stated in the Settings copy.
+`PlaybackService` also checks at runtime, so a stale preference pair cannot fire both.
+
+`CrossfadeTest` adds 16 tests: window timing, the short-track rule, equal-power curves
+and their monotonicity, zero-length guards, and the start-at-zero rule.
+
 ## Most played by period, and your listening as CSV (3.19.0)
 
 "Most played" was one lifetime number per song. A track played twelve times in 2019
