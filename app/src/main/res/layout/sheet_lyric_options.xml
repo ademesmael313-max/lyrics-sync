@@ -83,7 +83,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:paddingTop="2dp"
-                    android:text="Fill each word as it is sung"
+                    android:text="Colour the active line in as it is sung — in the sheet and the floating card"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
             </LinearLayout>

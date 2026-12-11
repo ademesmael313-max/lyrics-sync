@@ -12,6 +12,7 @@ import android.graphics.Typeface
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
+import com.lyricssync.app.lrc.ActiveLine
 import com.lyricssync.app.lrc.LyricLine
 import kotlin.math.abs
 import kotlin.math.sin
@@ -283,8 +284,11 @@ class PopupLyricsView @JvmOverloads constructor(
         pastPaint.textSize = smallSize
 
         val current = lines.getOrNull(activeIndex)?.text?.ifBlank { "♪" }
-        val past = if (activeIndex > 0) lines.getOrNull(activeIndex - 1)?.text?.ifBlank { null } else null
-        val next = lines.getOrNull(activeIndex + 1)?.text?.ifBlank { null }
+        // The neighbours are found by the same rule the index uses, so a blank
+        // "♪" row or an unstamped row never becomes the preview line: the card
+        // promises the next thing that is *sung*, not the next row in the file.
+        val past = lines.getOrNull(ActiveLine.previousBefore(lines, activeIndex))?.text?.ifBlank { null }
+        val next = lines.getOrNull(ActiveLine.nextAfter(lines, activeIndex))?.text?.ifBlank { null }
 
         // The window is laid out from the current line outwards, then the whole
         // block is centred: a two-line card and a five-line card both look right.

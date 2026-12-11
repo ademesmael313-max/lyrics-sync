@@ -465,7 +465,9 @@ class LyricPopupService : Service(), PlayerController.Listener {
         shell.setEnergy(energy)
         liveDot.setEnergy(energy)
         liveDot.setPlaying(player.isPlaying)
-        val index = Lrc.indexAt(lines, position)
+        // Same rules as the sheet: the bold belongs to a sung line, and a stamp
+        // that is replaced within a second is not a line change.
+        val index = com.lyricssync.app.lrc.ActiveLine.activeAt(lines, position)
         if (index != activeIndex) {
             activeIndex = index
             linesView.setContent(lines, index)
@@ -529,7 +531,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
         lines = local.first
         activeIndex = -2
         if (local.first.isNotEmpty()) {
-            linesView.setContent(lines, Lrc.indexAt(lines, player.positionMs))
+            linesView.setContent(lines, com.lyricssync.app.lrc.ActiveLine.activeAt(lines, player.positionMs))
             linesView.setBadge(local.second.tag())
             if (!manual) return
         }
@@ -604,7 +606,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
                 lines = parsed
                 activeIndex = -2
                 linesView.setBadge(found.source.tag())
-                linesView.setContent(lines, Lrc.indexAt(lines, player.positionMs))
+                linesView.setContent(lines, com.lyricssync.app.lrc.ActiveLine.activeAt(lines, player.positionMs))
                 Toast.makeText(this, "Lyrics found · ${found.source}", Toast.LENGTH_SHORT).show()
             }
         }.start()
