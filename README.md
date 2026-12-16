@@ -441,6 +441,18 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Origin-aware menus (3.27.0)
+
+The floating glass menu now opens from the control that invoked it, rather than always
+appearing at the same screen corner. It aligns to the nearest edge of the anchor, stays
+inside display bounds, and flips above the button when there is not enough room below.
+
+The opening animation uses the button's exact point inside the menu as its transform
+pivot: it scales and settles out of that origin, so the menu feels connected to the tap.
+Long menus still scroll within the remaining visible space.
+
+**Build:** 63 / 3.27.0.
+
 ## Multi-select in the library (3.26.0)
 
 Every bulk job used to be one song at a time: twelve tracks into a playlist meant twelve
