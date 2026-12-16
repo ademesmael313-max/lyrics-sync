@@ -100,7 +100,9 @@ object GlassMenu {
 
         scrim.setOnClickListener { dismissAnimated(dialog, panel) }
 
-        // Anchor the card under the tapped button, clamped to the screen.
+        // Place the card relative to the actual button, not at a fixed screen corner.
+        // Align the nearest edge with the anchor, then clamp the card into the visible
+        // display area. The same geometry is reused below as the animation origin.
         val metrics = activity.resources.displayMetrics
         val width = dp(activity, 236).coerceAtMost(metrics.widthPixels - dp(activity, 32))
         // The panel is put inside a ScrollView. More's menu is the longest in the app
@@ -115,35 +117,64 @@ object GlassMenu {
         }
         val location = IntArray(2)
         anchor.getLocationOnScreen(location)
-        val topMargin = (location[1] + anchor.height + dp(activity, 6))
-            .coerceAtMost(metrics.heightPixels - dp(activity, 320))
-        // Whatever room is left below the anchor is all the menu may use: it stops
-        // at the edge of the screen and scrolls from there instead of being clipped.
-        val roomBelow = (metrics.heightPixels - topMargin - dp(activity, 24))
+        val screenW = metrics.widthPixels
+        val screenH = metrics.heightPixels
+        val margin = dp(activity, 16)
+        val gap = dp(activity, 6)
+
+        // Prefer below, but open upward when the clicked control is near the bottom.
+        // Keep enough room to make the menu scrollable rather than letting it run off.
+        val belowTop = location[1] + anchor.height + gap
+        val aboveTop = location[1] - gap
+        val openAbove = screenH - belowTop < dp(activity, 280) && aboveTop > dp(activity, 120)
+        val estimatedHeight = dp(activity, entries.size * 48 + if (title == null) 20 else 48)
+        val top = if (openAbove) {
+            (aboveTop - estimatedHeight).coerceAtLeast(margin)
+        } else {
+            belowTop.coerceAtLeast(margin)
+        }
+        val availableHeight = if (openAbove) aboveTop - top else screenH - top - margin
+
+        // Anchor horizontally to the button's nearer screen edge, not always END.
+        val anchorCenterX = location[0] + anchor.width / 2
+        val proposedLeft = if (anchorCenterX > screenW / 2) {
+            location[0] + anchor.width - width
+        } else {
+            location[0]
+        }
+        val left = proposedLeft.coerceIn(margin, (screenW - width - margin).coerceAtLeast(margin))
+        val room = availableHeight.coerceAtLeast(dp(activity, 160))
         scrim.addView(scroller, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            gravity = Gravity.TOP or Gravity.END
-            this.topMargin = topMargin
-            rightMargin = dp(activity, 14)
+            gravity = Gravity.TOP or Gravity.LEFT
+            leftMargin = left
+            topMargin = top
         })
 
         scroller.post {
-            if (panel.height > roomBelow) {
+            if (panel.height > room) {
                 scroller.layoutParams = (scroller.layoutParams as FrameLayout.LayoutParams)
-                    .apply { height = roomBelow }
+                    .apply { height = room }
             }
         }
 
+        // The transform's pivot is the exact point in the card beneath the button.
+        // So the first frame is visually attached to the control the user tapped.
+        val originX = (anchorCenterX - left).coerceIn(0, width).toFloat()
+        val originY = if (openAbove) {
+            (location[1] - top).coerceIn(0, room).toFloat()
+        } else {
+            (location[1] + anchor.height - top).coerceIn(0, room).toFloat()
+        }
         panel.alpha = 0f
-        panel.scaleX = 0.88f
-        panel.scaleY = 0.88f
-        panel.translationY = -12f * density
-        panel.pivotX = (width - dp(activity, 28)).toFloat()
-        panel.pivotY = 0f
+        panel.pivotX = originX
+        panel.pivotY = originY
+        panel.scaleX = 0.84f
+        panel.scaleY = 0.84f
         dialog.show()
         panel.animate()
-            .alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
-            .setDuration(200L)
-            .setInterpolator(android.view.animation.OvershootInterpolator(1.1f))
+            .alpha(1f).scaleX(1f).scaleY(1f)
+            .setDuration(220L)
+            .setInterpolator(android.view.animation.OvershootInterpolator(1.08f))
             .start()
     }
 
