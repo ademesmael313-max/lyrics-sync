@@ -108,6 +108,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private var tracks: List<Track> = emptyList()
     private var tab = Tab.SONGS
     private var currentScreen: ListScreen? = null
+    private var mountedTab: Tab? = null
+    private var outgoingScreen: View? = null
     private var filter: Pair<String, List<Track>>? = null
     private var lastRows = ArrayList<Array<Pair<String, () -> Unit>>>()
 
@@ -1172,12 +1174,62 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun mount(screen: ListScreen) {
+        val previous = currentScreen
+        val fromTab = mountedTab
+        val changedTab = previous != null && fromTab != null && fromTab != tab
         currentScreen = screen
-        host.removeAllViews()
+
+        // A real two-layer handoff: keep the outgoing screen alive just long enough
+        // to recede behind the incoming one. Rebuilding the same tab (library refresh,
+        // queue update, filter) stays a light content reveal, not a fake navigation.
+        outgoingScreen?.animate()?.cancel()
+        outgoingScreen?.let { old ->
+            if (old !== previous && old.parent === host) host.removeView(old)
+        }
+        if (changedTab && previous?.parent === host) {
+            previous.isEnabled = false
+            previous.isClickable = false
+            outgoingScreen = previous
+        } else {
+            host.removeAllViews()
+            outgoingScreen = null
+        }
+        if (screen.parent != null) (screen.parent as? ViewGroup)?.removeView(screen)
         host.addView(screen)
-        // Fade + rise each time a tab or filter swaps the content, then let the
-        // first screenful of rows cascade in behind it.
-        Theme.enter(this, screen, riseDp = 10f)
+        mountedTab = tab
+
+        if (changedTab && previous != null) {
+            val density = resources.displayMetrics.density
+            // Enum order gives a consistent forward/backward direction across tabs.
+            val forward = Tab.entries.indexOf(tab) >= Tab.entries.indexOf(fromTab!!)
+            val width = host.width.toFloat().coerceAtLeast(resources.displayMetrics.widthPixels.toFloat())
+            screen.alpha = 0.96f
+            screen.translationX = if (forward) width * 0.12f else -width * 0.12f
+            screen.cameraDistance = 9000f * density
+            previous.cameraDistance = 9000f * density
+            previous.animate().cancel()
+            previous.animate()
+                .alpha(0.72f)
+                .translationX(if (forward) -width * 0.035f else width * 0.035f)
+                .scaleX(0.975f).scaleY(0.975f)
+                .rotationY(if (forward) -2.5f else 2.5f)
+                .setDuration(250L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.8f))
+                .withEndAction {
+                    if (previous.parent === host) host.removeView(previous)
+                    if (outgoingScreen === previous) outgoingScreen = null
+                }
+                .start()
+            screen.animate().cancel()
+            screen.animate()
+                .alpha(1f).translationX(0f)
+                .setDuration(280L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
+                .start()
+        } else {
+            // Same-tab refresh/filter: preserve the existing soft entrance.
+            Theme.enter(this, screen, riseDp = 10f)
+        }
         Motion.revealList(screen.listView)
     }
 
