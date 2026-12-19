@@ -441,6 +441,19 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Directional screen transitions (3.28.0)
+
+Switching between library tabs now has a spatial direction instead of replacing one
+screen with a generic fade. The incoming screen enters from the right when navigating
+forward (left when going back); the previous screen shifts away, dims, and recedes very
+slightly in scale with a subtle 3D tilt. The two screens overlap during the handoff, so
+the transition has a sense of depth without a hard cut.
+
+Same-tab updates — rescans, queue refreshes, and filter rebuilds — keep the gentler
+content reveal. They are updates, not navigation, so they do not replay the full slide.
+
+**Build:** 64 / 3.28.0.
+
 ## Origin-aware menus (3.27.0)
 
 The floating glass menu now opens from the control that invoked it, rather than always
