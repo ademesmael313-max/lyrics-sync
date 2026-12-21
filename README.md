@@ -441,6 +441,19 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Pull-to-refresh edge-case fixes (3.31.1)
+
+- Empty library and filtered-no-results screens keep their empty message visible while
+  leaving the underlying list touchable, so a pull can recover after adding files.
+- Releasing below threshold now retracts the tether and button with a short elastic fade
+  instead of hiding the indicator on its first frame.
+- Successful scans keep the current screen attached for the refresh indicator’s settling
+  motion, then rebuild only if the user is still on that tab/filter. This prevents a
+  screen swap from cutting off the slingshot animation and avoids delayed refresh work
+  unexpectedly replacing a screen the user has navigated to.
+
+Build **68 / 3.31.1**. Full suite: **313 passed / 0 failed**.
+
 ## Springy slingshot pull-to-refresh (3.31.0)
 
 Pull down from the top of the **Songs, Albums, Artists, Folders, Genres, or Playlists**

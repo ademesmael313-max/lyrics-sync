@@ -300,6 +300,16 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         renderMiniPlayer()
     }
 
+    /** Rebuilds the visible tab after a completed library read. */
+    private fun rebuildCurrentTab() {
+        when (tab) {
+            Tab.NOW, Tab.SONGS, Tab.SEARCH, Tab.MORE -> showSongs()
+            Tab.QUEUE -> showQueueTab()
+            Tab.ALBUMS, Tab.ARTISTS, Tab.FOLDERS, Tab.GENRES -> showGroups(tab)
+            Tab.PLAYLISTS -> showPlaylists()
+        }
+    }
+
     // ------------------------------------------------------------- data load
 
     /**
@@ -336,15 +346,13 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                     !media.hasPermission() -> "Demo mode · allow music access to see your library"
                     else -> "${tracks.size} songs · ${Grouping.totalDuration(tracks)}"
                 }
-                if (filter == null || firstRun) {
-                    when (tab) {
-                        Tab.NOW, Tab.SONGS -> showSongs()
-                        Tab.QUEUE -> showQueueTab()
-                        Tab.ALBUMS, Tab.ARTISTS, Tab.FOLDERS, Tab.GENRES -> showGroups(tab)
-                        Tab.PLAYLISTS -> showPlaylists()
-                        Tab.SEARCH, Tab.MORE -> showSongs()
-                    }
-                }
+                val shouldRebuild = filter == null || firstRun
+                val refreshTab = tab
+                val refreshFilterName = filter?.first
+                // Keep the current screen attached through the indicator's 420 ms
+                // settle. Replacing it immediately would detach the slingshot view
+                // before the user ever sees its finish animation.
+                if (shouldRebuild && onComplete == null) rebuildCurrentTab()
                 if (player.queue.isEmpty) restoreQueue()
                 renderMiniPlayer()
                 if (prefs.autoArt) runArtPass()
@@ -366,7 +374,16 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 // Quietly fill in whatever the library is missing, and tell the
                 // user only if a pass actually added something.
                 startAutoFill()
-                onComplete?.invoke()
+                if (onComplete != null) {
+                    onComplete.invoke()
+                    if (shouldRebuild) {
+                        host.postDelayed({
+                            if (!isFinishing && tab == refreshTab && filter?.first == refreshFilterName) {
+                                rebuildCurrentTab()
+                            }
+                        }, 440L)
+                    }
+                }
             }
         }
     }
