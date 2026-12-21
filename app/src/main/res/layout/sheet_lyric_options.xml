@@ -52,7 +52,7 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
-            <Switch
+            <com.lyricssync.app.ui.LiquidToggle
                 android:id="@+id/lyricPlainSwitch"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
@@ -88,7 +88,7 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
-            <Switch
+            <com.lyricssync.app.ui.LiquidToggle
                 android:id="@+id/lyricWordSwitch"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
@@ -192,7 +192,7 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
-            <Switch
+            <com.lyricssync.app.ui.LiquidToggle
                 android:id="@+id/lyricAutoFadeSwitch"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />

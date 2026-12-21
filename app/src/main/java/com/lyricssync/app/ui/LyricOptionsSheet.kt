@@ -8,7 +8,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.Switch
 import android.widget.TextView
 import com.lyricssync.app.R
 import com.lyricssync.app.storage.Prefs
@@ -49,19 +48,19 @@ object LyricOptionsSheet {
     ) {
         val colors = Theme.colors(activity)
         val content = LayoutInflater.from(activity).inflate(R.layout.sheet_lyric_options, null)
-        val wordSwitch = content.findViewById<Switch>(R.id.lyricWordSwitch)
+        val wordSwitch = content.findViewById<LiquidToggle>(R.id.lyricWordSwitch)
         val row = content.findViewById<LinearLayout>(R.id.lyricMoreRows)
 
         // Flat sheet switch, at the top of the sheet: this is the one setting that
         // changes what the screen *is*, not how a detail of it looks.
-        val plainSwitch = content.findViewById<Switch>(R.id.lyricPlainSwitch)
-        plainSwitch.isChecked = prefs.plainLyrics
+        val plainSwitch = content.findViewById<LiquidToggle>(R.id.lyricPlainSwitch)
+        plainSwitch.setCheckedImmediately(prefs.plainLyrics)
         plainSwitch.setOnCheckedChangeListener { _, checked ->
             prefs.plainLyrics = checked
             onChanged()
         }
 
-        wordSwitch.isChecked = prefs.lyricWordByWord
+        wordSwitch.setCheckedImmediately(prefs.lyricWordByWord)
         wordSwitch.setOnCheckedChangeListener { _, checked ->
             prefs.lyricWordByWord = checked
             onChanged()
@@ -83,8 +82,8 @@ object LyricOptionsSheet {
             }
         }
         paintTransparency()
-        val fadeSwitch = content.findViewById<Switch>(R.id.lyricAutoFadeSwitch)
-        fadeSwitch.isChecked = prefs.cardAutoFade
+        val fadeSwitch = content.findViewById<LiquidToggle>(R.id.lyricAutoFadeSwitch)
+        fadeSwitch.setCheckedImmediately(prefs.cardAutoFade)
         fadeSwitch.setOnCheckedChangeListener { _, checked ->
             prefs.cardAutoFade = checked
             onChanged()

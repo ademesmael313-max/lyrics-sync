@@ -20,7 +20,7 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.SeekBar
-import android.widget.Switch
+import com.lyricssync.app.ui.LiquidToggle
 import android.widget.TextView
 import android.widget.Toast
 import com.lyricssync.app.player.EqEngine
@@ -66,7 +66,7 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
     private lateinit var curveView: EqCurveView
     private lateinit var presetsRow: LinearLayout
     private lateinit var deviceName: TextView
-    private lateinit var enableSwitch: Switch
+    private lateinit var enableSwitch: LiquidToggle
     private lateinit var clipBadge: TextView
     private lateinit var compareButton: TextView
     private lateinit var hint: TextView
@@ -83,7 +83,7 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
     private lateinit var balanceKnob: EqKnob
     private lateinit var balanceValue: TextView
     private lateinit var stereoMono: LinearLayout
-    private lateinit var headroomSwitch: Switch
+    private lateinit var headroomSwitch: LiquidToggle
 
     private val bandSliders = ArrayList<EqBandSlider>()
     private val bandGains = ArrayList<TextView>()
@@ -266,17 +266,8 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
         }
         card.addView(deviceName, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        val switchStates = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-        enableSwitch = Switch(this).apply {
-            isChecked = EqEngine.enabled
-            thumbTintList = ColorStateList(
-                switchStates,
-                intArrayOf(colors.accent, colors.textSecondary)
-            )
-            trackTintList = ColorStateList(
-                switchStates,
-                intArrayOf(Theme.withAlpha(colors.accent, 0x66), colors.surfaceAlt)
-            )
+        enableSwitch = LiquidToggle(this).apply {
+            setCheckedImmediately(EqEngine.enabled)
             contentDescription = "Equalizer enabled"
             setOnCheckedChangeListener { _, checked -> setChainEnabled(checked) }
         }
@@ -637,16 +628,9 @@ class EqualizerActivity : Activity(), PlayerController.Listener {
         page.addView(channelRow)
         page.addView(divider())
 
-        headroomSwitch = Switch(this).apply {
-            isChecked = prefs.eqAutoHeadroom
-            thumbTintList = ColorStateList(
-                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                intArrayOf(colors.accent, colors.textSecondary)
-            )
-            trackTintList = ColorStateList(
-                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                intArrayOf(Theme.withAlpha(colors.accent, 0x66), colors.surfaceAlt)
-            )
+        headroomSwitch = LiquidToggle(this).apply {
+            setCheckedImmediately(prefs.eqAutoHeadroom)
+            contentDescription = "Automatic headroom"
             setOnCheckedChangeListener { _, checked ->
                 if (syncing) return@setOnCheckedChangeListener
                 prefs.eqAutoHeadroom = checked

@@ -149,7 +149,7 @@ class SettingsAdapter(
         val label = view.findViewById<TextView>(R.id.setLabel)
         val subtitle = view.findViewById<TextView>(R.id.setSubtitle)
         val trailing = view.findViewById<TextView>(R.id.setTrailing)
-        val toggle = view.findViewById<android.widget.Switch>(R.id.setSwitch)
+        val toggle = view.findViewById<LiquidToggle>(R.id.setSwitch)
         val chevron = view.findViewById<ImageView>(R.id.setChevron)
 
         label.setTextColor(colors.textPrimary)
@@ -207,34 +207,20 @@ class SettingsAdapter(
                     subtitle.text = row.subtitle
                     subtitle.visibility = View.VISIBLE
                 }
-                toggle.isChecked = row.checked
+                // Clear the recycled row's old callback before setting its state.
+                // Then bind the new action. The toggle owns its direct touch; the
+                // surrounding row remains a convenient second hit target.
+                toggle.setOnCheckedChangeListener(null)
+                toggle.setCheckedImmediately(row.checked)
                 toggle.visibility = View.VISIBLE
-                // A switch on its own only slides its thumb; this makes the whole
-                // control answer the tap, so the state change is felt as well as seen.
-                toggle.setOnCheckedChangeListener { switch, checked ->
-                    switch.animate().cancel()
-                    switch.scaleX = 0.9f
-                    switch.scaleY = 0.9f
-                    switch.animate()
-                        .scaleX(1f).scaleY(1f)
-                        .setDuration(260L)
-                        .setInterpolator(android.view.animation.OvershootInterpolator(3.4f))
-                        .start()
+                toggle.contentDescription = row.title
+                toggle.isEnabled = true
+                toggle.setOnCheckedChangeListener { _, checked ->
                     if (checked == row.checked) return@setOnCheckedChangeListener
                     row.onChange(checked)
                 }
-                toggle.setOnTouchListener { switch, event ->
-                    if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
-                        // Squash on touch-down; the spring on the state change
-                        // above handles the release. Returning false keeps the
-                        // tap, the thumb slide and the tint all working.
-                        switch.animate().scaleX(0.94f).scaleY(0.94f).setDuration(80L).start()
-                    }
-                    false
-                }
                 view.setOnClickListener {
-                    val next = !toggle.isChecked
-                    toggle.isChecked = next
+                    toggle.isChecked = !toggle.isChecked
                 }
             }
             is SettingRow.Slider -> {

@@ -57,13 +57,13 @@
         android:gravity="end"
         android:visibility="gone" />
 
-    <Switch
+    <com.lyricssync.app.ui.LiquidToggle
         android:id="@+id/setSwitch"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="12dp"
-        android:clickable="false"
-        android:focusable="false"
+        android:clickable="true"
+        android:focusable="true"
         android:visibility="gone" />
 
     <ImageView
