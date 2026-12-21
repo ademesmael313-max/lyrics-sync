@@ -441,6 +441,22 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Liquid bottom-navigation bubble (3.30.0)
+
+The active library destination now travels inside one emerald liquid capsule instead of
+popping a separate pill into each slot. Switching tabs stretches a thin curved bridge
+from the old icon, surges the capsule to its new home, throws a few tiny cyan/green
+impact droplets, and lands with a restrained overshoot spring. The active glyph turns
+white inside the glow; its label stays emerald underneath.
+
+The storyboard uses four destinations with a horizontal icon-and-label capsule. This
+app has nine compact destinations, so the same fluid motion wraps just the **icon** and
+keeps labels below: that keeps every target and label legible on narrow phones without
+forcing a cramped horizontal pill or hiding destinations. Search and More remain actions
+and do not steal the active-tab indicator.
+
+**Build:** 66 / 3.30.0.
+
 ## Liquid-morph toggles (3.29.0)
 
 Every app toggle now uses `LiquidToggle`, a small custom Canvas switch rather than a
