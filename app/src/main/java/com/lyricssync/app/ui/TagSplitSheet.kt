@@ -5,7 +5,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import com.lyricssync.app.media.TagSplit
 import com.lyricssync.app.storage.Prefs
@@ -138,8 +137,8 @@ object TagSplitSheet {
             setPadding(0, dp(2), 0, 0)
         })
         top.addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        val toggle = Switch(activity).apply {
-            isChecked = separator.name in prefs.tagSeparators && prefs.splitTags
+        val toggle = LiquidToggle(activity).apply {
+            setCheckedImmediately(separator.name in prefs.tagSeparators && prefs.splitTags)
             isEnabled = prefs.splitTags
             alpha = if (prefs.splitTags) 1f else 0.4f
             setOnCheckedChangeListener { _, checked ->
@@ -183,8 +182,8 @@ object TagSplitSheet {
             textSize = 11.5f
         })
         row.addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        val toggle = Switch(activity).apply {
-            isChecked = checked
+        val toggle = LiquidToggle(activity).apply {
+            setCheckedImmediately(checked)
             setOnCheckedChangeListener { _, on -> onChange(on) }
         }
         row.addView(toggle)

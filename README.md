@@ -441,6 +441,22 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Liquid-morph toggles (3.29.0)
+
+Every app toggle now uses `LiquidToggle`, a small custom Canvas switch rather than a
+platform widget. A tap squashes the control on press, then plays a 550 ms OFF↔ON fluid
+morph: a soft gray thumb stretches in anticipation, a narrow liquid neck connects its
+old and new positions, emerald/cyan fluid rushes into the track, and tiny droplets bloom
+at impact before the bright thumb settles. Tapping the track or dragging the thumb also
+works; disabled toggles dim cleanly.
+
+This replaces switches in **Settings**, tag-splitting preferences, lyric options, and the
+equalizer (including automatic headroom), so the interaction feels consistent wherever
+a toggle appears. The component announces itself as an accessible switch, reports its
+checked state, and keeps its state change callback independent from the animation.
+
+**Build:** 65 / 3.29.0.
+
 ## Directional screen transitions (3.28.0)
 
 Switching between library tabs now has a spatial direction instead of replacing one
