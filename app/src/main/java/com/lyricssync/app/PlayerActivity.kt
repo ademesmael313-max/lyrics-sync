@@ -95,6 +95,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private lateinit var titleView: TextView
     private lateinit var subtitleView: TextView
     private lateinit var host: FrameLayout
+    private lateinit var liquidNavIndicator: com.lyricssync.app.ui.LiquidNavIndicator
     private lateinit var miniPlayer: View
     private lateinit var miniTitle: TextView
     private lateinit var miniSubtitle: TextView
@@ -164,6 +165,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             if (!media.hasPermission()) askForLibrary(fromUser = true)
         }
         host = findViewById(R.id.screenHost)
+        liquidNavIndicator = findViewById(R.id.navLiquidIndicator)
         miniPlayer = findViewById(R.id.miniPlayer)
         miniTitle = findViewById(R.id.miniTitle)
         miniSubtitle = findViewById(R.id.miniSubtitle)
@@ -222,18 +224,15 @@ class PlayerActivity : Activity(), PlayerController.Listener {
      * active tab and a short bounce on the icon that was just chosen.
      */
     private fun paintNav(entry: Tab, selected: Boolean) {
-        val tint = if (selected) colors.accent else colors.textSecondary
         val icon = findViewById<ImageView>(entry.iconId)
         val label = findViewById<TextView>(entry.labelId)
-        val slot = findViewById<View>(entry.navId)
-        icon.setColorFilter(tint)
-        label.setTextColor(tint)
-        label.alpha = if (selected) 1f else 0.85f
-        slot.background = if (selected) {
-            Theme.rounded(colors.accentDim, 18f * resources.displayMetrics.density)
-        } else {
-            android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
-        }
+        // Nine destinations share this compact bar, so the liquid capsule hugs
+        // the selected icon; labels stay below for legibility at narrow widths.
+        val activeGreen = 0xFF00E676.toInt()
+        icon.setColorFilter(if (selected) android.graphics.Color.WHITE else colors.textSecondary)
+        label.setTextColor(if (selected) activeGreen else colors.textSecondary)
+        label.alpha = if (selected) 1f else 0.78f
+        if (selected) liquidNavIndicator.moveTo(icon)
         icon.animate().cancel()
         if (selected) {
             icon.scaleX = 1f
