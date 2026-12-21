@@ -2,7 +2,9 @@ package com.lyricssync.app.ui
 
 import android.content.Context
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -132,8 +134,11 @@ class ListScreen(context: Context) : FrameLayout(context) {
     val listView = ListView(context).apply {
         divider = null
         clipToPadding = false
+        overScrollMode = View.OVER_SCROLL_NEVER
         setPadding(0, 4, 0, 24)
     }
+    private val refreshIndicator = SlingshotRefreshIndicator(context)
+    private var onRefresh: ((done: () -> Unit) -> Unit)? = null
 
     private val emptyView = TextView(context).apply {
         gravity = Gravity.CENTER
@@ -144,8 +149,76 @@ class ListScreen(context: Context) : FrameLayout(context) {
 
     init {
         addView(listView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(refreshIndicator, LayoutParams(LayoutParams.MATCH_PARENT, dp(104)).apply {
+            gravity = Gravity.TOP
+        })
         addView(emptyView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         emptyView.setTextColor(Theme.colors(context).textSecondary)
+        installPullToRefresh()
+    }
+
+    /** Enables the elastic refresh gesture for library-backed screens. */
+    fun setOnRefresh(listener: ((done: () -> Unit) -> Unit)?) {
+        onRefresh = listener
+    }
+
+    /**
+     * Intercept only a downward gesture that starts at the list's true top edge.
+     * Ordinary scrolling, taps, long-presses, and horizontal movement stay owned by
+     * ListView. Pull distance is damped like a spring, then slingshot on release.
+     */
+    private fun installPullToRefresh() {
+        var startY = 0f
+        var pulling = false
+        var eligible = false
+        var distance = 0f
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        val threshold = dp(74).toFloat()
+        val maxPull = dp(118).toFloat()
+
+        listView.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startY = event.rawY
+                    pulling = false
+                    distance = 0f
+                    eligible = onRefresh != null && !listView.canScrollVertically(-1)
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!eligible) return@setOnTouchListener false
+                    val raw = event.rawY - startY
+                    if (raw > slop) pulling = true
+                    if (!pulling) return@setOnTouchListener false
+                    distance = ((raw - slop) * 0.62f).coerceIn(0f, maxPull)
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                    view.isPressed = false
+                    view.cancelLongPress()
+                    view.translationY = distance * 0.12f
+                    refreshIndicator.setPull(distance)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!pulling) return@setOnTouchListener false
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
+                    view.animate().translationY(0f).setDuration(280L)
+                        .setInterpolator(android.view.animation.DecelerateInterpolator(1.7f)).start()
+                    if (event.actionMasked == MotionEvent.ACTION_UP && distance >= threshold) {
+                        view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        refreshIndicator.launch()
+                        val done = onRefresh
+                        if (done != null) done { refreshIndicator.finish() }
+                        else refreshIndicator.cancelPull()
+                    } else {
+                        refreshIndicator.cancelPull()
+                    }
+                    pulling = false
+                    eligible = false
+                    true
+                }
+                else -> pulling
+            }
+        }
     }
 
     /**
