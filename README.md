@@ -441,6 +441,21 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Springy slingshot pull-to-refresh (3.31.0)
+
+Pull down from the top of the **Songs, Albums, Artists, Folders, Genres, or Playlists**
+list to rescan the local library. A short elastic Bezier tether grows above the list;
+after the threshold it gives a haptic tick, snaps the refresh button upward, and spins
+while MediaStore is read. A 420 ms elastic ease settles the icon when the scan completes.
+
+The pull is damped and content follows by only a small fraction of the finger travel;
+ordinary scrolling, taps, and long-presses stay with the list. It only arms at the true
+scroll top, and refresh updates filtered rows by uri so stale MediaStore objects are not
+left attached to the visible list. Queue is intentionally excluded: refreshing songs
+should not disturb the user's play order.
+
+**Build:** 67 / 3.31.0.
+
 ## Liquid bottom-navigation bubble (3.30.0)
 
 The active library destination now travels inside one emerald liquid capsule instead of

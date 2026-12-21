@@ -306,8 +306,15 @@ class PlayerActivity : Activity(), PlayerController.Listener {
      * Loads MediaStore and (first run) renders the demo tracks on a worker
      * thread: a large library plus WAV synthesis would otherwise block the UI.
      */
-    private fun refreshLibrary(rescan: Boolean, firstRun: Boolean = false) {
-        if (loadingLibrary || isFinishing) return
+    private fun refreshLibrary(
+        rescan: Boolean,
+        firstRun: Boolean = false,
+        onComplete: (() -> Unit)? = null
+    ) {
+        if (loadingLibrary || isFinishing) {
+            onComplete?.invoke()
+            return
+        }
         loadingLibrary = true
         if (tracks.isEmpty()) subtitleView.text = "Loading library…"
         worker.execute {
@@ -319,6 +326,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             runOnUiThread {
                 loadingLibrary = false
                 tracks = merged.ifEmpty { importedTracks() + demos }
+                // Keep a filtered song list attached to refreshed Track instances,
+                // not stale MediaStore rows from before the scan.
+                val refreshedByUri = tracks.associateBy { it.uri }
+                filter = filter?.let { (name, oldRows) ->
+                    name to oldRows.mapNotNull { refreshedByUri[it.uri] }
+                }
                 subtitleView.text = when {
                     !media.hasPermission() -> "Demo mode · allow music access to see your library"
                     else -> "${tracks.size} songs · ${Grouping.totalDuration(tracks)}"
@@ -353,6 +366,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 // Quietly fill in whatever the library is missing, and tell the
                 // user only if a pass actually added something.
                 startAutoFill()
+                onComplete?.invoke()
             }
         }
     }
@@ -564,6 +578,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             recommendationsHeader(list)
         } else null
         val screen = ListScreen(this)
+        screen.setOnRefresh { done -> refreshLibrary(rescan = true, firstRun = true, onComplete = done) }
         shelves?.let { screen.setHeader(it) }
         val adapter = TrackListAdapter(
             TrackRow.Subtitle.ARTIST_ALBUM,
@@ -1015,6 +1030,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             else -> Grouping.folders(tracks)
         }
         val screen = ListScreen(this)
+        screen.setOnRefresh { done -> refreshLibrary(rescan = true, firstRun = true, onComplete = done) }
         val adapter = EntryAdapter({ entry ->
             val group = groups.firstOrNull { it.name == entry.title } ?: return@EntryAdapter
             filter = group.name to group.tracks
@@ -1072,6 +1088,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         filterButtonVisible(false)
         filterButtonAction = null
         val screen = ListScreen(this)
+        screen.setOnRefresh { done -> refreshLibrary(rescan = true, firstRun = true, onComplete = done) }
         val names = prefs.playlistNames()
         val adapter = EntryAdapter({ entry ->
             val uris = prefs.playlistTracks(entry.title)
