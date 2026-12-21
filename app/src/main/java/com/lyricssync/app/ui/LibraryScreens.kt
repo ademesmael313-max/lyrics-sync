@@ -236,7 +236,9 @@ class ListScreen(context: Context) : FrameLayout(context) {
 
     fun showEmpty(message: String) {
         emptyView.text = message
-        listView.visibility = View.GONE
+        // Keep the empty ListView attached and touchable underneath the message:
+        // library-backed empty states must still accept a pull-to-refresh gesture.
+        listView.visibility = View.VISIBLE
         if (emptyView.visibility != View.VISIBLE) {
             Motion.fade(emptyView, true)
         }

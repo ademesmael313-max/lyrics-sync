@@ -28,6 +28,7 @@ class SlingshotRefreshIndicator @JvmOverloads constructor(
     private var launchY = 0f
     private var active = false
     private var finishing = false
+    private var cancelling = false
     private var spinAnimator: ValueAnimator? = null
     private var snapAnimator: ValueAnimator? = null
     private var finishAnimator: ValueAnimator? = null
@@ -47,6 +48,7 @@ class SlingshotRefreshIndicator @JvmOverloads constructor(
 
     fun launch() {
         finishing = false
+        cancelling = false
         active = true
         launchY = pullPx
         snapAnimator?.cancel()
@@ -95,6 +97,7 @@ class SlingshotRefreshIndicator @JvmOverloads constructor(
                 override fun onAnimationEnd(animation: android.animation.Animator) {
                     active = false
                     finishing = false
+                    cancelling = false
                     pullPx = 0f
                     launchY = 0f
                     alpha = 0f
@@ -106,11 +109,33 @@ class SlingshotRefreshIndicator @JvmOverloads constructor(
     }
 
     fun cancelPull() {
-        active = false
-        finishing = false
-        pullPx = 0f
-        animate().alpha(0f).setDuration(150L).start()
-        invalidate()
+        finishing = true
+        cancelling = true
+        spinAnimator?.cancel()
+        snapAnimator?.cancel()
+        val startPull = pullPx
+        finishAnimator?.cancel()
+        finishAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 170L
+            interpolator = DecelerateInterpolator(1.5f)
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                pullPx = startPull * (1f - t)
+                this@SlingshotRefreshIndicator.alpha = 1f - t
+                invalidate()
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    active = false
+                    finishing = false
+                    cancelling = false
+                    pullPx = 0f
+                    alpha = 0f
+                    invalidate()
+                }
+            })
+            start()
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -120,7 +145,7 @@ class SlingshotRefreshIndicator @JvmOverloads constructor(
         val top = dp(1f)
         val restY = dp(30f)
         val pullY = restY + pullPx * 0.62f
-        val buttonY = if (finishing || spinAnimator?.isRunning == true) {
+        val buttonY = if ((finishing && !cancelling) || spinAnimator?.isRunning == true) {
             restY + launchY
         } else pullY
         val radius = dp(16f)
@@ -128,7 +153,7 @@ class SlingshotRefreshIndicator @JvmOverloads constructor(
         val tint = blend(cyan, mint, stretch)
 
         // Tapered Bezier tether widens gently at the bezel and tightens at the button.
-        if (!finishing && spinAnimator?.isRunning != true && buttonY > restY + dp(2f)) {
+        if ((!finishing || cancelling) && spinAnimator?.isRunning != true && buttonY > restY + dp(2f)) {
             val neck = dp(2f + 2.5f * stretch)
             tether.reset()
             tether.moveTo(cx - dp(5f), top)
