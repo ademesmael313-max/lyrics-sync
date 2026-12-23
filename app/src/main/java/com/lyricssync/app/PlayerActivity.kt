@@ -128,6 +128,11 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Some OEM launchers restore the player as a content-sized task window.
+        // Explicitly claim the activity's available bounds so the weighted list
+        // expands between the header and bottom controls instead of the whole
+        // player layout collapsing to the height of its fixed rows.
+        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         setContentView(R.layout.activity_player)
         prefs = Prefs(this)
         media = MediaRepository(this)
