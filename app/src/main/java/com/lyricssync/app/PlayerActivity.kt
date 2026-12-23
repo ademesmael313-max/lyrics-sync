@@ -640,6 +640,18 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }
         mount(screen)
         titleView.text = filter?.first ?: "Songs"
+        // The library adapter is assembled before this ListView is attached to the
+        // host. Re-notify once the first layout pass has begun: this avoids a blank
+        // viewport on devices that miss the detached ListView's initial observer
+        // notification while MediaStore has already populated the count/header.
+        if (list.isNotEmpty()) screen.listView.post {
+            if (currentScreen === screen && screen.listView.adapter === adapter) {
+                screen.listView.visibility = View.VISIBLE
+                adapter.notifyDataSetChanged()
+                screen.listView.requestLayout()
+                screen.listView.invalidate()
+            }
+        }
     }
 
     /**
