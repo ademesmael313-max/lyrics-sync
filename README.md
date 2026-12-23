@@ -441,6 +441,16 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Full-height player window fix (3.31.3)
+
+The reported issue was not just a missing ListView refresh: the entire player chrome was
+confined to the top portion of the display on every launch. The player activity now
+explicitly requests match-parent window bounds before inflating its weighted vertical
+layout, so the list host gets the space between the header and the bottom controls and
+the navigation/mini-player stay anchored at the actual bottom of the app window.
+
+**Build:** 70 / 3.31.3.
+
 ## Blank Songs viewport fix (3.31.2)
 
 The Songs screen now re-notifies its populated adapter after the list has attached to
