@@ -441,6 +441,15 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Blank Songs viewport fix (3.31.2)
+
+The Songs screen now re-notifies its populated adapter after the list has attached to
+its host and requests a fresh layout. This guards against devices that miss the initial
+ListView observer update while the header already reflects the loaded library count —
+the exact failure mode where the screen said “29 songs” but showed only empty space.
+
+Build **69 / 3.31.2**.
+
 ## Pull-to-refresh edge-case fixes (3.31.1)
 
 - Empty library and filtered-no-results screens keep their empty message visible while
