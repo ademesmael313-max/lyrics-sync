@@ -212,7 +212,15 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         // slot in the enum is wired here; onNav() decides what each one means.
         listOf(Tab.QUEUE, Tab.NOW, Tab.SONGS, Tab.FOLDERS, Tab.ALBUMS, Tab.ARTISTS,
             Tab.GENRES, Tab.PLAYLISTS, Tab.SEARCH, Tab.MORE).forEach { value ->
-            findViewById<View>(value.navId).setOnClickListener { onNav(value) }
+            findViewById<View>(value.navId).setOnClickListener {
+                try {
+                    android.util.Log.d(TAG, "nav tap=${value.name}")
+                    onNav(value)
+                } catch (failure: RuntimeException) {
+                    android.util.Log.e(TAG, "Tab click failed before destination mount: ${value.name}", failure)
+                    toast("Couldn't open ${value.label}. See logcat: $TAG")
+                }
+            }
             Theme.pressable(findViewById(value.navId), 0.9f)
             findViewById<View>(value.navId).setOnLongClickListener {
                 when (value) {
