@@ -288,21 +288,30 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun selectTab(value: Tab) {
-        tab = value
-        Tab.entries.forEach { entry -> paintNav(entry, entry == value) }
-        Motion.swapText(titleView, filter?.first ?: value.label)
-        when (value) {
-            Tab.NOW -> openNowPlaying()
-            Tab.SONGS -> showSongs()
-            Tab.QUEUE -> showQueueTab()
-            Tab.ALBUMS -> showGroups(Tab.ALBUMS)
-            Tab.ARTISTS -> showGroups(Tab.ARTISTS)
-            Tab.FOLDERS -> showGroups(Tab.FOLDERS)
-            Tab.GENRES -> showGroups(Tab.GENRES)
-            Tab.PLAYLISTS -> showPlaylists()
-            Tab.SEARCH, Tab.MORE -> Unit
+        val previousTab = tab
+        try {
+            tab = value
+            Tab.entries.forEach { entry -> paintNav(entry, entry == value) }
+            Motion.swapText(titleView, filter?.first ?: value.label)
+            when (value) {
+                Tab.NOW -> openNowPlaying()
+                Tab.SONGS -> showSongs()
+                Tab.QUEUE -> showQueueTab()
+                Tab.ALBUMS -> showGroups(Tab.ALBUMS)
+                Tab.ARTISTS -> showGroups(Tab.ARTISTS)
+                Tab.FOLDERS -> showGroups(Tab.FOLDERS)
+                Tab.GENRES -> showGroups(Tab.GENRES)
+                Tab.PLAYLISTS -> showPlaylists()
+                Tab.SEARCH, Tab.MORE -> Unit
+            }
+            renderMiniPlayer()
+        } catch (failure: RuntimeException) {
+            android.util.Log.e(TAG, "Failed building destination ${value.name}", failure)
+            tab = previousTab
+            Tab.entries.forEach { entry -> paintNav(entry, entry == previousTab) }
+            titleView.text = filter?.first ?: previousTab.label
+            toast("Couldn't open ${value.label}. See logcat: $TAG")
         }
-        renderMiniPlayer()
     }
 
     /** Rebuilds the visible tab after a completed library read. */
@@ -1151,16 +1160,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         })
         // Long-press a playlist to edit it: play stays on tap, editing needs one more
         // gesture but is always one gesture away.
-        screen.listView.setOnItemLongClickListener { _, _, position, _ ->
-            val name = names.getOrNull(position - screen.listView.headerViewsCount)
-            if (name == null) {
-                false
-            } else {
-                openPlaylistEditor(name)
-                true
-            }
-        }
-        screen.listView.adapter = adapter
+        // ListView requires every fixed header/footer to be registered before an
+        // adapter is attached; doing this afterwards throws IllegalStateException.
         val header = com.lyricssync.app.ui.QuickChips.row(this, listOf(
             "New playlist" to { promptNewPlaylist() },
             "Favorites" to { showBookmarks() },
@@ -1169,6 +1170,14 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             "Export all" to { exportPlaylists() }
         ))
         screen.listView.addHeaderView(header, null, false)
+        screen.listView.adapter = adapter
+        screen.listView.setOnItemLongClickListener { _, _, position, _ ->
+            val name = names.getOrNull(position - screen.listView.headerViewsCount)
+            if (name == null) false else {
+                openPlaylistEditor(name)
+                true
+            }
+        }
         if (names.isEmpty()) screen.showEmpty("No playlists yet.\nLong-press a song to add it to one.") else screen.hideEmpty()
         mount(screen)
         titleView.text = "Playlists"
@@ -1281,6 +1290,16 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             Theme.enter(this, screen, riseDp = 10f)
         }
         Motion.revealList(screen.listView)
+        host.post {
+            if (currentScreen === screen) {
+                android.util.Log.d(
+                    TAG,
+                    "layout tab=$tab root=${findViewById<View>(R.id.playerRoot).height} " +
+                        "host=${host.width}x${host.height} list=${screen.listView.width}x${screen.listView.height} " +
+                        "rows=${screen.listView.adapter?.count ?: 0} visible=${screen.listView.visibility}",
+                )
+            }
+        }
     }
 
     // ------------------------------------------------------------- playback
@@ -1853,6 +1872,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     companion object {
+        private const val TAG = "PlayerActivity"
+
         /** A week between automatic CSV writes. */
         private const val AUTOMATIC_EXPORT_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
 
