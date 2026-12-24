@@ -110,7 +110,6 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private var tab = Tab.SONGS
     private var currentScreen: ListScreen? = null
     private var mountedTab: Tab? = null
-    private var outgoingScreen: View? = null
     private var filter: Pair<String, List<Track>>? = null
     private var lastRows = ArrayList<Array<Pair<String, () -> Unit>>>()
 
@@ -147,6 +146,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
         colors = Theme.colors(this)
         bindViews()
+        installPlayerContentSizing()
         wireTabs()
         Theme.enter(this, findViewById(R.id.screenHost), delayMs = 40L)
         Theme.apply(this)
@@ -204,6 +204,30 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             player.toggle()
         }
         findViewById<ImageButton>(R.id.miniNext).setOnClickListener { ensureService(); player.next() }
+    }
+
+    /**
+     * Pin the list host to the measured space left between the fixed chrome rows.
+     * The XML weight remains the first-pass fallback; this exact-height pass also
+     * handles devices/windows that measure the activity content with unusual specs.
+     */
+    private fun installPlayerContentSizing() {
+        val root = findViewById<ViewGroup>(R.id.playerRoot)
+        val header = root.getChildAt(0)
+        val bottomBar = findViewById<View>(R.id.bottomBar)
+        root.viewTreeObserver.addOnGlobalLayoutListener {
+            if (root.height <= 0 || header.height <= 0 || bottomBar.height <= 0) return@addOnGlobalLayoutListener
+            val miniHeight = if (miniPlayer.visibility == View.VISIBLE) miniPlayer.height else 0
+            val available = (root.height - root.paddingTop - root.paddingBottom - header.height - miniHeight - bottomBar.height)
+                .coerceAtLeast(0)
+            val params = host.layoutParams as? android.widget.LinearLayout.LayoutParams ?: return@addOnGlobalLayoutListener
+            if (params.height != available || params.weight != 0f) {
+                params.height = available
+                params.weight = 0f
+                host.layoutParams = params
+                android.util.Log.d(TAG, "content sizing root=${root.height} header=${header.height} mini=$miniHeight nav=${bottomBar.height} host=$available")
+            }
+        }
     }
 
     private fun wireTabs() {
@@ -1241,62 +1265,26 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun mount(screen: ListScreen) {
-        val previous = currentScreen
-        val fromTab = mountedTab
-        val changedTab = previous != null && fromTab != null && fromTab != tab
+        // Keep exactly one active list in the host. The old two-layer outgoing
+        // animation retained stale screens and delayed removals across fast tab
+        // switches; those views could be removed after being reused as the target.
+        host.animate().cancel()
+        host.removeAllViews()
+        (screen.parent as? ViewGroup)?.removeView(screen)
+        screen.animate().cancel()
+        screen.alpha = 1f
+        screen.translationX = 0f
+        screen.translationY = 0f
+        screen.rotationY = 0f
+        screen.scaleX = 1f
+        screen.scaleY = 1f
+        host.addView(screen, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
         currentScreen = screen
-
-        // A real two-layer handoff: keep the outgoing screen alive just long enough
-        // to recede behind the incoming one. Rebuilding the same tab (library refresh,
-        // queue update, filter) stays a light content reveal, not a fake navigation.
-        outgoingScreen?.animate()?.cancel()
-        outgoingScreen?.let { old ->
-            if (old !== previous && old.parent === host) host.removeView(old)
-        }
-        if (changedTab && previous?.parent === host) {
-            previous.isEnabled = false
-            previous.isClickable = false
-            outgoingScreen = previous
-        } else {
-            host.removeAllViews()
-            outgoingScreen = null
-        }
-        if (screen.parent != null) (screen.parent as? ViewGroup)?.removeView(screen)
-        host.addView(screen)
         mountedTab = tab
-
-        if (changedTab && previous != null) {
-            val density = resources.displayMetrics.density
-            // Enum order gives a consistent forward/backward direction across tabs.
-            val forward = Tab.entries.indexOf(tab) >= Tab.entries.indexOf(fromTab!!)
-            val width = host.width.toFloat().coerceAtLeast(resources.displayMetrics.widthPixels.toFloat())
-            screen.alpha = 0.96f
-            screen.translationX = if (forward) width * 0.12f else -width * 0.12f
-            screen.cameraDistance = 9000f * density
-            previous.cameraDistance = 9000f * density
-            previous.animate().cancel()
-            previous.animate()
-                .alpha(0.72f)
-                .translationX(if (forward) -width * 0.035f else width * 0.035f)
-                .scaleX(0.975f).scaleY(0.975f)
-                .rotationY(if (forward) -2.5f else 2.5f)
-                .setDuration(250L)
-                .setInterpolator(android.view.animation.DecelerateInterpolator(1.8f))
-                .withEndAction {
-                    if (previous.parent === host) host.removeView(previous)
-                    if (outgoingScreen === previous) outgoingScreen = null
-                }
-                .start()
-            screen.animate().cancel()
-            screen.animate()
-                .alpha(1f).translationX(0f)
-                .setDuration(280L)
-                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
-                .start()
-        } else {
-            // Same-tab refresh/filter: preserve the existing soft entrance.
-            Theme.enter(this, screen, riseDp = 10f)
-        }
+        Theme.enter(this, screen, riseDp = 6f)
         Motion.revealList(screen.listView)
         host.post {
             if (currentScreen === screen) {
