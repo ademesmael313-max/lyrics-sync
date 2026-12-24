@@ -329,19 +329,18 @@ Toolchain: Gradle 8.14.3 wrapper · AGP 8.7.3 · Kotlin 2.2.20 · `compileSdk 36
 If Studio complains about the AGP version, use **Tools → AGP Upgrade Assistant**; no source change is
 needed.
 
-### Install the bundled APK
+### Install the current debug build
+
+Build and install from the current checkout so you are not testing one of the older APK snapshots in `apk/`:
 
 ```bash
-adb install -r apk/lyrics-sync-3.8.1-debug.apk
+./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Built from this source tree (aapt2 → D8 → apksigner, v2+v3 signed with a throwaway debug key) and
-verified with `apksigner verify` and `aapt2 dump badging`. For distribution, build a release with
-your own keystore.
+The APK files under `apk/` are historical snapshots and are not automatically rebuilt when source changes. For distribution, build a release with your own keystore.
 
-`tools/sandbox-build.sh` is the exact Gradle-free recipe used for that APK: aapt2 → Kotlin 2.5 →
-D8 → `zip` → apksigner, with `R.java` turned into an `R` object so no `javac` is needed. It exists so
-the build is reproducible without an SDK; day to day, `./gradlew assembleDebug` is still the way.
+`tools/sandbox-build.sh` documents the Gradle-free legacy APK build path. Day to day, use `./gradlew :app:assembleDebug`.
 
 ## Search
 

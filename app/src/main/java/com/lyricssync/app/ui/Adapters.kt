@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.AbsListView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
@@ -16,6 +17,22 @@ import com.lyricssync.app.media.Track
 /** Shared formatting helpers. */
 object Formats {
     fun duration(ms: Long): String = if (ms <= 0) "--:--" else Lrc.clock(ms)
+}
+
+/** Error boundary for adapter binding: a malformed row must not crash the entire Activity. */
+private fun adapterErrorRow(parent: ViewGroup?, adapter: String, position: Int, failure: RuntimeException): View {
+    android.util.Log.e("LibraryAdapter", "$adapter failed binding position=$position", failure)
+    val context = parent?.context ?: throw failure
+    return TextView(context).apply {
+        text = "Couldn't display this item"
+        textSize = 14f
+        setTextColor(Theme.colors(context).textSecondary)
+        setPadding(24, 20, 24, 20)
+        layoutParams = AbsListView.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+    }
 }
 
 /**
@@ -156,7 +173,13 @@ class TrackListAdapter(
     override fun getItem(position: Int): Track = items[position]
     override fun getItemId(position: Int): Long = items[position].uri.hashCode().toLong()
 
-    override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+    override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View = try {
+        bindRow(position, convertView, parent)
+    } catch (failure: RuntimeException) {
+        adapterErrorRow(parent, "TrackListAdapter", position, failure)
+    }
+
+    private fun bindRow(position: Int, convertView: View?, parent: ViewGroup?): View {
         val view = convertView ?: TrackRow.view(parent)
         val track = items[position]
         TrackRow.bind(view, track, subtitleMode, artCache, track.uri == playingUri)
@@ -260,7 +283,13 @@ class EntryAdapter(
     override fun getItem(position: Int): Entry = items[position]
     override fun getItemId(position: Int): Long = items[position].title.hashCode().toLong()
 
-    override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+    override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View = try {
+        bindRow(position, convertView, parent)
+    } catch (failure: RuntimeException) {
+        adapterErrorRow(parent, "EntryAdapter", position, failure)
+    }
+
+    private fun bindRow(position: Int, convertView: View?, parent: ViewGroup?): View {
         val view = convertView ?: LayoutInflater.from(parent?.context)
             .inflate(R.layout.item_track, parent, false)
         val entry = items[position]
@@ -388,7 +417,13 @@ class QueueAdapter(
     override fun getItem(position: Int): Track = items[position]
     override fun getItemId(position: Int): Long = items[position].uri.hashCode().toLong()
 
-    override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+    override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View = try {
+        bindRow(position, convertView, parent)
+    } catch (failure: RuntimeException) {
+        adapterErrorRow(parent, "QueueAdapter", position, failure)
+    }
+
+    private fun bindRow(position: Int, convertView: View?, parent: ViewGroup?): View {
         val view = convertView ?: LayoutInflater.from(parent?.context)
             .inflate(R.layout.item_queue, parent, false)
         val track = items[position]
