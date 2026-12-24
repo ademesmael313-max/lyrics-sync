@@ -26,6 +26,7 @@ object Artwork {
         override fun sizeOf(key: String, value: Bitmap): Int = 1
     }
     private val missing = HashSet<String>()
+    private val missingLock = Any()
     private val executor = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
 
@@ -33,10 +34,12 @@ object Artwork {
     fun forTrack(context: Context, track: Track, sizePx: Int = 256): Bitmap? {
         val key = key(track, sizePx)
         cache.get(key)?.let { return it }
-        if (key in missing) return null
-        val bitmap = decode(context, track, sizePx)
+        if (synchronized(missingLock) { key in missing }) return null
+        val bitmap = runCatching { decode(context, track, sizePx) }
+            .onFailure { android.util.Log.e("Artwork", "Decode failed for track=${track.id}", it) }
+            .getOrNull()
         if (bitmap == null) {
-            missing += key
+            synchronized(missingLock) { missing += key }
         } else {
             cache.put(key, bitmap)
         }
@@ -56,9 +59,26 @@ object Artwork {
             return
         }
         val app = context.applicationContext
-        executor.execute {
-            val bitmap = if (key in missing) null else forTrack(app, track, sizePx)
-            main.post { callback(bitmap) }
+        try {
+            executor.execute {
+                val bitmap = try {
+                    if (synchronized(missingLock) { key in missing }) null else forTrack(app, track, sizePx)
+                } catch (failure: RuntimeException) {
+                    android.util.Log.e("Artwork", "Background load failed for track=${track.id}", failure)
+                    null
+                }
+                main.post {
+                    try {
+                        callback(bitmap)
+                    } catch (failure: RuntimeException) {
+                        android.util.Log.e("Artwork", "UI callback failed for track=${track.id}", failure)
+                    }
+                }
+            }
+        } catch (failure: RuntimeException) {
+            android.util.Log.e("Artwork", "Could not schedule load for track=${track.id}", failure)
+            runCatching { callback(null) }
+                .onFailure { android.util.Log.e("Artwork", "Fallback callback failed for track=${track.id}", it) }
         }
     }
 
@@ -125,7 +145,7 @@ object Artwork {
 
     fun clearMemory() {
         cache.evictAll()
-        missing.clear()
+        synchronized(missingLock) { missing.clear() }
         PrefsHolder.version++
     }
 
