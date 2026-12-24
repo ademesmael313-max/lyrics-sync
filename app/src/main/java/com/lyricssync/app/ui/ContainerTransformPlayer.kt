@@ -1,7 +1,9 @@
+@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+
 package com.lyricssync.app.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Spring
@@ -102,7 +104,7 @@ private fun MiniPlayer(
     artwork: Painter, title: String, artist: String, playing: Boolean,
     onPlayPause: () -> Unit, onExpand: () -> Unit,
     sharedScope: SharedTransitionScope,
-    animatedScope: AnimatedContentTransitionScope<Boolean>,
+    animatedScope: AnimatedContentScope,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().height(76.dp),
@@ -116,7 +118,7 @@ private fun MiniPlayer(
                     painter = artwork, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.sharedElement(
                         rememberSharedContentState(key = "player-art"), animatedScope,
-                        boundsTransform = crispTransform,
+                        boundsTransform = { _, _ -> spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow) },
                     ).size(52.dp).clip(RoundedCornerShape(8.dp)),
                 )
             }
@@ -138,7 +140,7 @@ private fun FullScreenPlayer(
     onPlayPause: () -> Unit, onPrevious: () -> Unit, onNext: () -> Unit, onSeek: (Float) -> Unit,
     onCollapse: () -> Unit,
     sharedScope: SharedTransitionScope,
-    animatedScope: AnimatedContentTransitionScope<Boolean>,
+    animatedScope: AnimatedContentScope,
 ) {
     val layerAlpha by animateFloatAsState(1f, animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), label = "backdrop-alpha")
     Column(
@@ -201,7 +203,7 @@ private fun FullScreenPlayer(
 @Composable
 private fun SharedText(
     text: String, key: String, sharedScope: SharedTransitionScope,
-    animatedScope: AnimatedContentTransitionScope<Boolean>, primary: Boolean,
+    animatedScope: AnimatedContentScope, primary: Boolean,
 ) {
     with(sharedScope) {
         Text(
