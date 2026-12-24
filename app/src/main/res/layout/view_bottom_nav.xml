@@ -8,10 +8,11 @@
     android:paddingTop="8dp"
     android:paddingBottom="8dp">
 
+    <!-- Must stay bounded: match_parent inside this wrap_content FrameLayout expands the bar to the full window. -->
     <com.lyricssync.app.ui.LiquidNavIndicator
         android:id="@+id/navLiquidIndicator"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="42dp"
         android:importantForAccessibility="no"
         android:clickable="false" />
 

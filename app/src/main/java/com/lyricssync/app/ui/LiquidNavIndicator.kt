@@ -35,7 +35,7 @@ class LiquidNavIndicator @JvmOverloads constructor(
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
     private val liquid = 0xFF00E676.toInt()
     private val cyan = 0xFF00B0FF.toInt()
-    private val animator = ValueAnimator()
+    private val animator = ValueAnimator.ofFloat(0f, 1f)
 
     private var targetIcon: View? = null
     private var hasTarget = false
