@@ -441,6 +441,24 @@ records a `pendingJump` that `onSizeChanged` applies once the rows exist. And
 `setPosition()` treats a reported position more than 700 ms from the drawn playhead as
 a seek: it takes the value and *snaps* the scroll rather than gliding twenty rows.
 
+## Active lyric focus transition (3.32.0)
+
+The current lyric is now the focal point: full-opacity, crisp white, 1.05× scale and
+bold; the immediately adjacent lines ease to 45% opacity, 1× scale and 1 dp blur; lines
+farther away settle at 20%, 0.96× and 2.5 dp blur. All three properties use per-row
+low-bouncy springs, driven by index distance rather than viewport position. Flat lyric
+style remains flat by design.
+
+Auto-follow now springs the active row's **centre** to 30% of the viewport height, with
+bounds that preserve that focal point at the first and last lines. The existing timed
+word highlight now uses a left-to-right linear gradient keyed to line progress.
+
+This checkout uses a custom Canvas lyric view, not Compose/LazyColumn, so the behavior
+is integrated directly into `SpotifyLyricsView` without adding a second lyrics UI or a
+Compose dependency. Focus target math is isolated in `ActiveLyricFocus` and unit tested.
+
+**Build:** 71 / 3.32.0. `ActiveLyricFocusTest`: 4 tests.
+
 ## Full-height player window fix (3.31.3)
 
 The reported issue was not just a missing ListView refresh: the entire player chrome was

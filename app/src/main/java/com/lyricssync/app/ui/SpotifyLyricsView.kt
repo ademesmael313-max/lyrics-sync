@@ -1,8 +1,11 @@
 package com.lyricssync.app.ui
 
 import android.content.Context
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.SystemClock
 import android.util.AttributeSet
@@ -29,8 +32,8 @@ import kotlin.math.roundToInt
  *    spring-damper integration per row rather than a tween that can snap;
  *  - a line **cross-fades** between dim (`#60FFFFFF`) and pure white as it
  *    becomes active, with the fade driven by the same spring's displacement;
- *  - the auto-scroll uses a critically damped spring toward the active row's
- *    centre, so a seek glides instead of jumping;
+ *  - the auto-scroll uses a low-bouncy spring that places the active row's
+ *    centre in the upper third, so focus glides instead of jumping;
  *  - drag/flick input takes over instantly and the sheet stays where it was
  *    released; after [RESUME_AFTER_MS] of no touching it springs back to the
  *    active line.
@@ -118,6 +121,12 @@ class SpotifyLyricsView @JvmOverloads constructor(
     /** Per-row animation state: 0 = inactive, 1 = fully active. */
     private var rowAnim = FloatArray(0)
     private var rowVelocity = FloatArray(0)
+    private var focusOpacity = FloatArray(0)
+    private var opacityVelocity = FloatArray(0)
+    private var focusScale = FloatArray(0)
+    private var scaleVelocity = FloatArray(0)
+    private var focusBlur = FloatArray(0)
+    private var blurVelocity = FloatArray(0)
 
     /** Row geometry, recomputed only when the line list or the width changes. */
     private var rowTop = FloatArray(0)
@@ -306,6 +315,13 @@ class SpotifyLyricsView @JvmOverloads constructor(
         onSelectionChanged?.invoke(emptyList())
         rowAnim = FloatArray(newLines.size)
         rowVelocity = FloatArray(newLines.size)
+        val unfocused = ActiveLyricFocus.target(Int.MAX_VALUE)
+        focusOpacity = FloatArray(newLines.size) { unfocused.opacity }
+        opacityVelocity = FloatArray(newLines.size)
+        focusScale = FloatArray(newLines.size) { unfocused.scale }
+        scaleVelocity = FloatArray(newLines.size)
+        focusBlur = FloatArray(newLines.size) { unfocused.blurDp }
+        blurVelocity = FloatArray(newLines.size)
         activeIndex = -1
         remeasureRows()
         scrollY = 0f
@@ -426,11 +442,13 @@ class SpotifyLyricsView @JvmOverloads constructor(
         // Nothing is measured yet on a freshly inflated view; leave the request
         // pending so onSizeChanged can honour it once the rows exist.
         pendingJump = index
-        if (rowTop.size != lines.size || width == 0) return
+        if (rowTop.size != lines.size || width == 0 || height == 0) return
+        pendingJump = null
         activeIndex = index
-        scrollY = -rowTop[index]
+        scrollY = focalScrollTarget(index)
         scrollVelocity = 0f
         scrollY = clamp(scrollY, minScroll(), maxScroll())
+        ensureFrames()
         invalidate()
     }
 
@@ -450,12 +468,12 @@ class SpotifyLyricsView @JvmOverloads constructor(
         val index = activeIndexAt(timeMs)
         val changed = index != activeIndex
         activeIndex = index
-        // A deliberate move snaps the scroll; the rows still spring, so the bold
-        // arrives with the movement instead of already being there.
+        // A deliberate seek reclaims auto-follow and lets the focal spring carry the
+        // active row into the upper third rather than jumping it to the viewport edge.
         if (changed) {
-            scrollY = if (index in rowTop.indices) -rowTop[index] else scrollY
             scrollVelocity = 0f
-            clampScroll()
+            userHolding = false
+            lastTouchAt = SystemClock.uptimeMillis() - RESUME_AFTER_MS - 1L
         }
         ensureFrames()
         invalidate()
@@ -526,8 +544,17 @@ class SpotifyLyricsView @JvmOverloads constructor(
     private fun rowY(index: Int): Float = rowTop.getOrElse(index) { 0f }
     private fun rowAt(index: Int): Float = rowHeight.getOrElse(index) { 0f }
 
-    private fun minScroll(): Float = -(rowTop.lastOrNull() ?: 0f)
-    private fun maxScroll(): Float = if (lines.isEmpty()) 0f else height / 2f
+    private fun focalScrollTarget(index: Int): Float =
+        ActiveLyricFocus.focalScrollY(
+            height.toFloat(),
+            rowTop.getOrElse(index) { 0f },
+            rowHeight.getOrElse(index) { 0f }
+        )
+
+    // Keep the first and last line reachable while preserving the same upper-third
+    // focal point at both ends of the lyric document.
+    private fun minScroll(): Float = if (lines.isEmpty()) 0f else focalScrollTarget(lines.lastIndex)
+    private fun maxScroll(): Float = if (lines.isEmpty()) 0f else focalScrollTarget(0)
 
     private fun clampScroll() {
         scrollY = clamp(scrollY, minScroll(), maxScroll())
@@ -603,7 +630,11 @@ class SpotifyLyricsView @JvmOverloads constructor(
                 abs(rowVelocity[activeIndex]) > 0.002f
         }
         for (i in rowAnim.indices) {
-            if (abs(rowVelocity[i]) > 0.002f || abs(rowAnim[i] - target(i)) > 0.002f) {
+            if (abs(rowVelocity[i]) > 0.002f || abs(rowAnim[i] - target(i)) > 0.002f ||
+                abs(opacityVelocity[i]) > 0.002f || abs(focusOpacity[i] - focusOpacityTarget(i)) > 0.002f ||
+                abs(scaleVelocity[i]) > 0.002f || abs(focusScale[i] - focusScaleTarget(i)) > 0.002f ||
+                abs(blurVelocity[i]) > 0.002f || abs(focusBlur[i] - focusBlurTarget(i)) > 0.002f
+            ) {
                 moving = true
                 break
             }
@@ -634,13 +665,38 @@ class SpotifyLyricsView @JvmOverloads constructor(
 
         // --- row springs (position/velocity per row, semi-implicit Euler).
         for (i in rowAnim.indices) {
-            val target = target(i)
-            val accel = (target - rowAnim[i]) * ROW_STIFFNESS - rowVelocity[i] * ROW_DAMPING
+            val activeTarget = target(i)
+            val accel = (activeTarget - rowAnim[i]) * ROW_STIFFNESS - rowVelocity[i] * ROW_DAMPING
             rowVelocity[i] += accel * dt
             rowAnim[i] = (rowAnim[i] + rowVelocity[i] * dt).coerceIn(-0.05f, 1.15f)
-            if (abs(rowVelocity[i]) < 0.0015f && abs(target - rowAnim[i]) < 0.0015f) {
-                rowAnim[i] = target
+            if (abs(rowVelocity[i]) < 0.0015f && abs(activeTarget - rowAnim[i]) < 0.0015f) {
+                rowAnim[i] = activeTarget
                 rowVelocity[i] = 0f
+            }
+
+            val focusTarget = focusOpacityTarget(i)
+            val scaleTarget = focusScaleTarget(i)
+            val blurTarget = focusBlurTarget(i)
+            val opacityAccel = (focusTarget - focusOpacity[i]) * FOCUS_STIFFNESS - opacityVelocity[i] * FOCUS_DAMPING
+            opacityVelocity[i] += opacityAccel * dt
+            focusOpacity[i] += opacityVelocity[i] * dt
+            if (abs(opacityVelocity[i]) < 0.0015f && abs(focusTarget - focusOpacity[i]) < 0.0015f) {
+                focusOpacity[i] = focusTarget
+                opacityVelocity[i] = 0f
+            }
+            val scaleAccel = (scaleTarget - focusScale[i]) * FOCUS_STIFFNESS - scaleVelocity[i] * FOCUS_DAMPING
+            scaleVelocity[i] += scaleAccel * dt
+            focusScale[i] += scaleVelocity[i] * dt
+            if (abs(scaleVelocity[i]) < 0.0015f && abs(scaleTarget - focusScale[i]) < 0.0015f) {
+                focusScale[i] = scaleTarget
+                scaleVelocity[i] = 0f
+            }
+            val blurAccel = (blurTarget - focusBlur[i]) * FOCUS_STIFFNESS - blurVelocity[i] * FOCUS_DAMPING
+            blurVelocity[i] += blurAccel * dt
+            focusBlur[i] += blurVelocity[i] * dt
+            if (abs(blurVelocity[i]) < 0.0015f && abs(blurTarget - focusBlur[i]) < 0.0015f) {
+                focusBlur[i] = blurTarget
+                blurVelocity[i] = 0f
             }
         }
 
@@ -657,13 +713,14 @@ class SpotifyLyricsView @JvmOverloads constructor(
                 }
             }
         } else if (autoFollow && activeIndex in rowTop.indices) {
-            val target = -rowTop[activeIndex]
+            val target = focalScrollTarget(activeIndex)
             val delta = target - scrollY
             if (abs(delta) < 0.6f && abs(scrollVelocity) < 2f) {
                 scrollY = target
                 scrollVelocity = 0f
             } else {
-                // Critically damped spring: glides, never overshoots a lyric line.
+                // A lightly under-damped spring gives the active line a small,
+                // controlled overshoot before settling at the upper-third focal point.
                 val accel = delta * SCROLL_STIFFNESS - scrollVelocity * SCROLL_DAMPING
                 scrollVelocity += accel * dt
                 scrollY += scrollVelocity * dt
@@ -676,6 +733,13 @@ class SpotifyLyricsView @JvmOverloads constructor(
     }
 
     private fun target(index: Int): Float = if (index == activeIndex) 1f else 0f
+
+    private fun distanceFromActive(index: Int): Int =
+        if (activeIndex < 0) Int.MAX_VALUE else abs(index - activeIndex)
+
+    private fun focusOpacityTarget(index: Int): Float = ActiveLyricFocus.opacity(distanceFromActive(index))
+    private fun focusScaleTarget(index: Int): Float = ActiveLyricFocus.scale(distanceFromActive(index))
+    private fun focusBlurTarget(index: Int): Float = ActiveLyricFocus.blurDp(distanceFromActive(index))
 
     private fun stopAutoScroll() {
         userHolding = true
@@ -751,13 +815,10 @@ class SpotifyLyricsView @JvmOverloads constructor(
                 }
             }
 
-            // Fade by distance from the centre so the sheet has depth. The flat
-            // style has no depth: every row keeps the same brightness.
-            val distance = abs((top + rowHeight[index] / 2f) - centre) / (height / 2f).coerceAtLeast(1f)
-            val dim = if (plainStyle) 1f else (1f - distance * 0.55f).coerceIn(0.35f, 1f)
-
-            val scaleUp = if (plainStyle) 1f else 1f + 0.055f * anim
-            val size = dp(textSizeSp) * scale * scaleUp
+            // Focus follows lyric distance, not viewport position: the next line
+            // remains legible even while the user is manually browsing elsewhere.
+            val scaleUp = if (plainStyle) 1f else focusScale.getOrElse(index) { 0.96f }
+            val size = dp(textSizeSp) * scale
             // The weight is the signal, and it is carried by *this row's own* spring
             // rather than by a threshold: a row that is becoming active thickens as
             // it rises, so the bold line is a state the eye follows instead of a
@@ -770,12 +831,12 @@ class SpotifyLyricsView @JvmOverloads constructor(
             // gave both the same grey, so "already sung" and "not yet" were only
             // distinguishable by position on screen.
             val passed = lines[index].isTimed && lines[index].startMs < playheadMs
-            val idleAlpha = when {
-                plainStyle -> if (passed) 0x9A else 0x86
-                passed -> 0x8C
-                else -> 0x5C
+            val dim = if (plainStyle) 1f else focusOpacity.getOrElse(index) { 0.20f }
+            val alpha = if (plainStyle) {
+                (if (passed) 0x9A else 0x86)
+            } else {
+                (dim * 255f).roundToInt().coerceIn(0, 255)
             }
-            val alpha = ((idleAlpha + (0xFF - idleAlpha) * anim) * dim).roundToInt().coerceIn(0, 255)
             // Mood recolor: only the active row carries the tint, and it comes in
             // with the spring so a mood change reads as the line warming up.
             val tint = emphasisColor
@@ -814,6 +875,10 @@ class SpotifyLyricsView @JvmOverloads constructor(
                 continue
             }
 
+            val blurRadius = if (plainStyle) 0f else focusBlur.getOrElse(index) { 2.5f }
+            paint.maskFilter = if (blurRadius > 0.05f) {
+                BlurMaskFilter(dp(blurRadius), BlurMaskFilter.Blur.NORMAL)
+            } else null
             val rows = rowWrapped.getOrElse(index) { listOf(lines[index].text) }
             val lineHeight = size * LINE_SPACING
             // Vertical centring of the wrapped block inside the row box.
@@ -842,7 +907,10 @@ class SpotifyLyricsView @JvmOverloads constructor(
                 paint.color = (0xFF shl 24) or (paint.color and 0x00FFFFFF)
                 fillPaint.textSize = size
                 fillPaint.typeface = BOLD_FACE
-                fillPaint.color = accentColor
+                fillPaint.shader = LinearGradient(
+                    left, 0f, left + available * fill.coerceIn(0f, 1f), 0f,
+                    accentColor, 0xFFFFFFFF.toInt(), Shader.TileMode.CLAMP
+                )
                 // The fill spans the whole wrapped block: the fraction is measured
                 // in characters across all rows, so a two-row line lights up across
                 // the line break rather than restarting on row two.
@@ -860,6 +928,8 @@ class SpotifyLyricsView @JvmOverloads constructor(
                     baseline += lineHeight
                 }
             }
+            fillPaint.shader = null
+            paint.maskFilter = null
             canvas.restore()
         }
     }
@@ -1046,13 +1116,15 @@ class SpotifyLyricsView @JvmOverloads constructor(
         const val ROW_GAP_DP = 14f
         const val LINE_SPACING = 1.22f
 
-        /** Spring for the per-row emphasis: a touch of overshoot, settles fast. */
+        /** Per-row low-bouncy focus springs for emphasis and distance styling. */
         const val ROW_STIFFNESS = 190f
         const val ROW_DAMPING = 22f
+        const val FOCUS_STIFFNESS = 190f
+        const val FOCUS_DAMPING = 21f
 
-        /** Scroll spring: slightly over-damped so seeking glides. */
+        /** Scroll spring: slightly under-damped for a soft focal landing. */
         const val SCROLL_STIFFNESS = 120f
-        const val SCROLL_DAMPING = 24f
+        const val SCROLL_DAMPING = 16.5f
 
         const val FLING_FRICTION = 3.4f
         const val MAX_FLING = 4200f
