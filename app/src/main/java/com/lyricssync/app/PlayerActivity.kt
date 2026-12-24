@@ -109,7 +109,6 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private var tracks: List<Track> = emptyList()
     private var tab = Tab.SONGS
     private var currentScreen: ListScreen? = null
-    private var mountedTab: Tab? = null
     private var filter: Pair<String, List<Track>>? = null
     private var lastRows = ArrayList<Array<Pair<String, () -> Unit>>>()
 
@@ -127,12 +126,16 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Some OEM launchers restore the player as a content-sized task window.
-        // Explicitly claim the activity's available bounds so the weighted list
-        // expands between the header and bottom controls instead of the whole
-        // player layout collapsing to the height of its fixed rows.
-        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         setContentView(R.layout.activity_player)
+        // Apply the full activity bounds after content inflation (not before it),
+        // then re-assert after the decor is attached. This prevents a stale
+        // content-sized window configuration from constraining the root measurement.
+        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        window.decorView.post {
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            findViewById<View>(R.id.playerRoot)?.requestLayout()
+            android.util.Log.i(TAG, "startup version=${BuildConfig.VERSION_NAME} window=${window.decorView.width}x${window.decorView.height} content=${findViewById<View>(R.id.playerRoot)?.width}x${findViewById<View>(R.id.playerRoot)?.height}")
+        }
         prefs = Prefs(this)
         media = MediaRepository(this)
         player = PlayerController.get(this)
@@ -340,7 +343,11 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         } catch (failure: RuntimeException) {
             android.util.Log.e(TAG, "Failed building destination ${value.name}", failure)
             tab = previousTab
-            Tab.entries.forEach { entry -> paintNav(entry, entry == previousTab) }
+            runCatching {
+                Tab.entries.forEach { entry -> paintNav(entry, entry == previousTab) }
+            }.onFailure { restoreFailure ->
+                android.util.Log.e(TAG, "Failed restoring navigation after ${value.name}", restoreFailure)
+            }
             titleView.text = filter?.first ?: previousTab.label
             toast("Couldn't open ${value.label}. See logcat: $TAG")
         }
@@ -1283,7 +1290,6 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             ViewGroup.LayoutParams.MATCH_PARENT,
         ))
         currentScreen = screen
-        mountedTab = tab
         Theme.enter(this, screen, riseDp = 6f)
         Motion.revealList(screen.listView)
         host.post {
