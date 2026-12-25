@@ -151,7 +151,6 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         bindViews()
         installPlayerContentSizing()
         wireTabs()
-        Theme.enter(this, findViewById(R.id.screenHost), delayMs = 40L)
         Theme.apply(this)
         Theme.watch(this)
         restoreQueue()
@@ -1389,6 +1388,11 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         // animation retained stale screens and delayed removals across fast tab
         // switches; those views could be removed after being reused as the target.
         host.animate().cancel()
+        // The host is the parent of every tab. Never let a cancelled entrance
+        // animation leave the entire library layer transparent.
+        host.alpha = 1f
+        host.visibility = View.VISIBLE
+        host.translationY = 0f
         host.removeAllViews()
         (screen.parent as? ViewGroup)?.removeView(screen)
         screen.animate().cancel()
@@ -1415,7 +1419,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                     "layout tab=$tab root=${findViewById<View>(R.id.playerRoot).height} " +
                         "host=${host.width}x${host.height} list=${screen.listView.width}x${screen.listView.height} " +
                         "rows=${screen.listView.adapter?.count ?: 0} children=${screen.listView.childCount} " +
-                        "visible=${screen.listView.visibility} alpha=${screen.alpha}/${screen.listView.alpha}",
+                        "visible=${screen.listView.visibility} alpha=${host.alpha}/${screen.alpha}/${screen.listView.alpha}",
                 )
             }
         }
