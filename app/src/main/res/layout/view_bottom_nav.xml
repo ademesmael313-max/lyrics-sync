@@ -3,23 +3,24 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/bottomBar"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
+    android:layout_height="64dp"
     android:background="@color/bg_elevated"
-    android:paddingTop="8dp"
-    android:paddingBottom="8dp">
+    android:paddingTop="4dp"
+    android:paddingBottom="4dp">
 
-    <!-- Must stay bounded: match_parent inside this wrap_content FrameLayout expands the bar to the full window. -->
+    <!-- The fixed bar height prevents child measurement from consuming the activity's remaining space. -->
     <com.lyricssync.app.ui.LiquidNavIndicator
         android:id="@+id/navLiquidIndicator"
         android:layout_width="match_parent"
-        android:layout_height="42dp"
+        android:layout_height="match_parent"
         android:importantForAccessibility="no"
         android:clickable="false" />
 
     <LinearLayout
         android:id="@+id/bottomBarSlots"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="match_parent"
+        android:layout_gravity="center_vertical"
         android:orientation="horizontal">
 
     <LinearLayout
