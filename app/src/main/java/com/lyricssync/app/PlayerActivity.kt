@@ -58,8 +58,8 @@ import java.util.Locale
 class PlayerActivity : Activity(), PlayerController.Listener {
 
     /**
-     * The nine slots of the bottom row. [SONGS] is the "Play" button (it holds
-     * every song), [SEARCH] and [MORE] are actions rather than tabs.
+     * Bottom navigation destinations. [SONGS] opens the All songs library hub;
+     * [SEARCH] and [MORE] remain actions rather than content tabs.
      */
     enum class Tab(val label: String, val navId: Int, val iconId: Int, val labelId: Int) {
         QUEUE("Queue", R.id.tabQueue, R.id.tabQueueIcon, R.id.tabQueueLabel),
@@ -70,7 +70,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
          * the single most misleading control in the app.
          */
         NOW("Play", R.id.tabNow, R.id.tabNowIcon, R.id.tabNowLabel),
-        SONGS("Songs", R.id.tabSongs, R.id.tabSongsIcon, R.id.tabSongsLabel),
+        SONGS("All songs", R.id.tabSongs, R.id.tabSongsIcon, R.id.tabSongsLabel),
         FOLDERS("Folders", R.id.tabFolders, R.id.tabFoldersIcon, R.id.tabFoldersLabel),
         ALBUMS("Albums", R.id.tabAlbums, R.id.tabAlbumsIcon, R.id.tabAlbumsLabel),
         ARTISTS("Artists", R.id.tabArtists, R.id.tabArtistsIcon, R.id.tabArtistsLabel),
@@ -266,7 +266,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private fun paintNav(entry: Tab, selected: Boolean) {
         val icon = findViewById<ImageView>(entry.iconId)
         val label = findViewById<TextView>(entry.labelId)
-        // Nine destinations share this compact bar, so the liquid capsule hugs
+        // Visible destinations share this compact bar, so the liquid capsule hugs
         // the selected icon; labels stay below for legibility at narrow widths.
         val activeGreen = 0xFF00E676.toInt()
         icon.setColorFilter(if (selected) android.graphics.Color.WHITE else colors.textSecondary)
@@ -638,7 +638,120 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     // ----------------------------------------------------------- screens
 
+    /** Landing page for the All songs destination, matching the requested library shortcuts. */
+    private fun showAllSongsHub() {
+        filterButtonVisible(false)
+        filterButtonAction = null
+        val screen = ListScreen(this)
+        screen.setOnRefresh { done -> refreshLibrary(rescan = true, firstRun = true, onComplete = done) }
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(16))
+        }
+        fun addShortcut(label: String, iconRes: Int, action: () -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(68)
+                setPadding(dp(4), dp(8), dp(8), dp(8))
+                val value = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, value, true)
+                if (value.resourceId != 0) setBackgroundResource(value.resourceId)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { action() }
+            }
+            val icon = ImageView(this).apply {
+                setImageResource(iconRes)
+                setColorFilter(colors.textPrimary)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+            }
+            row.addView(icon, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(22) })
+            row.addView(TextView(this).apply {
+                text = label
+                textSize = 18f
+                setTextColor(colors.textPrimary)
+                maxLines = 1
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            content.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        fun openList(label: String, list: List<Track>) {
+            filter = label to list
+            showSongs()
+        }
+        addShortcut("All songs", R.drawable.ic_music_note) { openList("All songs", tracks) }
+        addShortcut("Favorites", R.drawable.ic_heart) { showBookmarks() }
+        addShortcut("Recently added", android.R.drawable.ic_menu_recent_history) {
+            openList("Recently added", Sort.RECENT.apply(tracks))
+        }
+        addShortcut("Recently played", android.R.drawable.ic_menu_recent_history) { showRecentlyPlayed() }
+        addShortcut("Most played", android.R.drawable.btn_star_big_on) { showMostPlayedByPeriod() }
+        addShortcut("Not played", android.R.drawable.ic_menu_close_clear_cancel) {
+            val counts = playCounts()
+            openList("Not played", tracks.filter { (counts[it.uri] ?: 0) == 0 })
+        }
+
+        val sectionTitle = TextView(this).apply {
+            text = "Your playlists"
+            textSize = 14f
+            setTextColor(colors.accent)
+            setPadding(0, dp(18), 0, dp(8))
+        }
+        content.addView(sectionTitle)
+        content.addView(hubActionButton("＋   New Playlist") { promptNewPlaylist() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)))
+        prefs.playlistNames().forEach { name ->
+            addShortcut(name, R.drawable.ic_playlist) {
+                val playlistTracks = prefs.playlistTracks(name).mapNotNull { uri -> tracks.firstOrNull { it.uri == uri } }
+                openList(name, playlistTracks)
+            }
+        }
+        val divider = View(this).apply {
+            setBackgroundColor(colors.divider)
+        }
+        content.addView(divider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
+            topMargin = dp(22)
+            bottomMargin = dp(20)
+        })
+        content.addView(hubActionButton("External playlists") { launchPlaylistImport() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)))
+
+        screen.listView.addHeaderView(content, null, false)
+        screen.listView.adapter = EntryAdapter({})
+        screen.hideEmpty()
+        mount(screen)
+        titleView.text = Tab.SONGS.label
+    }
+
+    private fun hubActionButton(label: String, action: () -> Unit): View {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        return TextView(this).apply {
+            text = label
+            textSize = 15f
+            letterSpacing = 0.08f
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(16), 0)
+            setTextColor(colors.textPrimary)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.TRANSPARENT)
+                setStroke(dp(1), colors.divider)
+                cornerRadius = dp(7).toFloat()
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
+        }
+    }
+
     private fun showSongs() {
+        if (filter == null && tab == Tab.SONGS) {
+            showAllSongsHub()
+            return
+        }
+        titleView.text = filter?.first ?: Tab.SONGS.label
         val list = filter?.second ?: tracks
         // The Play tab opens with the recommendation shelves above the songs, because
         // "what should I play" is the question a Play tab exists to answer. It is a
@@ -1266,7 +1379,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private fun showBookmarks() {
         val uris = prefs.bookmarks()
         val marked = tracks.filter { uris.contains(it.uri) }
-        filter = "Bookmarks" to marked
+        filter = "Favorites" to marked
         selectTab(Tab.SONGS)
         if (marked.isEmpty()) toast("No bookmarks yet — tap the heart on Now Playing")
     }
@@ -1573,7 +1686,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         prefs.savePlaylist(unique, matched.map { it.uri })
         val suffix = if (missing > 0) " ($missing not found)" else ""
         toast("Imported \"$unique\" · ${matched.size} songs$suffix")
-        showPlaylists()
+        filter = null
+        selectTab(Tab.SONGS)
     }
 
     /** Avoids overwriting an existing playlist that happens to share a name. */
@@ -1738,7 +1852,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                     toast("Please enter a name")
                 } else {
                     prefs.savePlaylist(name, emptyList())
-                    showPlaylists()
+                    filter = null
+                    selectTab(Tab.SONGS)
                 }
             }
             .show()
