@@ -737,7 +737,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             setTextColor(colors.textPrimary)
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(android.graphics.Color.TRANSPARENT)
-                setStroke(dp(1), colors.divider)
+                setStroke(dp(1), this@PlayerActivity.colors.divider)
                 cornerRadius = dp(7).toFloat()
             }
             isClickable = true
