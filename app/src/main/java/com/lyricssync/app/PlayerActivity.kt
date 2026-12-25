@@ -1393,25 +1393,29 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         (screen.parent as? ViewGroup)?.removeView(screen)
         screen.animate().cancel()
         screen.alpha = 1f
+        screen.visibility = View.VISIBLE
         screen.translationX = 0f
         screen.translationY = 0f
         screen.rotationY = 0f
         screen.scaleX = 1f
         screen.scaleY = 1f
+        screen.listView.alpha = 1f
+        screen.listView.visibility = View.VISIBLE
         host.addView(screen, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         ))
         currentScreen = screen
-        Theme.enter(this, screen, riseDp = 6f)
-        Motion.revealList(screen.listView)
+        // Keep tab content immediately visible; entrance/reveal alpha animations could
+        // leave a newly selected list looking empty during rapid tab changes.
         host.post {
             if (currentScreen === screen) {
                 android.util.Log.d(
                     TAG,
                     "layout tab=$tab root=${findViewById<View>(R.id.playerRoot).height} " +
                         "host=${host.width}x${host.height} list=${screen.listView.width}x${screen.listView.height} " +
-                        "rows=${screen.listView.adapter?.count ?: 0} visible=${screen.listView.visibility}",
+                        "rows=${screen.listView.adapter?.count ?: 0} children=${screen.listView.childCount} " +
+                        "visible=${screen.listView.visibility} alpha=${screen.alpha}/${screen.listView.alpha}",
                 )
             }
         }
