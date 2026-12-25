@@ -144,7 +144,7 @@
             android:textColor="@color/text_secondary"
             android:maxLines="1"
             android:ellipsize="end"
-            android:text="Songs" />
+            android:text="All songs" />
     </LinearLayout>
 
     <LinearLayout
@@ -211,6 +211,7 @@
 
     <LinearLayout
         android:id="@+id/tabGenres"
+        android:visibility="gone"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
@@ -242,6 +243,7 @@
 
     <LinearLayout
         android:id="@+id/tabPlaylists"
+        android:visibility="gone"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
