@@ -517,12 +517,24 @@
                     android:maxLines="1"
                     android:ellipsize="end" />
 
-                <LinearLayout
-                    android:id="@+id/npRelatedRow"
+                <HorizontalScrollView
+                    android:id="@+id/npRelatedScroll"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:paddingTop="12dp" />
+                    android:layout_marginEnd="-20dp"
+                    android:clipToPadding="false"
+                    android:fillViewport="false"
+                    android:overScrollMode="never"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/npRelatedRow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:paddingTop="12dp"
+                        android:paddingEnd="20dp" />
+                </HorizontalScrollView>
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
