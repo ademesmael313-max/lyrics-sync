@@ -163,12 +163,14 @@ class LyricsPreview(private val activity: Activity) {
         }
         val sameAlbum = library.filter {
             it.albumKey == track.albumKey && !it.sameAs(track)
-        }.take(4)
+        }.take(20)
         val sameArtist = library.filter {
             it.artist.equals(track.artist, ignoreCase = true) &&
                 it.albumKey != track.albumKey
-        }.distinctBy { it.albumKey }.take(4)
-        val picks = (sameAlbum + sameArtist).take(4)
+        }.distinctBy { it.albumKey }.take(20)
+        // Keep a useful horizontal shelf instead of a fixed handful: album songs
+        // come first, followed by one representative track from other albums.
+        val picks = (sameAlbum + sameArtist).distinctBy { it.uri }.take(20)
         if (picks.isEmpty()) {
             row.visibility = View.GONE
             title.visibility = View.GONE
