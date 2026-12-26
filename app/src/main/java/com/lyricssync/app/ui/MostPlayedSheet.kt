@@ -44,8 +44,17 @@ object MostPlayedSheet {
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(12))
+            setPadding(dp(20), dp(10), dp(20), dp(12))
+            tag = "card"
+            background = Theme.roundedTop(colors.surface, dp(24).toFloat())
         }
+        root.addView(View(activity).apply {
+            background = Theme.rounded(colors.textSecondary, dp(999).toFloat())
+            alpha = 0.45f
+        }, LinearLayout.LayoutParams(dp(36), dp(4)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(14)
+        })
         root.addView(TextView(activity).apply {
             text = "Most played"
             setTextColor(colors.textPrimary)
@@ -60,11 +69,12 @@ object MostPlayedSheet {
         root.addView(caption)
 
         val chips = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(10))
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(12))
         }
-        root.addView(chips)
+        root.addView(chips, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
 
         val scroller = ScrollView(activity)
         val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -77,17 +87,37 @@ object MostPlayedSheet {
 
         fun repaintChips() {
             chips.removeAllViews()
-            PlayLog.Period.entries.forEachIndexed { index, entry ->
-                val selected = entry == period
-                val chip = Sheets.pill(activity, entry.label, selected) {
-                    period = entry
-                    repaintChips()
-                    repaint()
+            PlayLog.Period.entries.chunked(2).forEach { entries ->
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
                 }
-                chips.addView(chip, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { if (index < PlayLog.Period.entries.lastIndex) marginEnd = dp(6) })
+                entries.forEach { entry ->
+                    val selected = entry == period
+                    val chip = Sheets.pill(activity, entry.label, selected) {
+                        period = entry
+                        repaintChips()
+                        repaint()
+                    }.apply {
+                        isSingleLine = true
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(dp(8), dp(10), dp(8), dp(10))
+                        minHeight = dp(44)
+                    }
+                    row.addView(chip, LinearLayout.LayoutParams(
+                        0, dp(44), 1f
+                    ).apply {
+                        marginStart = dp(3)
+                        marginEnd = dp(3)
+                    })
+                }
+                if (entries.size == 1) {
+                    row.addView(View(activity), LinearLayout.LayoutParams(0, dp(44), 1f))
+                }
+                chips.addView(row, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(6) })
             }
         }
 
@@ -146,7 +176,7 @@ object MostPlayedSheet {
 
         repaintChips()
         repaint.invoke()
-        Sheets.show(activity, root, 0.86f)
+        Sheets.show(activity, root, 0.82f)
     }
 
     private fun row(activity: Activity, rank: Int, track: Track, plays: Int, dp: (Int) -> Int): View {
