@@ -6,6 +6,10 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.animation.ValueAnimator
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.transition.ChangeBounds
 import android.transition.ChangeImageTransform
 import android.transition.Fade
@@ -63,6 +67,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private lateinit var repeatButton: ImageButton
     private lateinit var preview: com.lyricssync.app.ui.LyricsPreview
     private lateinit var originCaption: TextView
+    private lateinit var bottomBar: View
+    private lateinit var bottomBarGradient: GradientDrawable
 
     /** Set once, after the entrance animation, so the sheet is not touched mid-rise. */
     private var mood: com.lyricssync.app.mood.MoodShell? = null
@@ -71,6 +77,11 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private var scrubbing = false
     private var lastHeatRefresh = 0L
     private var lastTrackKey: String? = null
+    private var paletteAnimator: ValueAnimator? = null
+    private var activePaletteFrame: PaletteFrame? = null
+    private var targetPaletteFrame: PaletteFrame? = null
+    private var paletteInitialized = false
+    private val animatedWashStops = IntArray(3)
     private val transitionHandler = Handler(Looper.getMainLooper())
     private var enterTransitionPending = false
     private val enterTransitionTimeout = Runnable { releasePostponedEnterTransition() }
@@ -533,10 +544,11 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
      * made the titles invisible there.
      */
     private fun styleBar() {
-        val bar = findViewById<View>(R.id.npBottomBar)
+        bottomBar = findViewById(R.id.npBottomBar)
         val radius = 20f * resources.displayMetrics.density
-        bar.background = Theme.roundedTop(colors.surface, radius, colors.divider)
-        bar.elevation = 12f * resources.displayMetrics.density
+        bottomBarGradient = Theme.roundedTop(colors.surface, radius, colors.divider)
+        bottomBar.background = bottomBarGradient
+        bottomBar.elevation = 12f * resources.displayMetrics.density
         barTitle.setTextColor(colors.textPrimary)
         barArtist.setTextColor(colors.textSecondary)
         val tint = android.content.res.ColorStateList.valueOf(colors.accent)
@@ -752,6 +764,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         if (forceArt || key != lastTrackKey) {
             lastTrackKey = key
             Artwork.load(this, track, 1024) { bitmap ->
+                if (isFinishing || key != lastTrackKey) return@load
                 // Cross-fade + slight zoom so a track change feels like a transition.
                 art.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(110L).start()
                 art.postDelayed({
@@ -791,30 +804,179 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         like.setColorFilter(if (prefs.isBookmarked(track)) colors.accent else colors.textPrimary)
     }
 
+    private data class PaletteFrame(
+        val stops: IntArray,
+        val text: Int,
+        val status: Int,
+        val navigation: Int,
+        val bottomBar: Int,
+        val seekAccent: Int,
+        val seekIdle: Int,
+        val seekTrack: Int
+    )
+
     private fun applyPalette(bitmap: android.graphics.Bitmap?) {
         val palette = ColorPalette.from(bitmap)
-        wash.animate().alpha(0f).setDuration(90L).withEndAction {
-            wash.background = Theme.wash(palette.primary, palette.middle, colors.background)
-            wash.animate().alpha(1f).setDuration(280L).start()
-        }.start()
-        title.setTextColor(if (colors.isLight) colors.textPrimary else palette.onPrimary)
-        artist.setTextColor(if (colors.isLight) colors.textSecondary else colors.textPrimary)
-        applyBarColors(palette.primary)
+        applyColorFrame(
+            intArrayOf(palette.primary, palette.middle, colors.background),
+            bottomBarColor = palette.primary
+        )
     }
 
     private fun applyStaticWash() {
-        wash.background = Theme.wash(colors.surface, colors.surfaceAlt, colors.background)
-        title.setTextColor(colors.textPrimary)
-        artist.setTextColor(colors.textSecondary)
-        applyBarColors(colors.background)
+        applyColorFrame(
+            intArrayOf(colors.surface, colors.surfaceAlt, colors.background),
+            bottomBarColor = colors.surface
+        )
     }
 
-    private fun applyBarColors(barColor: Int) {
-        window?.statusBarColor = barColor
-        window?.navigationBarColor = colors.background
+    /** All Now Playing color changes share one timeline, including every gradient stop. */
+    private fun applyColorFrame(rawStops: IntArray, bottomBarColor: Int) {
+        val foreground = colors.textPrimary
+        val targetStops = IntArray(3) { index -> ensureBackgroundContrast(rawStops[index], foreground) }
+        val target = PaletteFrame(
+            stops = targetStops,
+            text = foreground,
+            status = targetStops[0],
+            navigation = ensureBackgroundContrast(colors.background, foreground),
+            bottomBar = ensureBackgroundContrast(bottomBarColor, foreground),
+            seekAccent = colors.accent,
+            seekIdle = Theme.withAlpha(foreground, 0x66),
+            seekTrack = Theme.withAlpha(foreground, 0x33)
+        )
+
+        val from = activePaletteFrame
+        if (targetPaletteFrame?.let { sameFrame(it, target) } == true) return
+        if (from != null && sameFrame(from, target)) {
+            paletteAnimator?.cancel()
+            paletteAnimator = null
+            targetPaletteFrame = target
+            return
+        }
+        paletteAnimator?.cancel()
+        paletteAnimator = null
+
+        if (!paletteInitialized || from == null || !systemAnimationsEnabled()) {
+            applyPaletteFrame(target)
+            targetPaletteFrame = target
+            paletteInitialized = true
+            return
+        }
+        targetPaletteFrame = target
+
+        val startStops = from.stops.copyOf()
+        paletteAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = COLOR_MORPH_DURATION_MS
+            interpolator = android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f)
+            addUpdateListener { animator ->
+                val fraction = animator.animatedValue as Float
+                for (i in animatedWashStops.indices) {
+                    val mixed = mixArgb(startStops[i], target.stops[i], fraction)
+                    animatedWashStops[i] = ensureBackgroundContrast(mixed, target.text)
+                }
+                applyPaletteFrame(
+                    target.copy(
+                        stops = animatedWashStops,
+                        text = mixArgb(from.text, target.text, fraction),
+                        status = mixArgb(from.status, target.status, fraction),
+                        navigation = mixArgb(from.navigation, target.navigation, fraction),
+                        bottomBar = ensureBackgroundContrast(
+                            mixArgb(from.bottomBar, target.bottomBar, fraction), target.text
+                        ),
+                        seekAccent = mixArgb(from.seekAccent, target.seekAccent, fraction),
+                        seekIdle = mixArgb(from.seekIdle, target.seekIdle, fraction),
+                        seekTrack = mixArgb(from.seekTrack, target.seekTrack, fraction)
+                    )
+                )
+            }
+            start()
+        }
+        paletteInitialized = true
+    }
+
+    private fun applyPaletteFrame(frame: PaletteFrame) {
+        for (i in animatedWashStops.indices) animatedWashStops[i] = frame.stops[i]
+        var gradient = wash.background as? GradientDrawable
+        if (gradient == null) {
+            gradient = Theme.wash(animatedWashStops[0], animatedWashStops[1], animatedWashStops[2])
+            wash.background = gradient
+        } else {
+            // Keep one GradientDrawable for the whole morph; only replace its stops.
+            gradient.setColors(animatedWashStops)
+        }
+        wash.alpha = 1f
+        wash.invalidate()
+
+        title.setTextColor(frame.text)
+        artist.setTextColor(frame.text)
+        barTitle.setTextColor(frame.text)
+        barArtist.setTextColor(frame.text)
+        bottomBarGradient.setColor(frame.bottomBar)
+        bottomBar.invalidate()
+        seek.setColors(frame.seekAccent, frame.seekIdle, frame.seekTrack)
+        barSeek.progressTintList = ColorStateList.valueOf(frame.seekAccent)
+        barSeek.thumbTintList = ColorStateList.valueOf(frame.seekAccent)
+        barSeek.progressBackgroundTintList = ColorStateList.valueOf(frame.seekTrack)
+        window.statusBarColor = frame.status
+        window.navigationBarColor = frame.navigation
         @Suppress("DEPRECATION")
-        window?.decorView?.systemUiVisibility =
+        window.decorView.systemUiVisibility =
             if (colors.isLight) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
+
+        activePaletteFrame = frame.copy(stops = animatedWashStops)
+    }
+
+    private fun sameFrame(a: PaletteFrame, b: PaletteFrame): Boolean =
+        a.stops.contentEquals(b.stops) && a.text == b.text && a.status == b.status &&
+            a.navigation == b.navigation && a.bottomBar == b.bottomBar &&
+            a.seekAccent == b.seekAccent && a.seekIdle == b.seekIdle && a.seekTrack == b.seekTrack
+
+    private fun systemAnimationsEnabled(): Boolean =
+        android.provider.Settings.Global.getFloat(
+            contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+        ) != 0f && android.provider.Settings.Global.getFloat(
+            contentResolver, android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE, 1f
+        ) != 0f
+
+    /** Adjust only as much as necessary toward black/white to keep WCAG AA text contrast. */
+    private fun ensureBackgroundContrast(background: Int, foreground: Int): Int {
+        if (contrastRatio(background, foreground) >= MIN_TEXT_CONTRAST) return background
+        val target = if (relativeLuminance(foreground) < 0.5) Color.WHITE else Color.BLACK
+        var low = 0f
+        var high = 1f
+        repeat(12) {
+            val mid = (low + high) * 0.5f
+            if (contrastRatio(mixArgb(background, target, mid), foreground) >= MIN_TEXT_CONTRAST) {
+                high = mid
+            } else {
+                low = mid
+            }
+        }
+        return mixArgb(background, target, high)
+    }
+
+    private fun contrastRatio(background: Int, foreground: Int): Double {
+        val a = relativeLuminance(background)
+        val b = relativeLuminance(foreground)
+        return (maxOf(a, b) + 0.05) / (minOf(a, b) + 0.05)
+    }
+
+    private fun relativeLuminance(color: Int): Double {
+        fun linear(channel: Int): Double {
+            val value = channel / 255.0
+            return if (value <= 0.04045) value / 12.92 else Math.pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(Color.red(color)) + 0.7152 * linear(Color.green(color)) +
+            0.0722 * linear(Color.blue(color))
+    }
+
+    private fun mixArgb(from: Int, to: Int, fraction: Float): Int {
+        fun channel(shift: Int): Int {
+            val a = from ushr shift and 0xFF
+            val b = to ushr shift and 0xFF
+            return (a + (b - a) * fraction).toInt().coerceIn(0, 255)
+        }
+        return Color.argb(channel(24), channel(16), channel(8), channel(0))
     }
 
     private fun updateProgress() {
@@ -881,6 +1043,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     override fun onDestroy() {
         // Stop the endless animations so a closed screen is not redrawn forever.
         Motion.stop(artFrame)
+        paletteAnimator?.cancel()
+        paletteAnimator = null
         transitionHandler.removeCallbacks(enterTransitionTimeout)
         super.onDestroy()
         player.removeListener(this)
@@ -904,6 +1068,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         private const val OPEN_TRANSITION_MS = 350L
         private const val CLOSE_TRANSITION_MS = 280L
         private const val ENTER_ART_TIMEOUT_MS = 500L
+        private const val COLOR_MORPH_DURATION_MS = 600L
+        private const val MIN_TEXT_CONTRAST = 4.5
 
         /** Set when the screen is opened by swiping the mini player up. */
         const val EXTRA_SWIPED = "swiped"
