@@ -4,6 +4,14 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.transition.ChangeBounds
+import android.transition.ChangeImageTransform
+import android.transition.Fade
+import android.transition.Transition
+import android.transition.TransitionSet
+import android.view.animation.PathInterpolator
 import android.view.View
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -63,6 +71,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private var scrubbing = false
     private var lastHeatRefresh = 0L
     private var lastTrackKey: String? = null
+    private val transitionHandler = Handler(Looper.getMainLooper())
+    private var enterTransitionPending = false
+    private val enterTransitionTimeout = Runnable { releasePostponedEnterTransition() }
 
     /** True when this screen was reached by swiping the mini player up. */
     private var openedBySwipe = false
@@ -73,6 +84,17 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         openedBySwipe = intent?.getBooleanExtra(EXTRA_SWIPED, false) == true
+        val animationsEnabled = android.provider.Settings.Global.getFloat(
+            contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+        ) != 0f && android.provider.Settings.Global.getFloat(
+            contentResolver, android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE, 1f
+        ) != 0f
+        configurePlayerTransitions()
+        enterTransitionPending = animationsEnabled
+        if (enterTransitionPending) {
+            postponeEnterTransition()
+            transitionHandler.postDelayed(enterTransitionTimeout, ENTER_ART_TIMEOUT_MS)
+        }
         setContentView(R.layout.activity_now_playing)
         player = PlayerController.get(this)
         prefs = Prefs(this)
@@ -92,9 +114,69 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         }
     }
 
+    private fun configurePlayerTransitions() {
+        if (android.provider.Settings.Global.getFloat(
+                contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+            ) == 0f || android.provider.Settings.Global.getFloat(
+                contentResolver, android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE, 1f
+            ) == 0f
+        ) return
+        val curve = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+        val sharedIn = TransitionSet().apply {
+            ordering = TransitionSet.ORDERING_TOGETHER
+            addTransition(ChangeBounds())
+            addTransition(ChangeImageTransform())
+            addTransition(com.lyricssync.app.ui.AlbumArtRadiusTransition())
+            duration = OPEN_TRANSITION_MS
+            interpolator = curve
+        }
+        val sharedOut = TransitionSet().apply {
+            ordering = TransitionSet.ORDERING_TOGETHER
+            addTransition(ChangeBounds())
+            addTransition(ChangeImageTransform())
+            addTransition(com.lyricssync.app.ui.AlbumArtRadiusTransition())
+            duration = CLOSE_TRANSITION_MS
+            interpolator = curve
+        }
+        window.sharedElementEnterTransition = sharedIn
+        window.sharedElementReturnTransition = sharedOut
+        window.enterTransition = TransitionSet().apply {
+            addTransition(Fade(Fade.IN).apply { duration = OPEN_TRANSITION_MS; startDelay = 70L })
+            addTransition(android.transition.Slide(android.view.Gravity.BOTTOM).apply {
+                duration = OPEN_TRANSITION_MS
+                startDelay = 70L
+                interpolator = curve
+                excludeTarget(R.id.npArt, true)
+            })
+        }
+        window.returnTransition = TransitionSet().apply {
+            addTransition(Fade(Fade.OUT).apply { duration = CLOSE_TRANSITION_MS })
+            addTransition(android.transition.Slide(android.view.Gravity.BOTTOM).apply {
+                duration = CLOSE_TRANSITION_MS
+                interpolator = curve
+                excludeTarget(R.id.npArt, true)
+            })
+        }
+    }
+
+    private fun releasePostponedEnterTransition() {
+        if (!enterTransitionPending) return
+        enterTransitionPending = false
+        transitionHandler.removeCallbacks(enterTransitionTimeout)
+        startPostponedEnterTransition()
+    }
+
     private fun bind() {
         wash = findViewById(R.id.nowPlayingWash)
         art = findViewById(R.id.npArt)
+        art.setTag(R.id.album_art_corner_radius, 20f * resources.displayMetrics.density)
+        art.clipToOutline = true
+        art.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height,
+                    (view.getTag(R.id.album_art_corner_radius) as Float))
+            }
+        }
         title = findViewById(R.id.npTitle)
         artist = findViewById(R.id.npArtist)
         album = findViewById(R.id.npAlbum)
@@ -132,13 +214,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         Theme.pressable(findViewById(R.id.npShuffleSmall), 0.8f)
         listOf(R.id.npAddQueue, R.id.npMore, R.id.npInfo, R.id.npVolume, R.id.npEqualizerBtn)
             .forEach { Theme.pressable(findViewById(it), 0.8f) }
-        Theme.enter(this, findViewById(R.id.nowPlayingRoot), riseDp = 0f)
-        // Artwork and titles rise in separately so the screen has depth.
-        artFrame.alpha = 0f
-        artFrame.translationY = 24f * resources.displayMetrics.density
-        artFrame.animate().alpha(1f).translationY(0f)
-            .setStartDelay(60L).setDuration(360L)
-            .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f)).start()
+        // Window transitions now own the screen/content reveal; a per-view alpha/slide
+        // here would race the shared-element bounds and clip animation.
         // Mood layer goes in after the artwork has landed.
         findViewById<View>(R.id.nowPlayingRoot).postDelayed({ bindMood() }, 80L)
 
@@ -338,9 +415,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         }
         host.onRelease = { dy ->
             if (dy > threshold) {
-                root.animate().translationY(root.height.toFloat())
-                    .alpha(0f).setDuration(160L).start()
                 dismissByDrag = true
+                root.translationY = 0f
+                root.alpha = 1f
                 finish()
             } else {
                 root.animate().translationY(0f).alpha(1f)
@@ -678,7 +755,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
                 // Cross-fade + slight zoom so a track change feels like a transition.
                 art.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(110L).start()
                 art.postDelayed({
+                    if (isFinishing || key != lastTrackKey) return@postDelayed
                     art.setImageBitmap(bitmap)
+                    releasePostponedEnterTransition()
                     art.animate().alpha(if (bitmap == null) 0f else 1f)
                         .scaleX(1f).scaleY(1f).setDuration(240L).start()
                 }, 90L)
@@ -802,6 +881,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     override fun onDestroy() {
         // Stop the endless animations so a closed screen is not redrawn forever.
         Motion.stop(artFrame)
+        transitionHandler.removeCallbacks(enterTransitionTimeout)
         super.onDestroy()
         player.removeListener(this)
     }
@@ -814,17 +894,17 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
      * screen was reached by swiping, not by a tap on the cover.
      */
     override fun finish() {
+        // Framework shared-element return handles back, collapse-button and drag close.
         super.finish()
-        // A downward drag closed the sheet, so it should leave downwards too, whether
-        // it was opened by a swipe or by tapping the cover.
-        if (openedBySwipe || dismissByDrag) {
-            overridePendingTransition(R.anim.stay_put, R.anim.slide_down_out)
-        }
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
     companion object {
+        private const val OPEN_TRANSITION_MS = 350L
+        private const val CLOSE_TRANSITION_MS = 280L
+        private const val ENTER_ART_TIMEOUT_MS = 500L
+
         /** Set when the screen is opened by swiping the mini player up. */
         const val EXTRA_SWIPED = "swiped"
 
