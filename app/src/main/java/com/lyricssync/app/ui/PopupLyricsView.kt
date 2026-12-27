@@ -709,11 +709,11 @@ class PopupLyricsView @JvmOverloads constructor(
         row.layout.draw(canvas)
         if (wordByWord && progress > 0f) {
             val width = row.visualRight - row.visualLeft
-            val cut = if (row.direction == Layout.DIRECTION_RIGHT_TO_LEFT) {
+            val cut = if (row.direction == Layout.DIR_RIGHT_TO_LEFT) {
                 row.visualRight - width * progress
             } else row.visualLeft + width * progress
             canvas.save()
-            if (row.direction == Layout.DIRECTION_RIGHT_TO_LEFT) {
+            if (row.direction == Layout.DIR_RIGHT_TO_LEFT) {
                 canvas.clipRect(cut, 0f, row.visualRight + 1f, row.layout.height.toFloat())
             } else {
                 canvas.clipRect(row.visualLeft, 0f, cut, row.layout.height.toFloat())
@@ -748,11 +748,11 @@ class PopupLyricsView @JvmOverloads constructor(
 
         if (wordByWord && progress > 0f) {
             val width = word.layoutRight - word.layoutLeft
-            val cut = if (word.direction == Layout.DIRECTION_RIGHT_TO_LEFT) {
+            val cut = if (word.direction == Layout.DIR_RIGHT_TO_LEFT) {
                 word.layoutRight - width * progress
             } else word.layoutLeft + width * progress
             canvas.save()
-            if (word.direction == Layout.DIRECTION_RIGHT_TO_LEFT) {
+            if (word.direction == Layout.DIR_RIGHT_TO_LEFT) {
                 canvas.clipRect(cut, 0f, word.layoutRight + 1f, word.layout.height.toFloat())
             } else {
                 canvas.clipRect(word.layoutLeft, 0f, cut, word.layout.height.toFloat())
@@ -934,7 +934,7 @@ class PopupLyricsView @JvmOverloads constructor(
                 // Ellipsize once here, never in onDraw. This also handles one very
                 // long unbroken word without allowing it to spill off the card.
                 val fitted = TextUtils.ellipsize(
-                    rawRow, paint, available, TextUtils.TruncateAt.END, true
+                    rawRow, paint, available, TextUtils.TruncateAt.END
                 ).toString().trim()
                 if (fitted.isNotEmpty()) {
                     val rowLayout = makeLayout(fitted, paint, available, 1, true)
@@ -990,7 +990,7 @@ class PopupLyricsView @JvmOverloads constructor(
                                     layoutLeft,
                                     layoutRight,
                                     wordLayout.getLineBaseline(0).toFloat(),
-                                    wordLayout.getLineDirection(0),
+                                    wordLayout.getParagraphDirection(0),
                                     token.width.coerceAtLeast(1f),
                                     token.width.coerceAtLeast(1f)
                                 )
@@ -1012,7 +1012,7 @@ class PopupLyricsView @JvmOverloads constructor(
                             rowLayout,
                             paint,
                             words.toTypedArray(),
-                            rowLayout.getLineDirection(0),
+                            rowLayout.getParagraphDirection(0),
                             visualLeft,
                             visualRight,
                             rowLayout.getLineBaseline(0).toFloat(),
@@ -1112,7 +1112,7 @@ class PopupLyricsView @JvmOverloads constructor(
                 text, 0, text.length, paint, width.toInt().coerceAtLeast(1)
             )
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setTextDirection(TextDirectionHeuristics.FIRST_STRONG_LTR)
+                .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
                 .setLineSpacing(0f, 1f)
                 .setIncludePad(false)
                 .setMaxLines(maxRows)
