@@ -173,6 +173,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
         menuRows = cardRoot.findViewById(R.id.popupMenuRows)
         linesView.wordByWord = prefs.lyricWordByWord
         linesView.scale = prefs.lyricScale
+        linesView.setPlaying(player.isPlaying)
         startEnergyEngine()
         cardRoot.findViewById<ImageButton>(R.id.popupClose).setOnClickListener { closeWithAnimation() }
         cardRoot.findViewById<ImageButton>(R.id.popupAdd).setOnClickListener { refreshLyrics(manual = true) }
@@ -427,6 +428,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
             refreshLyrics()
         }
         if (track == null) {
+            linesView.setPlaying(false)
             linesView.setContent(emptyList(), -1)
             linesView.setBadge("")
             linesView.setProgress(0f)
@@ -437,6 +439,8 @@ class LyricPopupService : Service(), PlayerController.Listener {
             lastPlaying = player.isPlaying
             updateWindowAlpha(animate = true)
         }
+        // The view owns its frame clock; the service only supplies playback state.
+        linesView.setPlaying(player.isPlaying)
         titleView.text = prefs.displayTitle(track.uri, track.title)
         artistView.text = prefs.displayArtist(track.uri, track.subtitle)
         // The song changed: the card's accent comes from the new cover, and the

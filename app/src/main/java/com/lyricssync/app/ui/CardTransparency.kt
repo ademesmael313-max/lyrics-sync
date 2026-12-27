@@ -8,6 +8,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.view.View
@@ -160,10 +161,47 @@ class CardScrim : Drawable() {
     private val radial = Paint(Paint.ANTI_ALIAS_FLAG)
     private var alpha = 104
     private var centreFraction = 0.5f
+    private var plateShader: LinearGradient? = null
+    private var radialShader: RadialGradient? = null
+    private var plateTop = 0f
+    private var plateBottom = 0f
 
     fun setCentre(fraction: Float) {
-        centreFraction = fraction.coerceIn(0f, 1f)
+        val next = fraction.coerceIn(0f, 1f)
+        if (centreFraction == next) return
+        centreFraction = next
+        rebuildShaders()
         invalidateSelf()
+    }
+
+    override fun onBoundsChange(bounds: Rect) {
+        super.onBoundsChange(bounds)
+        rebuildShaders()
+    }
+
+    /** Gradients are expensive to create, so only geometry/style changes rebuild them. */
+    private fun rebuildShaders() {
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w <= 0f || h <= 0f || alpha <= 0) {
+            plateShader = null
+            radialShader = null
+            return
+        }
+        plateTop = bounds.top + h * (centreFraction - 0.46f).coerceIn(0f, 0.54f)
+        plateBottom = (plateTop + h * 0.92f).coerceAtMost(bounds.bottom.toFloat())
+        val solid = (alpha shl 24) or 0x000000
+        plateShader = LinearGradient(
+            bounds.left.toFloat(), plateTop, bounds.left.toFloat(), plateBottom,
+            intArrayOf(Color.TRANSPARENT, solid, solid, Color.TRANSPARENT),
+            floatArrayOf(0f, 0.24f, 0.76f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        radialShader = RadialGradient(
+            bounds.left + w / 2f, bounds.top + h * centreFraction, w * 0.8f,
+            intArrayOf(solid, Color.TRANSPARENT),
+            null, Shader.TileMode.CLAMP
+        )
     }
 
     override fun draw(canvas: Canvas) {
@@ -171,22 +209,9 @@ class CardScrim : Drawable() {
         val w = bounds.width().toFloat()
         val h = bounds.height().toFloat()
         if (w <= 0f || h <= 0f) return
-        val plateTop = bounds.top + h * (centreFraction - 0.46f).coerceIn(0f, 0.54f)
-        val plateBottom = (plateTop + h * 0.92f).coerceAtMost(bounds.bottom.toFloat())
-        val solid = (alpha shl 24) or 0x000000
-        plate.shader = LinearGradient(
-            0f, plateTop, 0f, plateBottom,
-            intArrayOf(Color.TRANSPARENT, solid, solid, Color.TRANSPARENT),
-            floatArrayOf(0f, 0.24f, 0.76f, 1f),
-            Shader.TileMode.CLAMP
-        )
+        plate.shader = plateShader
+        radial.shader = radialShader
         canvas.drawRect(bounds.left.toFloat(), plateTop, bounds.right.toFloat(), plateBottom, plate)
-
-        radial.shader = RadialGradient(
-            w / 2f, bounds.top + h * centreFraction, w * 0.8f,
-            intArrayOf((alpha shl 24) or 0x000000, Color.TRANSPARENT),
-            null, Shader.TileMode.CLAMP
-        )
         canvas.drawRect(
             bounds.left.toFloat(), bounds.top.toFloat(),
             bounds.right.toFloat(), bounds.bottom.toFloat(), radial
@@ -194,12 +219,18 @@ class CardScrim : Drawable() {
     }
 
     fun setScrimAlpha(value: Int) {
-        alpha = value.coerceIn(0, 255)
+        val next = value.coerceIn(0, 255)
+        if (alpha == next) return
+        alpha = next
+        rebuildShaders()
         invalidateSelf()
     }
 
     override fun setAlpha(a: Int) {
-        alpha = a.coerceIn(0, 255)
+        val next = a.coerceIn(0, 255)
+        if (alpha == next) return
+        alpha = next
+        rebuildShaders()
         invalidateSelf()
     }
 

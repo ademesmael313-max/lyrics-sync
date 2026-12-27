@@ -461,6 +461,48 @@ object WordTiming {
     }
 
     /**
+     * Spreads words across [startMs]..[endMs] using their rendered widths.
+     *
+     * LRC files do not contain word timestamps. The floating card uses this when
+     * it has measured each word with its actual paint; a wide word consequently
+     * gets a wider time window than a short word. The width array must contain one
+     * entry per whitespace-separated word. Invalid or mismatched widths fall back
+     * to the original equal-word behavior rather than producing bad timestamps.
+     */
+    fun wordsByWidth(text: String, startMs: Long, endMs: Long, widths: FloatArray): List<Word> {
+        val clean = text.trim().replace(Regex("""\s+"""), " ")
+        val parts = clean.split(' ').filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return emptyList()
+        if (widths.size != parts.size) return words(clean, startMs, endMs)
+
+        val safeWidths = FloatArray(parts.size) { index ->
+            val width = widths[index]
+            if (width > 0f && !width.isNaN() && !width.isInfinite()) width else 1f
+        }
+        var total = 0.0
+        for (width in safeWidths) total += width.toDouble()
+        if (total <= 0.0) total = parts.size.toDouble()
+
+        val span = (endMs - startMs).coerceAtLeast(0L)
+        val finalEnd = if (endMs >= startMs) endMs else startMs
+        var elapsed = 0.0
+        return parts.mapIndexed { index, word ->
+            val from = if (index == 0) {
+                startMs
+            } else {
+                startMs + (span * elapsed / total).toLong()
+            }
+            elapsed += safeWidths[index].toDouble()
+            val to = if (index == parts.lastIndex) {
+                finalEnd
+            } else {
+                startMs + (span * elapsed / total).toLong()
+            }
+            Word(word, from, to)
+        }
+    }
+
+    /**
      * Fraction (0..1) of the line that has been sung at [positionMs]. Used to
      * draw the sung part of the active line in the accent colour.
      */
