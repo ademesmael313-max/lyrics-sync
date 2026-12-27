@@ -104,6 +104,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     /** Set by a swipe-down; cleared on the next track so the bar is recoverable. */
     private var miniDismissed = false
+    private var startupPlayerOpened = false
     private lateinit var miniArt: ImageView
 
     private var tracks: List<Track> = emptyList()
@@ -154,7 +155,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         Theme.apply(this)
         Theme.watch(this)
         restoreQueue()
-        refreshLibrary(rescan = tracks.isEmpty(), firstRun = true)
+        refreshLibrary(rescan = tracks.isEmpty(), firstRun = true) {
+            openStartupPlayerIfReady()
+        }
         selectTab(Tab.SONGS)
         renderMiniPlayer()
         askNotificationPermission()
@@ -622,7 +625,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         if (requestCode == REQ_MEDIA) {
             val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
             if (granted) {
-                refreshLibrary(rescan = true)
+                refreshLibrary(rescan = true) { openStartupPlayerIfReady() }
                 restoreQueue()
             } else if (PermissionSheet.isPermanentDenial(this, media.requiredPermission())) {
                 // Two refusals and Android stops asking. The old code showed the same
@@ -1539,8 +1542,22 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             .start()
     }
 
-    private fun openNowPlaying(swiped: Boolean = false) {
-        if (player.current() == null && tracks.isNotEmpty()) {
+    private fun openStartupPlayerIfReady() {
+        if (startupPlayerOpened || isFinishing || !media.hasPermission()) return
+        if (loadingLibrary) {
+            host.postDelayed({ openStartupPlayerIfReady() }, 100L)
+            return
+        }
+        startupPlayerOpened = true
+        // Open the Play screen on launch without unexpectedly starting audio.
+        openNowPlaying(startPlaybackIfNeeded = false)
+    }
+
+    private fun openNowPlaying(
+        swiped: Boolean = false,
+        startPlaybackIfNeeded: Boolean = true
+    ) {
+        if (startPlaybackIfNeeded && player.current() == null && tracks.isNotEmpty()) {
             player.playFromStartNext()
             player.play(tracks, 0, "Songs")
         }
