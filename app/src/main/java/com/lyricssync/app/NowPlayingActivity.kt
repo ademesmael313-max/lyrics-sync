@@ -575,12 +575,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         render(forceArt = true)
     }
 
-    /** Small inline volume slider, muted/restored with a tap on the icon. */
-    /**
-     * Volume control: a glass card with a vertical filling column instead of the
-     * stock AlertDialog + SeekBar it used to be. The fill, the counting read-out,
-     * the mute pop and the settle on release all live in [VolumeSheet].
-     */
+    /** Opens the compact horizontal player-volume sheet from the volume shortcut. */
     private fun showVolume() {
         com.lyricssync.app.ui.VolumeSheet.show(
             this,
