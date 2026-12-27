@@ -33,6 +33,7 @@
 
             <ImageView
                 android:id="@+id/miniArt"
+                android:transitionName="player_album_art"
                 android:layout_width="46dp"
                 android:layout_height="46dp"
                 android:scaleType="centerCrop"

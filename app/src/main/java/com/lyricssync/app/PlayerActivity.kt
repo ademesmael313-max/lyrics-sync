@@ -104,6 +104,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     /** Set by a swipe-down; cleared on the next track so the bar is recoverable. */
     private var miniDismissed = false
+    private var nowPlayingLaunchPending = false
     private var startupPlayerOpened = false
     private lateinit var miniArt: ImageView
 
@@ -182,6 +183,14 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         miniPlay = findViewById(R.id.miniPlay)
         miniProgress = findViewById(R.id.miniProgress)
         miniArt = findViewById(R.id.miniArt)
+        miniArt.setTag(R.id.album_art_corner_radius, 6f * resources.displayMetrics.density)
+        miniArt.clipToOutline = true
+        miniArt.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height,
+                    (view.getTag(R.id.album_art_corner_radius) as Float))
+            }
+        }
 
         findViewById<ImageButton>(R.id.btnSearch).setOnClickListener {
             startActivity(Intent(this, SearchActivity::class.java))
@@ -1501,12 +1510,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 dy < -upThreshold -> {
                     // Expand: launch first, then settle the card behind the new
                     // screen so it does not jump back into place.
-                    miniPlayer.animate().translationY(0f).setDuration(90L).start()
-                    openNowPlaying(swiped = true)
-                    overridePendingTransition(R.anim.slide_up_in, R.anim.stay_put)
+                    miniPlayer.animate().cancel()
+                    miniPlayer.translationY = 0f
                     miniPlayer.alpha = 1f
                     miniPlayer.scaleX = 1f
                     miniPlayer.scaleY = 1f
+                    openNowPlaying(swiped = true)
                 }
                 dy > downThreshold -> dismissMiniPlayer()
                 else -> {
@@ -1557,14 +1566,26 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         swiped: Boolean = false,
         startPlaybackIfNeeded: Boolean = true
     ) {
+        if (nowPlayingLaunchPending) return
+        nowPlayingLaunchPending = true
         if (startPlaybackIfNeeded && player.current() == null && tracks.isNotEmpty()) {
             player.playFromStartNext()
             player.play(tracks, 0, "Songs")
         }
-        startActivity(
-            Intent(this, NowPlayingActivity::class.java)
-                .putExtra(NowPlayingActivity.EXTRA_SWIPED, swiped)
-        )
+        val intent = Intent(this, NowPlayingActivity::class.java)
+            .putExtra(NowPlayingActivity.EXTRA_SWIPED, swiped)
+        if (android.provider.Settings.Global.getFloat(
+                contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+            ) == 0f || android.provider.Settings.Global.getFloat(
+                contentResolver, android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE, 1f
+            ) == 0f || miniArt.drawable == null || miniArt.alpha <= 0f) {
+            startActivity(intent)
+        } else {
+            val options = android.app.ActivityOptions.makeSceneTransitionAnimation(
+                this, miniArt, "player_album_art"
+            )
+            startActivity(intent, options.toBundle())
+        }
     }
 
     private fun ensureService() {
@@ -1968,6 +1989,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     override fun onResume() {
         super.onResume()
+        nowPlayingLaunchPending = false
         colors = Theme.colors(this)
         Theme.apply(this)
         renderMiniPlayer()

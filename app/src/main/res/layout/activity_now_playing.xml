@@ -137,6 +137,7 @@
 
                 <ImageView
                     android:id="@+id/npArt"
+                    android:transitionName="player_album_art"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:background="@drawable/bg_art_placeholder"
