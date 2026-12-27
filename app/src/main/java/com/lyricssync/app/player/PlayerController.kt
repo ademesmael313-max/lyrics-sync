@@ -6,8 +6,10 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import com.lyricssync.app.lrc.LyricLine
 import com.lyricssync.app.media.ReplayGain
 import com.lyricssync.app.media.ReplayGainIndex
 import com.lyricssync.app.media.Track
@@ -30,6 +32,12 @@ class PlayerController(private val context: Context) {
 
         /** A new audio session exists (track change); effects must re-attach. */
         fun onAudioSession(sessionId: Int) {}
+
+        /** The armed state, active range, repeat count or temporary speed changed. */
+        fun onLoopChanged() {}
+
+        /** The player requested a new pass through the active range. */
+        fun onLoopRestarted() {}
     }
 
     /** Where you were in each song, so a long album is resumable. */
@@ -55,6 +63,17 @@ class PlayerController(private val context: Context) {
     private val handlers = ArrayList<Listener>()
     private val main = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
+
+    /** The process-wide line-loop state. It has no dependency on an activity or view. */
+    private val lineLoop = LineLoop()
+    private var loopSeekPending = false
+    private var loopSeekTargetMs = 0L
+    private var loopSeekRequestedMs = 0L
+    private var loopSeekStartedAt = 0L
+    private var loopSeekGeneration = 0L
+    private var loopPlayAfterSeek = false
+    private var loopStartSeekSettled = false
+    private var loopRestartNotBefore = 0L
 
     /**
      * The *incoming* player during a crossfade. A crossfade needs two decoders, and
@@ -160,6 +179,111 @@ class PlayerController(private val context: Context) {
 
     fun removeListener(listener: Listener) {
         handlers -= listener
+    }
+
+    // -------------------------------------------------------------- line loop
+
+    val loopMode: Boolean get() = lineLoop.modeEnabled
+    val loopRange: LineLoop.Range? get() = lineLoop.range
+    val loopRepeatCount: Int get() = lineLoop.repeatCount
+    val loopSpeed: Float get() = lineLoop.temporarySpeed
+    val isLoopActive: Boolean get() = lineLoop.range != null
+
+    /** Keeps the player's timing data current while the lyric screen is open or reopened. */
+    fun setLoopLyrics(lines: List<LyricLine>, offsetMs: Long, durationMs: Long) {
+        val hadRange = lineLoop.range != null
+        val update = lineLoop.updateLyrics(lines, offsetMs, durationMs)
+        if (!hadRange) return
+        if (update.ended) {
+            cancelLoopSeek()
+            applyLoopSpeed()
+            notifyLoopChanged()
+            return
+        }
+        if (update.rangeChanged) {
+            val active = lineLoop.range
+            // An offset correction moves the audio boundaries with the words. If
+            // the playhead is no longer in the corrected range, move it to the new
+            // lead-in instead of leaving a loop which can never restart correctly.
+            if (active != null && !active.contains(positionMs, durationMs)) {
+                requestLoopSeek(active.startMs)
+            }
+            notifyLoopChanged()
+        }
+    }
+
+    fun setLoopDuration(durationMs: Long) {
+        val hadRange = lineLoop.range != null
+        val update = lineLoop.updateDuration(durationMs)
+        if (!hadRange || !update.rangeChanged && !update.ended) return
+        if (update.ended) {
+            cancelLoopSeek()
+            applyLoopSpeed()
+        } else {
+            val active = lineLoop.range
+            if (active != null && !active.contains(positionMs, durationMs)) {
+                requestLoopSeek(active.startMs)
+            }
+        }
+        notifyLoopChanged()
+    }
+
+    fun toggleLoopMode(): Boolean {
+        val hadRange = lineLoop.range != null
+        val enabled = lineLoop.toggleMode()
+        if (!enabled && hadRange) {
+            cancelLoopSeek()
+            applyLoopSpeed()
+        }
+        notifyLoopChanged()
+        return enabled
+    }
+
+    /** Called by the lyric view only when loop mode is armed. */
+    fun selectLoopLine(index: Int): LineLoop.Tap {
+        if (crossfading) {
+            // Overlap has already moved the queue to the incoming track. Finish
+            // that hand-over before interpreting lyric timestamps; seeking the
+            // outgoing player with incoming lyrics would loop the wrong audio.
+            endCrossfade(complete = true)
+        }
+        releaseIncoming()
+        val normal = if (lineLoop.range == null) speedLevel else lineLoop.normalSpeed
+        val tap = lineLoop.selectLine(index, normal)
+        when (tap.result) {
+            LineLoop.TapResult.STARTED, LineLoop.TapResult.EXTENDED -> {
+                val active = tap.range ?: return tap
+                // A loop must never hand over to another song or leave a preload
+                // decoder running beside the looping player.
+                releaseIncoming()
+                requestLoopSeek(active.startMs)
+                applyLoopSpeed()
+                if (isPlaying) startLoopTicker()
+                notifyLoopChanged()
+            }
+            LineLoop.TapResult.ENDED -> {
+                cancelLoopSeek()
+                applyLoopSpeed()
+                notifyLoopChanged()
+            }
+            LineLoop.TapResult.IGNORED -> Unit
+        }
+        return tap
+    }
+
+    /** Close button / explicit end. Loop mode stays armed for another selection. */
+    fun endLoop() {
+        if (!lineLoop.endRange()) return
+        cancelLoopSeek()
+        applyLoopSpeed()
+        notifyLoopChanged()
+    }
+
+    fun setLoopSpeed(speed: Float): Boolean {
+        if (!lineLoop.setTemporarySpeed(speed)) return false
+        applyLoopSpeed()
+        notifyLoopChanged()
+        return true
     }
 
     // ------------------------------------------------------------------ queue
@@ -278,6 +402,9 @@ class PlayerController(private val context: Context) {
 
     fun resume() {
         val track = current() ?: return
+        // A paused device may have been stopped on the nearby frame before a
+        // requested lead-in. Allow one fresh start seek on this resume.
+        loopStartSeekSettled = false
         if (virtualMode) {
             virtualStartedAt = System.currentTimeMillis() - virtualPosition
             isPlaying = true
@@ -292,7 +419,7 @@ class PlayerController(private val context: Context) {
             return
         }
         runCatching {
-            if (mp.currentPosition >= mp.duration - 300) mp.seekTo(0)
+            if (lineLoop.range == null && mp.currentPosition >= mp.duration - 300) seekMediaPlayer(mp, 0L)
             mp.start()
         }
         isPlaying = true
@@ -312,6 +439,7 @@ class PlayerController(private val context: Context) {
             runCatching { player?.pause() }
         }
         isPlaying = false
+        loopPlayAfterSeek = false
         stopTicker()
         abandonFocus()
         notifyState()
@@ -320,6 +448,9 @@ class PlayerController(private val context: Context) {
 
     fun stop() {
         stopTicker()
+        if (lineLoop.range != null) endLoop()
+        cancelLoopSeek()
+        loopPlayAfterSeek = false
         if (crossfading) endCrossfade(complete = false)
         releaseIncoming()
         isPlaying = false
@@ -331,13 +462,31 @@ class PlayerController(private val context: Context) {
     }
 
     fun seekTo(ms: Long) {
+        val duration = durationMs
+        val target = ms.coerceIn(0L, duration.coerceAtLeast(0L))
+        val active = lineLoop.range
+        val loopTargetedSeek = active?.contains(target, duration) == true
+        if (active != null && !loopTargetedSeek) {
+            // A user seek outside the range ends the range, not the armed mode.
+            endLoop()
+        }
         // Seeking out of the fade window means the user does not want the hand-over.
         if (crossfading) endCrossfade(complete = false)
         if (virtualMode) {
-            virtualPosition = ms.coerceIn(0L, virtualDuration)
-            virtualStartedAt = System.currentTimeMillis() - virtualPosition
+            if (!loopTargetedSeek) {
+                virtualPosition = target.coerceIn(0L, virtualDuration)
+                virtualStartedAt = System.currentTimeMillis() - virtualPosition
+            } else {
+                // Use the same coalesced path as a loop restart. In particular, do
+                // not issue a second direct seek while the first one is in flight.
+                requestLoopSeek(target)
+            }
         } else {
-            runCatching { player?.seekTo(ms.coerceIn(0L, durationMs).toInt()) }
+            runCatching {
+                val mp = player ?: return@runCatching
+                if (loopTargetedSeek) requestLoopSeek(target)
+                else seekMediaPlayer(mp, target)
+            }
         }
         notifyProgress()
     }
@@ -360,7 +509,7 @@ class PlayerController(private val context: Context) {
         val saved = resumePoints.position(track.uri)
         val duration = runCatching { mp.duration.toLong() }.getOrDefault(0L)
         if (!ResumePoints.isWorthResuming(saved, duration)) return
-        runCatching { mp.seekTo(saved.toInt()) }
+        runCatching { seekMediaPlayer(mp, saved) }
     }
 
     /**
@@ -392,6 +541,8 @@ class PlayerController(private val context: Context) {
 
     /** Switches to a clock-driven song (no audio file), used by the lyric sync screen. */
     fun useVirtualClock(durationMs: Long, startAt: Long = 0L) {
+        if (lineLoop.range != null) endLoop()
+        cancelLoopSeek()
         releasePlayer()
         virtualMode = true
         virtualDuration = durationMs.coerceAtLeast(30_000L)
@@ -437,7 +588,15 @@ class PlayerController(private val context: Context) {
      * [loadCurrent] does below — MediaPlayer drops it on every new data source.
      */
     fun setSpeed(speed: Float) {
-        speedLevel = speed.coerceIn(0.5f, 2f)
+        val normalized = speed.coerceIn(0.5f, 2f)
+        if (lineLoop.range != null) {
+            // Settings may be changed while a loop is open. Remember the new
+            // normal speed, but do not overwrite the temporary loop choice.
+            lineLoop.setNormalSpeed(normalized)
+            return
+        }
+        speedLevel = normalized
+        lineLoop.setNormalSpeed(normalized)
         applySpeed()
     }
 
@@ -494,6 +653,7 @@ class PlayerController(private val context: Context) {
 
     fun release() {
         stopTicker()
+        endLoopForTrackChange()
         abandonFocus()
         if (crossfading) endCrossfade(complete = false)
         releaseIncoming()
@@ -542,6 +702,7 @@ class PlayerController(private val context: Context) {
             notifyTrack()
             return
         }
+        endLoopForTrackChange()
         releasePlayer()
         audioSessionId = 0
         val mp = prepareFor(track) { onCompleted() }
@@ -593,6 +754,12 @@ class PlayerController(private val context: Context) {
     var onTrackFinished: (() -> Unit)? = null
 
     private fun onCompleted() {
+        if (lineLoop.range != null) {
+            // The final selected line ends at the song boundary, but an active
+            // loop must start another pass rather than advance the queue.
+            restartLoop(fromCompletion = true)
+            return
+        }
         onTrackFinished?.invoke()
         // A song-count sleep timer that expires on this track must not be undone
         // by the automatic advance to the next song.
@@ -610,9 +777,10 @@ class PlayerController(private val context: Context) {
     }
 
     private fun stopAtEnd() {
+        if (lineLoop.range != null) endLoop()
         isPlaying = false
         stopTicker()
-        runCatching { player?.seekTo(0) }
+        runCatching { player?.let { seekMediaPlayer(it, 0L) } }
         virtualPosition = 0L
         notifyState()
         notifyProgress()
@@ -638,9 +806,204 @@ class PlayerController(private val context: Context) {
     private fun startTicker() {
         main.removeCallbacks(ticker)
         main.post(ticker)
+        startLoopTicker()
     }
 
-    private fun stopTicker() = main.removeCallbacks(ticker)
+    private fun stopTicker() {
+        main.removeCallbacks(ticker)
+        main.removeCallbacks(loopTicker)
+    }
+
+    // A 250 ms progress ticker is too coarse for a 300 ms lead-in or a short
+    // lyric. This separate ticker checks playback without publishing 40 UI
+    // updates per second; the ordinary ticker still drives the screen and service.
+    private val loopTicker = object : Runnable {
+        override fun run() {
+            if (!isPlaying || lineLoop.range == null) return
+            checkLoopPosition()
+            if (isPlaying && lineLoop.range != null) main.postDelayed(this, LOOP_TICK_MS)
+        }
+    }
+
+    private fun startLoopTicker() {
+        main.removeCallbacks(loopTicker)
+        if (isPlaying && lineLoop.range != null) main.post(loopTicker)
+    }
+
+    private fun checkLoopPosition() {
+        val active = lineLoop.range ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (loopSeekPending) {
+            if (now - loopSeekStartedAt < LOOP_SEEK_TIMEOUT_MS) return
+            // Some devices drop a seek-complete callback. Invalidate that request
+            // and retry after a short cooldown rather than seeking on every tick.
+            loopSeekPending = false
+            loopSeekGeneration++
+            loopPlayAfterSeek = false
+            loopRestartNotBefore = now + LOOP_RETRY_MS
+            return
+        }
+        if (now < loopRestartNotBefore) return
+        when (lineLoop.tick(positionMs, durationMs)) {
+            LineLoop.TickResult.RESTART -> {
+                loopStartSeekSettled = false
+                restartLoop()
+            }
+            LineLoop.TickResult.SEEK_START -> {
+                // SEEK_CLOSEST can land a frame before the requested start. Once
+                // that seek has settled, let playback cross the boundary naturally
+                // instead of seeking the same target on every 25 ms tick.
+                if (!loopStartSeekSettled) requestLoopSeek(active.startMs)
+            }
+            LineLoop.TickResult.NONE -> loopStartSeekSettled = false
+        }
+    }
+
+    private fun restartLoop(fromCompletion: Boolean = false) {
+        val active = lineLoop.range ?: return
+        // A completion can arrive while the initial or a user seek is still in
+        // flight. Keep that request, but replace its target with the loop start
+        // and remember that playback must resume after the latest seek completes.
+        if (loopSeekPending && !fromCompletion) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!fromCompletion && now < loopRestartNotBefore) return
+        if (!virtualMode && player == null) return
+
+        if (fromCompletion) {
+            // MediaPlayer is paused by its completion callback. Mark the request
+            // so the seek-complete callback can start it again.
+            isPlaying = true
+            loopPlayAfterSeek = true
+        }
+        lineLoop.restarted()
+        requestLoopSeek(active.startMs, playAfterSeek = fromCompletion)
+        notifyLoopRestarted()
+        if (fromCompletion) {
+            requestFocus()
+            startTicker()
+            notifyState()
+        }
+        notifyProgress()
+    }
+
+    /**
+     * Requests one loop seek. If another seek is already in flight, only the
+     * latest target is retained; its completion callback issues that target once.
+     */
+    private fun requestLoopSeek(targetMs: Long, playAfterSeek: Boolean = false) {
+        if (lineLoop.range == null) return
+        loopStartSeekSettled = false
+        if (!loopSeekPending) loopPlayAfterSeek = playAfterSeek
+        else if (playAfterSeek) loopPlayAfterSeek = true
+        loopSeekTargetMs = targetMs.coerceAtLeast(0L)
+
+        if (virtualMode) {
+            loopSeekGeneration++
+            loopSeekPending = false
+            loopSeekRequestedMs = loopSeekTargetMs
+            loopPlayAfterSeek = false
+            virtualPosition = loopSeekTargetMs.coerceIn(0L, virtualDuration)
+            virtualStartedAt = System.currentTimeMillis() - virtualPosition
+            notifyProgress()
+            return
+        }
+        val mp = player
+        if (mp == null) {
+            loopRestartNotBefore = android.os.SystemClock.elapsedRealtime() + LOOP_RETRY_MS
+            return
+        }
+        if (loopSeekPending) return
+        issueLoopSeek(mp, loopSeekTargetMs)
+    }
+
+    private fun seekMediaPlayer(mp: MediaPlayer, targetMs: Long, accurate: Boolean = false) {
+        // Ordinary transport seeks keep their original behavior. Only loop
+        // seeks opt into the accurate API 26+ closest-frame mode.
+        if (accurate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            mp.seekTo(targetMs, MediaPlayer.SEEK_CLOSEST)
+        } else {
+            mp.seekTo(targetMs.toInt())
+        }
+    }
+
+    private fun issueLoopSeek(mp: MediaPlayer, targetMs: Long) {
+        val generation = ++loopSeekGeneration
+        loopSeekPending = true
+        loopSeekRequestedMs = targetMs
+        loopSeekStartedAt = android.os.SystemClock.elapsedRealtime()
+        runCatching {
+            mp.setOnSeekCompleteListener {
+                if (generation == loopSeekGeneration && mp === player) {
+                    onLoopSeekComplete(mp, generation)
+                }
+            }
+            // CLOSEST, rather than CLOSEST_SYNC, is the accurate API 26+
+            // seek mode needed for the 300 ms pre-line boundary.
+            seekMediaPlayer(mp, targetMs, accurate = true)
+        }.onFailure {
+            if (generation == loopSeekGeneration) {
+                loopSeekPending = false
+                loopPlayAfterSeek = false
+                loopRestartNotBefore = android.os.SystemClock.elapsedRealtime() + LOOP_RETRY_MS
+            }
+        }
+    }
+
+    private fun onLoopSeekComplete(mp: MediaPlayer, generation: Long) {
+        if (generation != loopSeekGeneration || mp !== player) return
+        if (loopSeekRequestedMs != loopSeekTargetMs) {
+            // A fast second line tap changed the range while this seek was in
+            // flight. Issue only the newest target, then settle.
+            issueLoopSeek(mp, loopSeekTargetMs)
+            return
+        }
+        loopSeekPending = false
+        loopStartSeekSettled = lineLoop.range?.startMs == loopSeekRequestedMs
+        loopRestartNotBefore = android.os.SystemClock.elapsedRealtime() + LOOP_SETTLE_MS
+        val playAfterSeek = loopPlayAfterSeek
+        loopPlayAfterSeek = false
+        if (playAfterSeek && isPlaying) {
+            runCatching { mp.start() }
+            requestFocus()
+            startTicker()
+            notifyState()
+        }
+        notifyProgress()
+    }
+
+    private fun cancelLoopSeek() {
+        loopSeekGeneration++
+        loopSeekPending = false
+        loopSeekTargetMs = 0L
+        loopSeekRequestedMs = 0L
+        loopPlayAfterSeek = false
+        loopStartSeekSettled = false
+    }
+
+    private fun applyLoopSpeed() {
+        speedLevel = if (lineLoop.range != null) lineLoop.temporarySpeed else lineLoop.normalSpeed
+        applySpeed()
+    }
+
+    /** A new audio session always ends the old range; the mode remains armed. */
+    private fun endLoopForTrackChange() {
+        val hadRange = lineLoop.range != null
+        if (hadRange) {
+            lineLoop.endRange()
+            applyLoopSpeed()
+        }
+        cancelLoopSeek()
+        if (hadRange) notifyLoopChanged()
+    }
+
+    private fun notifyLoopChanged() = handlers.toList().forEach {
+        runCatching { it.onLoopChanged() }
+    }
+
+    private fun notifyLoopRestarted() {
+        handlers.toList().forEach { runCatching { it.onLoopRestarted() } }
+        notifyLoopChanged()
+    }
 
     // ------------------------------------------------------------- crossfade
 
@@ -652,6 +1015,10 @@ class PlayerController(private val context: Context) {
      * the ticker body so the (long) explanation lives with the code it explains.
      */
     private fun crossfadeTick() {
+        if (lineLoop.range != null) {
+            if (crossfading || incoming != null) endCrossfade(complete = false)
+            return
+        }
         val mode = crossfadeMode
         if (mode == Crossfade.Mode.OFF) {
             if (crossfading) endCrossfade(complete = true)
@@ -707,6 +1074,7 @@ class PlayerController(private val context: Context) {
             return
         }
         val track = incomingTrack ?: return
+        endLoopForTrackChange()
         if (!queue.moveTo(nextIndex)) return
         crossfadeStartedAt = android.os.SystemClock.elapsedRealtime()
         crossfadeLengthMs = length
@@ -736,6 +1104,7 @@ class PlayerController(private val context: Context) {
                 main.postDelayed({ runCatching { applyGain(mp, gain) } }, index * 30L)
             }
         }
+        endLoopForTrackChange()
         if (!queue.moveTo(nextIndex)) return
         loadCurrent(autoPlay = true)
     }
@@ -793,6 +1162,7 @@ class PlayerController(private val context: Context) {
      * tick that needs it instead of waiting for a file open.
      */
     fun preloadNext() {
+        if (lineLoop.range != null) return
         if (crossfadeMode != Crossfade.Mode.OVERLAP) return
         if (incoming != null) return
         val next = queue.upcoming(limit = 1).firstOrNull() ?: return
@@ -899,6 +1269,11 @@ class PlayerController(private val context: Context) {
     private fun notifyProgress() = handlers.toList().forEach { it.onProgress(positionMs, durationMs) }
 
     companion object {
+        private const val LOOP_TICK_MS = 25L
+        private const val LOOP_SEEK_TIMEOUT_MS = 1_000L
+        private const val LOOP_SETTLE_MS = 80L
+        private const val LOOP_RETRY_MS = 100L
+
         /** How often a resume position is written. Once every ten seconds is plenty. */
         private const val RESUME_WRITE_MS = 10_000L
 
