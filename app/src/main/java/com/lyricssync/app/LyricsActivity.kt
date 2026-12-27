@@ -64,6 +64,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     private var lines: List<LyricLine> = emptyList()
     private var activeIndex = -1
     private var scrubbing = false
+    private var loopBarVisible = false
 
     /**
      * Interpolates the 250 ms progress tick into a smooth playhead. The sheet
@@ -101,7 +102,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         Theme.enter(this, findViewById(R.id.syncRootLayout), delayMs = 0L, riseDp = 0f)
         Theme.pressable(findViewById(R.id.btnPlay), 0.9f)
         Theme.pressable(findViewById(R.id.btnLyricOptions), 0.86f)
-        listOf(R.id.btnBack, R.id.btnShuffle, R.id.btnRepeat)
+        listOf(R.id.btnBack, R.id.btnShuffle, R.id.btnRepeat, R.id.loopButton)
             .forEach { Theme.pressable(findViewById(it), 0.86f) }
         // "Float" in the action row and "Floating" inside the timing panel are
         // the same switch, kept as two entry points for the two places a user
@@ -427,6 +428,21 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                 syncView.jumpTo(Lrc.indexAt(lines, timeMs + songOffsetMs))
             }
         }
+        syncView.onLineTapped = tap@{ index ->
+            if (!player.loopMode) return@tap false
+            val result = player.selectLoopLine(index)
+            if (result.result != com.lyricssync.app.player.LineLoop.TapResult.IGNORED) {
+                syncView.clearSelection()
+            }
+            when (result.result) {
+                com.lyricssync.app.player.LineLoop.TapResult.STARTED -> toast("Loop started")
+                com.lyricssync.app.player.LineLoop.TapResult.EXTENDED -> toast("Loop extended")
+                com.lyricssync.app.player.LineLoop.TapResult.ENDED -> toast("Loop ended")
+                com.lyricssync.app.player.LineLoop.TapResult.IGNORED ->
+                    toast("Choose a timed line with words")
+            }
+            true
+        }
         // Long-press now starts a quote selection (1–4 lines) instead of
         // re-stamping: the stamp button covers that job, the card does not.
         syncView.accentColor = Theme.colors(this).accent
@@ -447,7 +463,113 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                 showLineEditor(index)
             }
         }
+        bindLoopControls()
     }
+
+    private fun bindLoopControls() {
+        findViewById<View>(R.id.loopButton).setOnClickListener {
+            val enabled = player.toggleLoopMode()
+            if (!enabled) syncView.clearSelection()
+            toast(if (enabled) "Loop mode on · tap a timed line" else "Loop mode off")
+            renderLoopState(animate = false)
+        }
+        findViewById<View>(R.id.loopClose).setOnClickListener {
+            player.endLoop()
+            toast("Loop ended")
+        }
+        listOf(
+            R.id.loopSpeed05 to 0.5f,
+            R.id.loopSpeed075 to 0.75f,
+            R.id.loopSpeed1 to 1f
+        ).forEach { (id, speed) ->
+            findViewById<View>(id).setOnClickListener { player.setLoopSpeed(speed) }
+        }
+        renderLoopState(animate = false)
+    }
+
+    /** Re-renders player-owned state; no playback decision is made here. */
+    private fun renderLoopState(animate: Boolean = true) {
+        if (!::syncView.isInitialized) return
+        val range = player.loopRange
+        if (range == null) syncView.clearLoopRange()
+        else syncView.setLoopRange(range.firstLine, range.lastLine)
+
+        val button = findViewById<ImageButton>(R.id.loopButton)
+        button.setImageResource(if (player.loopMode) R.drawable.ic_repeat_one else R.drawable.ic_repeat)
+        button.setColorFilter(
+            if (player.loopMode) Theme.colors(this).accent else Theme.colors(this).textSecondary
+        )
+        button.contentDescription = if (player.loopMode) "Line loop mode on" else "Line loop mode off"
+        renderLoopBar(animate)
+        renderLoopSpeedChoices()
+    }
+
+    private fun renderLoopBar(animate: Boolean) {
+        val bar = findViewById<View>(R.id.loopBar) ?: return
+        val range = player.loopRange
+        if (range == null) {
+            loopBarVisible = false
+            bar.animate().cancel()
+            bar.visibility = View.GONE
+            bar.alpha = 1f
+            bar.translationY = 0f
+            return
+        }
+        findViewById<TextView>(R.id.loopRange).text =
+            if (range.firstLine == range.lastLine) "Line ${range.firstLine + 1}"
+            else "Lines ${range.firstLine + 1}–${range.lastLine + 1}"
+        findViewById<TextView>(R.id.loopCount).text = "Repeats ${player.loopRepeatCount}"
+
+        if (!loopBarVisible) {
+            bar.visibility = View.VISIBLE
+            if (animate && systemAnimationsEnabled()) {
+                bar.alpha = 0f
+                bar.translationY = 32f * resources.displayMetrics.density
+                bar.animate().alpha(1f).translationY(0f).setDuration(280L)
+                    .setInterpolator(android.view.animation.OvershootInterpolator(1.6f)).start()
+            } else {
+                bar.alpha = 1f
+                bar.translationY = 0f
+            }
+            loopBarVisible = true
+        } else if (!animate) {
+            bar.animate().cancel()
+            bar.alpha = 1f
+            bar.translationY = 0f
+        }
+    }
+
+    private fun renderLoopSpeedChoices() {
+        val colors = Theme.colors(this)
+        listOf(
+            R.id.loopSpeed05 to 0.5f,
+            R.id.loopSpeed075 to 0.75f,
+            R.id.loopSpeed1 to 1f
+        ).forEach { (id, speed) ->
+            val button = findViewById<Button>(id)
+            val selected = kotlin.math.abs(player.loopSpeed - speed) < 0.001f
+            button.setTextColor(if (selected) colors.accent else colors.textSecondary)
+            button.alpha = if (selected) 1f else 0.65f
+        }
+    }
+
+    private fun syncLoopLyrics() {
+        val track = player.current()
+        if (track == null) player.setLoopLyrics(emptyList(), 0L, 0L)
+        else player.setLoopLyrics(lines, songOffsetMs, durationFor(track))
+    }
+
+    private fun systemAnimationsEnabled(): Boolean = runCatching {
+        android.provider.Settings.Global.getFloat(
+            contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) != 0f && android.provider.Settings.Global.getFloat(
+            contentResolver,
+            android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE,
+            1f
+        ) != 0f
+    }.getOrDefault(true)
 
     // ---------------------------------------------------------------- content
 
@@ -459,6 +581,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             lines = emptyList()
             songOffsetMs = 0L
             syncView.setLines(emptyList())
+            syncLoopLyrics()
+            renderLoopState(animate = false)
             return
         }
         syncView.plainStyle = prefs.plainLyrics
@@ -471,6 +595,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         source = loaded.second
         activeIndex = -1
         syncView.setLines(lines)
+        syncLoopLyrics()
+        renderLoopState(animate = false)
         refreshMemory()
         renderCounts(track)
         if (songOffsetMs != 0L) {
@@ -504,6 +630,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         prefs.setLyricOffset(uri, songOffsetMs)
         smooth.reset(player.positionMs)
         syncView.jumpTo(Lrc.indexAt(lines, player.positionMs + songOffsetMs))
+        syncLoopLyrics()
+        renderLoopState(animate = false)
         toast(
             when {
                 songOffsetMs == 0L -> "Lyrics back in step"
@@ -519,6 +647,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         prefs.clearLyricOffset(uri)
         smooth.reset(player.positionMs)
         syncView.jumpTo(Lrc.indexAt(lines, player.positionMs))
+        syncLoopLyrics()
+        renderLoopState(animate = false)
         toast("Lyric offset cleared")
     }
 
@@ -724,6 +854,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                         source = found.source
                         timingsEstimated = false
                         syncView.setLines(lines)
+                        syncLoopLyrics()
+                        renderLoopState(animate = false)
                         activeIndex = Lrc.indexAt(lines, player.positionMs)
                         syncView.jumpTo(activeIndex)
                         saveAll(quiet = true)
@@ -866,6 +998,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                 timingsEstimated = prepared.estimated
                 lines = prepared.lines
                 syncView.setLines(lines)
+                syncLoopLyrics()
+                renderLoopState(animate = false)
                 saveAll()
                 renderCounts(track ?: return@setOnClickListener)
                 dialog.dismiss()
@@ -880,6 +1014,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     private fun persist(updated: List<LyricLine>) {
         lines = updated.sortedWith(compareBy({ if (it.isTimed) 0 else 1 }, { if (it.isTimed) it.startMs else Long.MAX_VALUE }))
         syncView.setLines(lines)
+        syncLoopLyrics()
+        renderLoopState(animate = false)
         activeIndex = Lrc.indexAt(lines, player.positionMs)
         syncView.jumpTo(activeIndex)
         saveAll(quiet = true)
@@ -990,6 +1126,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                 timingsEstimated = prepared.estimated
                 lines = prepared.lines
                 syncView.setLines(lines)
+                syncLoopLyrics()
+                renderLoopState(animate = false)
                 saveAll()
                 current?.let { renderCounts(it) }
                 toast("Imported ${lines.size} lines")
@@ -1016,6 +1154,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     override fun onResume() {
         super.onResume()
         if (prefs.keepScreenOnLyrics) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        syncLoopLyrics()
+        renderLoopState(animate = false)
     }
 
     override fun onPause() {
@@ -1040,9 +1180,20 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         )
     }
 
+    override fun onLoopChanged() {
+        if (!::syncView.isInitialized || isDestroyed) return
+        runOnUiThread { renderLoopState(animate = true) }
+    }
+
+    override fun onLoopRestarted() {
+        if (!::syncView.isInitialized || isDestroyed) return
+        runOnUiThread { syncView.pulseLoop() }
+    }
+
     override fun onProgress(positionMs: Long, durationMs: Long) = onTick(positionMs, durationMs, player.isPlaying)
 
     private fun onTick(positionMs: Long, durationMs: Long, playing: Boolean) {
+        player.setLoopDuration(durationMs)
         mood?.tick()
         // Tell the player when the *next* line starts, so the sleep timer's fade can
         // end on a line instead of mid-word. Cheap: the array is already sorted.

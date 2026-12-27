@@ -1,5 +1,6 @@
 package com.lyricssync.app.ui
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
@@ -48,6 +49,12 @@ class SpotifyLyricsView @JvmOverloads constructor(
     /** Called with `line.startMs` when a row is tapped. */
     var onSeekTo: ((Long) -> Unit)? = null
 
+    /**
+     * Optional line-index callback. Returning true consumes the tap; returning
+     * false follows the original quote-selection and onSeekTo behavior exactly.
+     */
+    var onLineTapped: ((Int) -> Boolean)? = null
+
     /** Long-press on a row (the editor uses this to re-stamp a line). */
     var onLineLongPressed: ((Int) -> Unit)? = null
 
@@ -59,6 +66,23 @@ class SpotifyLyricsView @JvmOverloads constructor(
 
     /** Accent used for the selection highlight. */
     var accentColor: Int = 0xFFE8547C.toInt()
+
+    /** Active player-supplied loop range, in lyric row indices. */
+    private var loopFirstLine = -1
+    private var loopLastLine = -1
+    private var loopCapsuleTop = 0f
+    private var loopCapsuleBottom = 0f
+    private var loopCapsuleAnimator: ValueAnimator? = null
+    private var loopPulseAnimator: ValueAnimator? = null
+    private var loopPulseProgress = 0f
+    private var loopPulseVisible = false
+
+    private val loopCapsulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val loopPulsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
 
     /** Mood engine: the active line is tinted toward this colour (null = white). */
     private var emphasisColor: Int? = null
@@ -261,6 +285,9 @@ class SpotifyLyricsView @JvmOverloads constructor(
                 return true
             }
             val line = lines.getOrNull(index) ?: return true
+            // The activity consumes this only while loop mode is armed. A false
+            // result deliberately falls through to the pre-loop behavior below.
+            if (onLineTapped?.invoke(index) == true) return true
             // While selecting, a tap toggles the row instead of seeking.
             if (isSelecting) {
                 toggleSelection(index)
@@ -311,6 +338,7 @@ class SpotifyLyricsView @JvmOverloads constructor(
     /** Replaces the lyric list. Resets animation state and re-centres. */
     fun setLines(newLines: List<LyricLine>) {
         lines = newLines
+        clearLoopRange()
         selection.clear()
         onSelectionChanged?.invoke(emptyList())
         rowAnim = FloatArray(newLines.size)
@@ -329,6 +357,105 @@ class SpotifyLyricsView @JvmOverloads constructor(
         userHolding = false
         invalidate()
     }
+
+    /** Shows one soft capsule around the player-supplied inclusive row range. */
+    fun setLoopRange(firstLine: Int, lastLine: Int) {
+        if (firstLine !in lines.indices || lastLine !in lines.indices) {
+            clearLoopRange()
+            return
+        }
+        val first = minOf(firstLine, lastLine)
+        val last = maxOf(firstLine, lastLine)
+        val changed = first != loopFirstLine || last != loopLastLine
+        loopFirstLine = first
+        loopLastLine = last
+        if (!changed) {
+            invalidate()
+            return
+        }
+        animateLoopCapsule(animate = true)
+        invalidate()
+    }
+
+    fun clearLoopRange() {
+        loopFirstLine = -1
+        loopLastLine = -1
+        loopCapsuleAnimator?.cancel()
+        loopCapsuleAnimator = null
+        loopPulseAnimator?.cancel()
+        loopPulseAnimator = null
+        loopPulseVisible = false
+        loopCapsuleTop = 0f
+        loopCapsuleBottom = 0f
+        invalidate()
+    }
+
+    /** Runs a short highlight along the capsule after each player restart. */
+    fun pulseLoop() {
+        if (!loopRangeActive || !systemAnimationsEnabled()) return
+        loopPulseAnimator?.cancel()
+        loopPulseProgress = 0f
+        loopPulseVisible = true
+        val animator = ValueAnimator.ofFloat(0f, 1f)
+        animator.duration = 420L
+        animator.interpolator = android.view.animation.DecelerateInterpolator()
+        animator.addUpdateListener {
+            loopPulseProgress = it.animatedFraction
+            loopPulseVisible = it.animatedFraction < 1f
+            invalidate()
+        }
+        loopPulseAnimator = animator
+        animator.start()
+    }
+
+    private val loopRangeActive: Boolean
+        get() = loopFirstLine in lines.indices && loopLastLine in lines.indices &&
+            loopFirstLine <= loopLastLine
+
+    private fun animateLoopCapsule(animate: Boolean) {
+        loopCapsuleAnimator?.cancel()
+        loopCapsuleAnimator = null
+        if (!loopRangeActive || rowTop.size != lines.size || width == 0) {
+            loopCapsuleTop = 0f
+            loopCapsuleBottom = 0f
+            return
+        }
+        val targetTop = rowTop[loopFirstLine]
+        val targetBottom = rowTop[loopLastLine] + rowHeight[loopLastLine]
+        val hadCapsule = loopCapsuleBottom > loopCapsuleTop
+        val fromTop = if (hadCapsule) loopCapsuleTop else targetTop
+        val fromBottom = if (hadCapsule) loopCapsuleBottom else targetTop
+        loopCapsuleTop = fromTop
+        loopCapsuleBottom = fromBottom
+        if (!animate || !systemAnimationsEnabled()) {
+            loopCapsuleTop = targetTop
+            loopCapsuleBottom = targetBottom
+            return
+        }
+        val animator = ValueAnimator.ofFloat(0f, 1f)
+        animator.duration = 220L
+        animator.interpolator = android.view.animation.DecelerateInterpolator()
+        animator.addUpdateListener {
+            val fraction = it.animatedFraction
+            loopCapsuleTop = fromTop + (targetTop - fromTop) * fraction
+            loopCapsuleBottom = fromBottom + (targetBottom - fromBottom) * fraction
+            invalidate()
+        }
+        loopCapsuleAnimator = animator
+        animator.start()
+    }
+
+    private fun systemAnimationsEnabled(): Boolean = runCatching {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) != 0f && android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE,
+            1f
+        ) != 0f
+    }.getOrDefault(true)
 
     /**
      * Updates the playhead. Cheap: a binary search over the line start times,
@@ -513,6 +640,7 @@ class SpotifyLyricsView @JvmOverloads constructor(
             rowTop = FloatArray(0)
             rowHeight = FloatArray(0)
             rowWrapped = ArrayList()
+            animateLoopCapsule(animate = false)
             return
         }
         val available = width - dp(HORIZONTAL_PADDING_DP) * 2f
@@ -539,6 +667,7 @@ class SpotifyLyricsView @JvmOverloads constructor(
         rowHeight = heights
         rowWrapped = wrapped
         clampScroll()
+        animateLoopCapsule(animate = false)
     }
 
     private fun rowY(index: Int): Float = rowTop.getOrElse(index) { 0f }
@@ -779,6 +908,10 @@ class SpotifyLyricsView @JvmOverloads constructor(
         val left = dp(HORIZONTAL_PADDING_DP)
         val available = width - left * 2f
 
+        if (loopRangeActive && rowTop.size == lines.size) {
+            drawLoopCapsule(canvas, left, available, centre)
+        }
+
         // Before the first sung line the sheet used to sit silent with no reason
         // given. A streaming player tells you why: the lyrics are about to start.
         // The flat style does not explain itself; it just shows the words.
@@ -831,9 +964,11 @@ class SpotifyLyricsView @JvmOverloads constructor(
             // gave both the same grey, so "already sung" and "not yet" were only
             // distinguishable by position on screen.
             val passed = lines[index].isTimed && lines[index].startMs < playheadMs
-            val dim = if (plainStyle) 1f else focusOpacity.getOrElse(index) { 0.20f }
+            val inLoop = loopRangeActive && index in loopFirstLine..loopLastLine
+            val loopDim = if (loopRangeActive && !inLoop) 0.32f else 1f
+            val dim = (if (plainStyle) 1f else focusOpacity.getOrElse(index) { 0.20f }) * loopDim
             val alpha = if (plainStyle) {
-                (if (passed) 0x9A else 0x86)
+                ((if (passed) 0x9A else 0x86) * loopDim).roundToInt().coerceIn(0, 255)
             } else {
                 (dim * 255f).roundToInt().coerceIn(0, 255)
             }
@@ -904,7 +1039,8 @@ class SpotifyLyricsView @JvmOverloads constructor(
                 // The unsung part is drawn solid, not in the idle grey: the active
                 // line is one line, and half of it fading out would make the fill look
                 // like it is deleting the words rather than colouring them in.
-                paint.color = (0xFF shl 24) or (paint.color and 0x00FFFFFF)
+                val fillAlpha = if (loopRangeActive) alpha else 0xFF
+                paint.color = (fillAlpha shl 24) or (paint.color and 0x00FFFFFF)
                 fillPaint.textSize = size
                 fillPaint.typeface = BOLD_FACE
                 fillPaint.shader = LinearGradient(
@@ -932,6 +1068,31 @@ class SpotifyLyricsView @JvmOverloads constructor(
             paint.maskFilter = null
             canvas.restore()
         }
+    }
+
+    /** Draws the range behind the words, plus the optional restart pulse. */
+    private fun drawLoopCapsule(canvas: Canvas, left: Float, available: Float, centre: Float) {
+        val top = centre + scrollY + loopCapsuleTop
+        val bottom = centre + scrollY + loopCapsuleBottom
+        val box = android.graphics.RectF(
+            left - dp(8f),
+            top - dp(4f),
+            left + available + dp(8f),
+            bottom + dp(4f)
+        )
+        loopCapsulePaint.color = Theme.withAlpha(accentColor, 0x28)
+        canvas.drawRoundRect(box, dp(18f), dp(18f), loopCapsulePaint)
+        if (!loopPulseVisible) return
+        val pulseY = box.top + box.height() * loopPulseProgress.coerceIn(0f, 1f)
+        val pulseAlpha = (0x30 + 0x90 * (1f - loopPulseProgress)).toInt().coerceIn(0, 255)
+        loopPulsePaint.color = Theme.withAlpha(accentColor, pulseAlpha)
+        val pulse = android.graphics.RectF(
+            box.left + dp(6f),
+            pulseY - dp(4f),
+            box.right - dp(6f),
+            pulseY + dp(4f)
+        )
+        canvas.drawRoundRect(pulse, dp(4f), dp(4f), loopPulsePaint)
     }
 
     /**
@@ -1040,6 +1201,7 @@ class SpotifyLyricsView @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        animateLoopCapsule(animate = false)
         if (activeIndex >= 0 || !autoFollow) ensureFrames()
     }
 
@@ -1047,6 +1209,11 @@ class SpotifyLyricsView @JvmOverloads constructor(
         running = false
         lastFrameMs = 0L
         removeCallbacks(tick)
+        loopCapsuleAnimator?.cancel()
+        loopCapsuleAnimator = null
+        loopPulseAnimator?.cancel()
+        loopPulseAnimator = null
+        loopPulseVisible = false
         super.onDetachedFromWindow()
     }
 
@@ -1056,10 +1223,18 @@ class SpotifyLyricsView @JvmOverloads constructor(
             running = false
             lastFrameMs = 0L
             removeCallbacks(tick)
-        } else if (clock != null) {
-            // Coming back to the screen: resume interpolation immediately rather than
-            // waiting for the first tick after the screen was hidden.
-            ensureFrames()
+            loopCapsuleAnimator?.cancel()
+            loopCapsuleAnimator = null
+            loopPulseAnimator?.cancel()
+            loopPulseAnimator = null
+            loopPulseVisible = false
+        } else {
+            animateLoopCapsule(animate = false)
+            if (clock != null) {
+                // Coming back to the screen: resume interpolation immediately rather than
+                // waiting for the first tick after the screen was hidden.
+                ensureFrames()
+            }
         }
     }
 
