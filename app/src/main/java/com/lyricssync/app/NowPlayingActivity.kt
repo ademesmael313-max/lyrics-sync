@@ -60,8 +60,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private lateinit var like: ImageButton
     private lateinit var origin: TextView
     private lateinit var artFrame: View
-    private lateinit var nextCover: ImageView
-    private lateinit var swipePill: View
     private lateinit var barArt: ImageView
     private lateinit var barTitle: TextView
     private lateinit var barArtist: TextView
@@ -91,22 +89,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private val transitionHandler = Handler(Looper.getMainLooper())
     private var enterTransitionPending = false
     private val enterTransitionTimeout = Runnable { releasePostponedEnterTransition() }
-    private var coverMotionAnimator: ValueAnimator? = null
-    private var coverMotionOwned = false
-    private var coverGestureActive = false
-    private var coverGestureTrackUri: String? = null
-    private var coverGestureInvalidated = false
-    private var coverStartTranslationX = 0f
-    private var coverStartTranslationY = 0f
-    private var coverStartScaleX = 1f
-    private var coverStartScaleY = 1f
-    private var coverStartAlpha = 1f
-    private var coverStartRotationX = 0f
-    private var coverPreviewUri: String? = null
-    private var pendingCoverCommitUri: String? = null
-    private var parallaxTranslationY = 0f
-    private var parallaxAlpha = 1f
-    private val coverCommitTimeout = Runnable { finishCommittedCover(pendingCoverCommitUri) }
 
     /** True when this screen was reached by swiping the mini player up. */
     private var openedBySwipe = false
@@ -383,19 +365,16 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             val drift = (-top * PARALLAX_DRIFT).coerceIn(-overflow, overflow)
             // A swipe is moving the cover on purpose; a scroll-set translation in the
             // middle of it would snap the artwork back under the finger.
-            parallaxTranslationY = drift
+            if (!coverSwipeActive) art.translationY = drift
             // The cover also eases out of focus as it leaves, which sells the depth.
-            parallaxAlpha = (1f - (-top / (coverSize * 1.6f)).coerceIn(0f, 0.28f))
-            if (!coverGestureActive && !coverMotionOwned) {
-                art.translationY = parallaxTranslationY
-                art.alpha = parallaxAlpha
-            }
+            val fade = (1f - (-top / (coverSize * 1.6f)).coerceIn(0f, 0.28f))
+            art.alpha = fade
         }
 
         art.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_MOVE -> {
-                    if (coverGestureActive || coverMotionOwned) return@setOnTouchListener true
+                    if (coverSwipeActive) return@setOnTouchListener true
                     val dx = ((event.x / coverSize) - 0.5f) * 2f
                     val dy = ((event.y / coverSize) - 0.5f) * 2f
                     view.translationX = (-dx * overflow * 0.55f)
@@ -404,10 +383,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
                 }
                 android.view.MotionEvent.ACTION_UP,
                 android.view.MotionEvent.ACTION_CANCEL -> {
-                    if (coverGestureActive || coverMotionOwned) return@setOnTouchListener true
                     view.animate()
                         .translationX(0f)
-                        .translationY(parallaxTranslationY)
+                        .translationY(0f)
                         .setDuration(420L)
                         .setInterpolator(android.view.animation.OvershootInterpolator(1.6f))
                         .start()
@@ -474,6 +452,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             rawY >= point[1] && rawY <= point[1] + view.height
     }
 
+    /** Set while a cover swipe is animating, so parallax does not fight the drag. */
+    private var coverSwipeActive = false
+
     /**
      * Swipe up on the cover for the next song, down for the previous one.
      *
@@ -491,324 +472,75 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private fun attachCoverSwipe() {
         val host = findViewById<com.lyricssync.app.ui.CoverSwipeLayout>(R.id.npArtFrame)
         val pill = findViewById<View>(R.id.npSwipePreview)
-        swipePill = pill
         val label = findViewById<TextView>(R.id.npSwipeLabel)
         val arrow = findViewById<ImageView>(R.id.npSwipeArrow)
         val cover = { artFrame.height.toFloat().coerceAtLeast(1f) }
 
-        // This image sits behind the real cover. It has no ID: the XML art and
-        // gesture-preview IDs remain the owners of their existing controls.
-        nextCover = ImageView(this).apply {
-            scaleType = art.scaleType
-            background = art.background?.constantState?.newDrawable(resources)?.mutate()
-            clipToOutline = art.clipToOutline
-            outlineProvider = art.outlineProvider
-            setTag(R.id.album_art_corner_radius, art.getTag(R.id.album_art_corner_radius))
-            visibility = View.GONE
-            cameraDistance = art.cameraDistance
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        host.addView(nextCover, 0, android.widget.FrameLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT
-        ))
-        art.cameraDistance = resources.displayMetrics.density * 8_000f
-        nextCover.cameraDistance = art.cameraDistance
-
         host.onSwipeStart = {
-            stopCoverMotion()
-            if (pendingCoverCommitUri != null) promotePendingCoverForTakeover()
-            coverGestureActive = true
-            coverMotionOwned = false
-            coverGestureInvalidated = false
-            coverGestureTrackUri = current()?.uri
+            coverSwipeActive = true
+            // Kill any in-flight parallax animation so the drag owns the cover.
             art.animate().cancel()
-            coverStartTranslationX = art.translationX
-            coverStartTranslationY = art.translationY
-            coverStartScaleX = art.scaleX
-            coverStartScaleY = art.scaleY
-            coverStartAlpha = art.alpha
-            coverStartRotationX = art.rotationX
-            pill.animate().cancel()
             pill.visibility = View.VISIBLE
             pill.alpha = 0f
-            pill.animate().alpha(1f).setDuration(110L).start()
+            pill.animate().alpha(1f).setDuration(120L).start()
         }
         host.onSwipeProgress = { dy ->
-            if (coverGestureActive && !coverGestureInvalidated &&
-                coverGestureTrackUri == current()?.uri
-            ) {
-                val height = cover()
-                val fraction = com.lyricssync.app.ui.SwipePicker.offsetFraction(dy, height)
-                val progress = kotlin.math.abs(fraction).coerceIn(0f, 1f)
-                art.translationY = coverStartTranslationY + fraction * height * 0.55f
-                art.translationX = coverStartTranslationX
-                art.scaleX = coverStartScaleX * (1f - 0.04f * progress)
-                art.scaleY = coverStartScaleY * (1f - 0.04f * progress)
-                art.rotationX = coverStartRotationX - fraction * COVER_MAX_TILT_DEGREES
-                art.alpha = (coverStartAlpha * com.lyricssync.app.ui.SwipePicker.offsetAlpha(fraction))
-                    .coerceIn(0f, 1f)
-
-                val wanted = com.lyricssync.app.ui.SwipePicker.clamp(
-                    com.lyricssync.app.ui.SwipePicker.songsAway(dy, height),
-                    next = player.queue.nextCount(),
-                    previous = player.queue.previousCount()
-                )
-                val target = if (wanted == 0) null else player.queue.peek(wanted)
-                if (wanted == 0 || target == null) {
-                    coverPreviewUri = null
-                    if (nextCover.visibility == View.VISIBLE) {
-                        nextCover.alpha = (1f - progress * 2f).coerceIn(0f, 1f)
-                    }
-                    label.text = "Release to stay"
-                    arrow.visibility = View.GONE
-                    pill.alpha = 0.72f
-                } else {
-                    updateNextCover(target)
-                    nextCover.visibility = View.VISIBLE
-                    nextCover.alpha = 1f
-                    nextCover.scaleX = NEXT_COVER_MIN_SCALE + (1f - NEXT_COVER_MIN_SCALE) * progress
-                    nextCover.scaleY = NEXT_COVER_MIN_SCALE + (1f - NEXT_COVER_MIN_SCALE) * progress
-                    val fromBehind = height * NEXT_COVER_LIFT_FRACTION * (1f - progress)
-                    nextCover.translationY = if (wanted > 0) fromBehind else -fromBehind
-                    arrow.visibility = View.VISIBLE
-                    arrow.rotation = if (wanted > 0) 180f else 0f
-                    val count = kotlin.math.abs(wanted)
-                    label.text = if (count == 1) target.title else "×$count · ${target.title}"
-                    pill.alpha = 1f
-                }
-            }
-        }
-        host.onSwipeEnd = { dy, velocityY ->
-            if (coverGestureActive && !coverGestureInvalidated) {
-                if (coverGestureTrackUri != current()?.uri) {
-                    abortCoverSwipe()
-                } else {
-                    val height = cover()
-                    val wanted = com.lyricssync.app.ui.SwipePicker.clamp(
-                        com.lyricssync.app.ui.SwipePicker.songsAway(dy, height),
-                        next = player.queue.nextCount(),
-                        previous = player.queue.previousCount()
-                    )
-                    val target = if (wanted == 0) null else player.queue.peek(wanted)
-                    coverGestureActive = false
-                    if (target == null) springCoverBack()
-                    else commitCoverSwipe(host, pill, wanted, target, dy, velocityY, height)
-                }
-            }
-        }
-        host.onSwipeCancel = {
-            if (coverGestureActive) springCoverBack()
-        }
-    }
-
-    private fun updateNextCover(track: Track) {
-        if (coverPreviewUri == track.uri) return
-        coverPreviewUri = track.uri
-        nextCover.setImageDrawable(null)
-        Artwork.load(this, track, 1024) { bitmap ->
-            val stillPreview = coverPreviewUri == track.uri &&
-                ((coverGestureActive && coverGestureTrackUri == current()?.uri) ||
-                    pendingCoverCommitUri == track.uri)
-            if (!isFinishing && stillPreview) nextCover.setImageBitmap(bitmap)
-        }
-    }
-
-    private fun commitCoverSwipe(
-        host: com.lyricssync.app.ui.CoverSwipeLayout,
-        pill: View,
-        wanted: Int,
-        target: Track,
-        dy: Float,
-        velocityY: Float,
-        height: Float
-    ) {
-        updateNextCover(target)
-        nextCover.visibility = View.VISIBLE
-        nextCover.alpha = 1f
-        coverMotionOwned = true
-        coverGestureTrackUri = current()?.uri
-        val direction = if (wanted > 0) -1f else 1f
-        val exitDistance = (height - kotlin.math.abs(art.translationY - parallaxTranslationY))
-            .coerceAtLeast(height * 0.35f)
-        val speed = kotlin.math.abs(velocityY).coerceAtLeast(MIN_RELEASE_SPEED_PX_PER_SEC)
-        val duration = if (systemAnimationsEnabled()) {
-            (exitDistance / speed * 1000f).toLong().coerceIn(
-                MIN_RELEASE_DURATION_MS, MAX_RELEASE_DURATION_MS
+            val fraction = com.lyricssync.app.ui.SwipePicker.offsetFraction(dy, cover())
+            art.translationY = fraction * cover() * 0.55f
+            art.alpha = com.lyricssync.app.ui.SwipePicker.offsetAlpha(fraction)
+            // Which song this would land on, named before the finger lifts.
+            val wanted = com.lyricssync.app.ui.SwipePicker.clamp(
+                com.lyricssync.app.ui.SwipePicker.songsAway(dy, cover()),
+                next = player.queue.nextCount(),
+                previous = player.queue.previousCount()
             )
-        } else 0L
-        val artStartY = art.translationY
-        val artStartX = art.translationX
-        val artStartScaleX = art.scaleX
-        val artStartScaleY = art.scaleY
-        val artStartAlpha = art.alpha
-        val artStartRotation = art.rotationX
-        val nextStartY = nextCover.translationY
-        val nextStartScaleX = nextCover.scaleX
-        val nextStartScaleY = nextCover.scaleY
-        val exitY = artStartY + direction * height
-
-        startCoverMotion(duration, android.view.animation.DecelerateInterpolator(1f), { t ->
-            art.translationX = artStartX
-            art.translationY = lerp(artStartY, exitY, t)
-            art.scaleX = lerp(artStartScaleX, PARALLAX_SCALE * COVER_COMMIT_SCALE, t)
-            art.scaleY = lerp(artStartScaleY, PARALLAX_SCALE * COVER_COMMIT_SCALE, t)
-            art.rotationX = lerp(artStartRotation, -direction * COVER_MAX_TILT_DEGREES, t)
-            art.alpha = lerp(artStartAlpha, 0f, t).coerceIn(0f, 1f)
-            nextCover.visibility = View.VISIBLE
-            nextCover.alpha = 1f
-            nextCover.translationY = lerp(nextStartY, 0f, t)
-            nextCover.scaleX = lerp(nextStartScaleX, 1f, t)
-            nextCover.scaleY = lerp(nextStartScaleY, 1f, t)
-        }) {
-            if (current()?.uri != coverGestureTrackUri || player.queue.peek(wanted)?.uri != target.uri) {
-                coverGestureTrackUri = null
-                springCoverBack()
+            val target = if (wanted == 0) null else player.queue.peek(wanted)
+            if (wanted == 0 || target == null) {
+                label.text = "Release to stay"
+                arrow.visibility = View.GONE
+                pill.alpha = 0.72f
             } else {
-                // Keep the preview visible while the selected song's artwork decodes.
-                pendingCoverCommitUri = target.uri
-                coverGestureTrackUri = null
+                arrow.visibility = View.VISIBLE
+                // Down for "previous", up for "next": the chevron turns to match.
+                arrow.rotation = if (wanted > 0) 180f else 0f
+                val count = kotlin.math.abs(wanted)
+                label.text = if (count == 1) target.title else "\u00d7$count · ${target.title}"
+                pill.alpha = 1f
+            }
+        }
+        host.onSwipeEnd = { dy ->
+            val wanted = com.lyricssync.app.ui.SwipePicker.clamp(
+                com.lyricssync.app.ui.SwipePicker.songsAway(dy, cover()),
+                next = player.queue.nextCount(),
+                previous = player.queue.previousCount()
+            )
+            val leaving = resources.displayMetrics.heightPixels * 0.6f * if (wanted >= 0) -1f else 1f
+            val settle: () -> Unit = {
+                coverSwipeActive = false
+                // The new song is in place by now (skip() loads it synchronously), so
+                // bring the fresh cover back from the opposite edge and let render()
+                // fade it in. A song change also fires onTrackChanged, which does its
+                // own cross-fade; this only puts the artwork back where it belongs.
+                art.translationY = -leaving * 0.5f
                 art.alpha = 0f
-                nextCover.translationY = 0f
-                nextCover.scaleX = 1f
-                nextCover.scaleY = 1f
-                transitionHandler.removeCallbacks(coverCommitTimeout)
-                transitionHandler.postDelayed(coverCommitTimeout, COVER_LOAD_FALLBACK_MS)
-                player.skip(wanted)
-                host.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                pill.animate().alpha(0f).setDuration(PILL_FADE_MS)
+                art.animate().translationY(0f).alpha(1f)
+                    .setDuration(260L)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.5f))
+                    .start()
+                pill.animate().alpha(0f).setDuration(140L)
                     .withEndAction { pill.visibility = View.GONE }.start()
             }
-        }
-    }
-
-    private fun springCoverBack() {
-        coverGestureActive = false
-        coverMotionOwned = true
-        coverGestureTrackUri = null
-        coverGestureInvalidated = false
-        val artX = art.translationX
-        val artY = art.translationY
-        val artScaleX = art.scaleX
-        val artScaleY = art.scaleY
-        val artAlpha = art.alpha
-        val artRotation = art.rotationX
-        val nextY = nextCover.translationY
-        val nextScaleX = nextCover.scaleX
-        val nextScaleY = nextCover.scaleY
-        val nextAlpha = nextCover.alpha
-        val duration = if (systemAnimationsEnabled()) SPRING_BACK_DURATION_MS else 0L
-
-        startCoverMotion(duration, android.view.animation.OvershootInterpolator(SPRING_OVERSHOOT), { t ->
-            art.translationX = lerp(artX, 0f, t)
-            art.translationY = lerp(artY, parallaxTranslationY, t)
-            art.scaleX = lerp(artScaleX, PARALLAX_SCALE, t)
-            art.scaleY = lerp(artScaleY, PARALLAX_SCALE, t)
-            art.alpha = lerp(artAlpha, parallaxAlpha, t).coerceIn(0f, 1f)
-            art.rotationX = lerp(artRotation, 0f, t)
-            nextCover.translationY = lerp(nextY, 0f, t)
-            nextCover.scaleX = lerp(nextScaleX, NEXT_COVER_MIN_SCALE, t)
-            nextCover.scaleY = lerp(nextScaleY, NEXT_COVER_MIN_SCALE, t)
-            nextCover.alpha = lerp(nextAlpha, 0f, t).coerceIn(0f, 1f)
-        }) {
-            restoreCoverRestingState()
-            nextCover.visibility = View.GONE
-            coverPreviewUri = null
-            coverMotionOwned = false
-            coverGestureInvalidated = false
-            swipePill.animate().alpha(0f).setDuration(PILL_FADE_MS)
-                .withEndAction { swipePill.visibility = View.GONE }.start()
-        }
-    }
-
-    private fun abortCoverSwipe() {
-        coverGestureInvalidated = true
-        coverGestureActive = false
-        coverGestureTrackUri = null
-        coverPreviewUri = null
-        springCoverBack()
-    }
-
-    private fun startCoverMotion(
-        durationMs: Long,
-        interpolator: android.animation.TimeInterpolator,
-        update: (Float) -> Unit,
-        end: () -> Unit
-    ) {
-        stopCoverMotion()
-        coverMotionOwned = true
-        if (durationMs <= 0L) {
-            update(1f)
-            end()
-            return
-        }
-        val animation = ValueAnimator.ofFloat(0f, 1f)
-        animation.duration = durationMs
-        animation.interpolator = interpolator
-        animation.addUpdateListener { update(it.animatedValue as Float) }
-        var cancelled = false
-        animation.addListener(object : android.animation.AnimatorListenerAdapter() {
-            override fun onAnimationCancel(animation: android.animation.Animator) {
-                cancelled = true
+            if (wanted == 0) {
+                settle()
+            } else {
+                art.animate().translationY(leaving).alpha(0f).setDuration(130L)
+                    .withEndAction {
+                        player.skip(wanted)
+                        settle()
+                    }.start()
             }
-            override fun onAnimationEnd(animation: android.animation.Animator) {
-                if (!cancelled && coverMotionAnimator === animation) {
-                    coverMotionAnimator = null
-                    end()
-                }
-            }
-        })
-        coverMotionAnimator = animation
-        animation.start()
+        }
     }
-
-    private fun stopCoverMotion() {
-        val running = coverMotionAnimator
-        coverMotionAnimator = null
-        running?.cancel()
-    }
-
-    private fun restoreCoverRestingState() {
-        art.translationX = 0f
-        art.translationY = parallaxTranslationY
-        art.scaleX = PARALLAX_SCALE
-        art.scaleY = PARALLAX_SCALE
-        art.rotationX = 0f
-        art.alpha = parallaxAlpha
-    }
-
-    private fun promotePendingCoverForTakeover() {
-        transitionHandler.removeCallbacks(coverCommitTimeout)
-        nextCover.drawable?.let { drawable ->
-            art.setImageDrawable(
-                drawable.constantState?.newDrawable(resources)?.mutate() ?: drawable
-            )
-        } ?: art.setImageDrawable(null)
-        art.translationX = nextCover.translationX
-        art.translationY = nextCover.translationY
-        art.scaleX = nextCover.scaleX
-        art.scaleY = nextCover.scaleY
-        art.rotationX = nextCover.rotationX
-        art.alpha = nextCover.alpha
-        nextCover.visibility = View.GONE
-        pendingCoverCommitUri = null
-        coverPreviewUri = null
-        coverMotionOwned = false
-    }
-
-    private fun finishCommittedCover(uri: String?, bitmap: android.graphics.Bitmap? = null) {
-        if (uri == null || pendingCoverCommitUri != uri || !::art.isInitialized) return
-        transitionHandler.removeCallbacks(coverCommitTimeout)
-        art.setImageBitmap(bitmap)
-        restoreCoverRestingState()
-        nextCover.visibility = View.GONE
-        pendingCoverCommitUri = null
-        coverPreviewUri = null
-        coverMotionOwned = false
-    }
-
-    private fun lerp(from: Float, to: Float, fraction: Float): Float =
-        from + (to - from) * fraction
 
     /**
      * Themes the pinned bottom bar. Its colours used to be baked into the layout
@@ -1031,16 +763,16 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             lastTrackKey = key
             Artwork.load(this, track, 1024) { bitmap ->
                 if (isFinishing || key != lastTrackKey) return@load
-                barArt.setImageBitmap(bitmap)
-                if (pendingCoverCommitUri == track.uri) {
-                    finishCommittedCover(track.uri, bitmap)
-                } else {
-                    // Artwork decoding never animates the cover; gesture/release owns
-                    // every cover transform, so an arriving bitmap cannot race it.
+                // Cross-fade + slight zoom so a track change feels like a transition.
+                art.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(110L).start()
+                art.postDelayed({
+                    if (isFinishing || key != lastTrackKey) return@postDelayed
                     art.setImageBitmap(bitmap)
-                    if (!coverGestureActive && !coverMotionOwned) art.alpha = parallaxAlpha
-                }
-                releasePostponedEnterTransition()
+                    releasePostponedEnterTransition()
+                    art.animate().alpha(if (bitmap == null) 0f else 1f)
+                        .scaleX(1f).scaleY(1f).setDuration(240L).start()
+                }, 90L)
+                barArt.setImageBitmap(bitmap)
                 if (prefs.dynamicColors) applyPalette(bitmap) else applyStaticWash()
             }
         } else if (!prefs.dynamicColors) {
@@ -1268,20 +1000,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     }
 
     override fun onTrackChanged(track: Track?) {
-        val changedUri = track?.uri
-        val expectedCommit = pendingCoverCommitUri != null && pendingCoverCommitUri == changedUri
-        if (coverGestureTrackUri != null && coverGestureTrackUri != changedUri && !expectedCommit) {
-            stopCoverMotion()
-            abortCoverSwipe()
-        }
-        if (pendingCoverCommitUri != null && pendingCoverCommitUri != changedUri && !expectedCommit) {
-            transitionHandler.removeCallbacks(coverCommitTimeout)
-            pendingCoverCommitUri = null
-            coverPreviewUri = null
-            coverMotionOwned = false
-            nextCover.visibility = View.GONE
-            restoreCoverRestingState()
-        }
         render(forceArt = true)
         preview.load(track)
         if (track != null) window.decorView.postDelayed({ showRelatedFor(track) }, 260L)
@@ -1360,9 +1078,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         stopPlayPauseAnimations()
         paletteAnimator?.cancel()
         paletteAnimator = null
-        stopCoverMotion()
         transitionHandler.removeCallbacks(enterTransitionTimeout)
-        transitionHandler.removeCallbacks(coverCommitTimeout)
         super.onDestroy()
         player.removeListener(this)
     }
@@ -1395,17 +1111,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         private const val ENTER_ART_TIMEOUT_MS = 500L
         private const val COLOR_MORPH_DURATION_MS = 600L
         private const val MIN_TEXT_CONTRAST = 4.5
-        private const val COVER_MAX_TILT_DEGREES = 4.5f
-        private const val COVER_COMMIT_SCALE = 0.96f
-        private const val NEXT_COVER_MIN_SCALE = 0.92f
-        private const val NEXT_COVER_LIFT_FRACTION = 0.08f
-        private const val MIN_RELEASE_SPEED_PX_PER_SEC = 500f
-        private const val MIN_RELEASE_DURATION_MS = 90L
-        private const val MAX_RELEASE_DURATION_MS = 360L
-        private const val SPRING_BACK_DURATION_MS = 230L
-        private const val SPRING_OVERSHOOT = 0.14f
-        private const val COVER_LOAD_FALLBACK_MS = 1_400L
-        private const val PILL_FADE_MS = 120L
 
         /** Set when the screen is opened by swiping the mini player up. */
         const val EXTRA_SWIPED = "swiped"
