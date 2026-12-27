@@ -41,20 +41,20 @@ object Sheets {
         val dialog = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
             .setView(container)
             .create()
-        dialog.window?.apply {
-            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0x00000000))
-            setLayout(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            setGravity(Gravity.BOTTOM)
-        }
         container.setOnClickListener { dismissAnimated(dialog, content, container) }
         content.setOnClickListener { /* swallow */ }
         if (content.tag != "card") content.background = Theme.rounded(colors.surface, 0f)
         openSheet = dialog
         dialog.setOnDismissListener { if (openSheet === dialog) openSheet = null }
         dialog.show()
+        // AlertDialog may apply its theme's wrap-content width during show(); set
+        // the full-screen sheet bounds afterward so match-parent content is truly
+        // measured across the window (not squeezed to a narrow dialog column).
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0x00000000))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setGravity(Gravity.BOTTOM)
+        }
 
         // Sheets rise from the bottom edge and settle, while the scrim fades in.
         val lift = 48f * activity.resources.displayMetrics.density
