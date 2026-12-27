@@ -31,6 +31,8 @@ import com.lyricssync.app.player.PlayerController
 import com.lyricssync.app.player.RepeatMode
 import com.lyricssync.app.player.SleepTimer
 import com.lyricssync.app.storage.Prefs
+import com.lyricssync.app.ui.AlbumCoverTransition
+import com.lyricssync.app.ui.AlbumHeader
 import com.lyricssync.app.ui.PermissionSheet
 import com.lyricssync.app.ui.RecommendationsSheet
 import com.lyricssync.app.ui.Artwork
@@ -125,6 +127,19 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     /** What is on screen now, for "Select all" — the filtered list, not the library. */
     private var shownSongs: List<Track> = emptyList()
+
+    /** Album detail remains the Songs list; these values only describe that detour. */
+    private var albumDetail: Grouping.Group? = null
+    private var albumHeaderCover: ImageView? = null
+    private var albumOriginPosition = -1
+    private var albumOriginScroll = 0
+    private var albumOriginOffset = 0
+    private var albumOriginName: String? = null
+    private var albumOriginTrackId: Long? = null
+    private var albumReturnPending = false
+    private var pendingAlbumCover: AlbumCoverTransition.Snapshot? = null
+    private var pendingAlbumCoverTab: Tab? = null
+    private val albumCoverTransition by lazy { AlbumCoverTransition(host) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -305,12 +320,14 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     /** Search and More are actions; everything else swaps the list underneath. */
     private fun onNav(value: Tab) {
+        discardAlbumTransition()
         when (value) {
             // The reference's centre slot opens the player itself.
             Tab.NOW -> openNowPlaying()
             Tab.SEARCH -> askForLibraryOr { startActivity(Intent(this, SearchActivity::class.java)) }
             Tab.MORE -> showMainMenu(findViewById(R.id.btnOverflow))
             else -> {
+                albumDetail = null
                 filter = null
                 // Every one of these tabs is built from the library, so tapping one
                 // without access now asks for it instead of opening an empty list:
@@ -334,6 +351,14 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun selectTab(value: Tab) {
+        if (pendingAlbumCoverTab != null && pendingAlbumCoverTab != value) {
+            clearPendingAlbumCover()
+            albumCoverTransition.cancel()
+        }
+        if (value != Tab.SONGS) {
+            albumDetail = null
+            albumCoverTransition.cancel()
+        }
         val previousTab = tab
         try {
             tab = value
@@ -352,6 +377,10 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             }
             renderMiniPlayer()
         } catch (failure: RuntimeException) {
+            clearPendingAlbumCover()
+            albumReturnPending = false
+            albumCoverTransition.cancel()
+            resetListAnimations(currentScreen)
             android.util.Log.e(TAG, "Failed building destination ${value.name}", failure)
             tab = previousTab
             runCatching {
@@ -402,21 +431,45 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 tracks = merged.ifEmpty { importedTracks() + demos }
                 // Keep a filtered song list attached to refreshed Track instances,
                 // not stale MediaStore rows from before the scan.
+                val openAlbum = albumDetail
                 val refreshedByUri = tracks.associateBy { it.uri }
                 filter = filter?.let { (name, oldRows) ->
                     name to oldRows.mapNotNull { refreshedByUri[it.uri] }
+                }
+                var albumRemoved = false
+                if (openAlbum != null) {
+                    val oldAlbumId = openAlbum.tracks.firstOrNull()?.albumId ?: 0L
+                    val freshAlbum = Grouping.albums(tracks).firstOrNull { candidate ->
+                        candidate.name == openAlbum.name &&
+                            candidate.tracks.firstOrNull()?.albumId == oldAlbumId
+                    }
+                    if (freshAlbum != null) {
+                        albumDetail = freshAlbum
+                        filter = freshAlbum.name to freshAlbum.tracks
+                    } else {
+                        albumDetail = null
+                        filter = null
+                        albumRemoved = true
+                        clearPendingAlbumCover()
+                        albumCoverTransition.cancel()
+                    }
                 }
                 subtitleView.text = when {
                     !media.hasPermission() -> "Demo mode · allow music access to see your library"
                     else -> "${tracks.size} songs · ${Grouping.totalDuration(tracks)}"
                 }
-                val shouldRebuild = filter == null || firstRun
+                val shouldRebuild = filter == null || firstRun || openAlbum != null
                 val refreshTab = tab
                 val refreshFilterName = filter?.first
                 // Keep the current screen attached through the indicator's 420 ms
                 // settle. Replacing it immediately would detach the slingshot view
-                // before the user ever sees its finish animation.
-                if (shouldRebuild && onComplete == null) rebuildCurrentTab()
+                // before the user ever sees its finish animation. An album that no
+                // longer exists must leave its detail screen immediately instead.
+                if (albumRemoved) {
+                    selectTab(Tab.ALBUMS)
+                } else if (shouldRebuild && onComplete == null) {
+                    rebuildCurrentTab()
+                }
                 if (player.queue.isEmpty) restoreQueue()
                 renderMiniPlayer()
                 if (prefs.autoArt) runArtPass()
@@ -440,7 +493,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 startAutoFill()
                 if (onComplete != null) {
                     onComplete.invoke()
-                    if (shouldRebuild) {
+                    if (shouldRebuild && !albumRemoved) {
                         host.postDelayed({
                             if (!isFinishing && tab == refreshTab && filter?.first == refreshFilterName) {
                                 rebuildCurrentTab()
@@ -730,7 +783,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)))
 
         screen.listView.addHeaderView(content, null, false)
-        screen.listView.adapter = EntryAdapter({})
+        screen.listView.adapter = EntryAdapter({ _, _ -> })
         screen.hideEmpty()
         mount(screen)
         titleView.text = Tab.SONGS.label
@@ -757,7 +810,197 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }
     }
 
+    private fun clearPendingAlbumCover() {
+        pendingAlbumCover?.let { snapshot ->
+            if (!snapshot.bitmap.isRecycled) snapshot.bitmap.recycle()
+        }
+        pendingAlbumCover = null
+        pendingAlbumCoverTab = null
+    }
+
+    private fun discardAlbumTransition() {
+        clearPendingAlbumCover()
+        albumReturnPending = false
+        albumCoverTransition.cancel()
+    }
+
+    private fun consumePendingAlbumCover(destination: Tab): AlbumCoverTransition.Snapshot? {
+        if (pendingAlbumCoverTab != destination) return null
+        val snapshot = pendingAlbumCover
+        pendingAlbumCover = null
+        pendingAlbumCoverTab = null
+        return snapshot
+    }
+
+    /** Opens only album groups in detail mode; artists and folders keep the old path. */
+    private fun openAlbum(group: Grouping.Group, screen: ListScreen, row: View?) {
+        if (currentScreen !== screen || albumDetail != null ||
+            pendingAlbumCover != null || albumCoverTransition.isRunning()
+        ) return
+        albumReturnPending = false
+        albumOriginPosition = row?.let { screen.listView.getPositionForView(it) } ?: -1
+        albumOriginScroll = screen.listView.firstVisiblePosition
+        albumOriginOffset = screen.listView.getChildAt(0)?.top ?: 0
+        albumOriginName = group.name
+        albumOriginTrackId = row?.tag as? Long
+        val snapshot = if (albumCoverTransition.animationsEnabled()) {
+            albumCoverTransition.capture(row?.findViewById<ImageView>(R.id.trackArt))
+        } else null
+        albumDetail = group
+        filter = group.name to group.tracks
+        pendingAlbumCover = snapshot
+        pendingAlbumCoverTab = if (snapshot != null) Tab.SONGS else null
+        selectTab(Tab.SONGS)
+        if (tab == Tab.SONGS && filter?.first == group.name) animateAlbumRowsIn()
+    }
+
+    private fun makeAlbumHeader(album: Grouping.Group): View {
+        val view = AlbumHeader.create(
+            this,
+            album,
+            onPlay = { playFrom(album.tracks, 0, album.name) },
+            onShuffle = { shuffleAll(album.tracks, album.name) }
+        )
+        albumHeaderCover = view.findViewById(R.id.syncArt)
+        return view
+    }
+
+    /** Only the first ten song rows participate; the scrolling header does not. */
+    private fun animateAlbumRowsIn(attempt: Int = 0) {
+        val screen = currentScreen ?: return
+        if (!albumCoverTransition.animationsEnabled()) return
+        screen.listView.post {
+            if (currentScreen !== screen || albumDetail == null) return@post
+            if (screen.listView.childCount == 0 && attempt < 3 &&
+                (screen.listView.adapter?.count ?: 0) > screen.listView.headerViewsCount
+            ) {
+                screen.listView.requestLayout()
+                animateAlbumRowsIn(attempt + 1)
+                return@post
+            }
+            val rows = ArrayList<View>()
+            for (index in 0 until screen.listView.childCount) {
+                val child = screen.listView.getChildAt(index) ?: continue
+                if (screen.listView.getPositionForView(child) < screen.listView.headerViewsCount) continue
+                rows += child
+                if (rows.size == 10) break
+            }
+            rows.forEachIndexed { index, row ->
+                row.animate().cancel()
+                row.alpha = 0f
+                row.translationY = 18f * resources.displayMetrics.density
+                row.animate().alpha(1f).translationY(0f)
+                    .setStartDelay(index * 30L)
+                    .setDuration(220L)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f))
+                    .setListener(object : android.animation.AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: android.animation.Animator) {
+                            row.alpha = 1f
+                            row.translationY = 0f
+                        }
+
+                        override fun onAnimationCancel(animation: android.animation.Animator) {
+                            row.alpha = 1f
+                            row.translationY = 0f
+                        }
+                    }).start()
+            }
+        }
+    }
+
+    /** A cancelled row/list animation must never leave the active list transparent. */
+    private fun resetListAnimations(screen: ListScreen?) {
+        val list = screen?.listView ?: return
+        list.animate().cancel()
+        list.alpha = 1f
+        for (index in 0 until list.childCount) {
+            val child = list.getChildAt(index) ?: continue
+            child.animate().cancel()
+            child.alpha = 1f
+            child.translationX = 0f
+            child.translationY = 0f
+        }
+    }
+
+    private fun fadeAlbumListIn(screen: ListScreen) {
+        val list = screen.listView
+        list.animate().cancel()
+        if (!albumCoverTransition.animationsEnabled()) {
+            list.alpha = 1f
+            return
+        }
+        list.alpha = 0f
+        list.animate().alpha(1f).setDuration(180L)
+            .setListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    list.alpha = 1f
+                }
+
+                override fun onAnimationCancel(animation: android.animation.Animator) {
+                    list.alpha = 1f
+                }
+            }).start()
+    }
+
+    private fun findAlbumOriginRow(listView: ListView): View? {
+        val originIndex = albumOriginPosition - listView.firstVisiblePosition
+        if (originIndex in 0 until listView.childCount) {
+            val originRow = listView.getChildAt(originIndex)
+            val originTitle = originRow?.findViewById<TextView>(R.id.trackTitle)?.text?.toString()
+            if (originRow != null && originTitle == albumOriginName &&
+                (albumOriginTrackId == null || originRow.tag == albumOriginTrackId)
+            ) return originRow
+        }
+
+        val visibleRows = ArrayList<View>()
+        for (index in 0 until listView.childCount) {
+            listView.getChildAt(index)?.let { visibleRows += it }
+        }
+        albumOriginTrackId?.let { id ->
+            visibleRows.firstOrNull { it.tag == id }?.let { return it }
+        }
+        val namedRows = visibleRows.filter { row ->
+            row.findViewById<TextView>(R.id.trackTitle)?.text?.toString() == albumOriginName
+        }
+        return namedRows.singleOrNull()
+    }
+
+    /** Restores the old Albums scroll first, then flies to its row or fades. */
+    private fun restoreAlbumReturn(screen: ListScreen, attempt: Int = 0) {
+        screen.listView.post {
+            if (currentScreen !== screen) return@post
+            screen.listView.setSelectionFromTop(albumOriginScroll, albumOriginOffset)
+            val row = findAlbumOriginRow(screen.listView)
+            val art = row?.findViewById<ImageView>(R.id.trackArt)
+            val needsLayout = screen.listView.childCount == 0 ||
+                (row != null && (art == null || art.width <= 0 || art.height <= 0))
+            if (needsLayout && attempt < 3) {
+                restoreAlbumReturn(screen, attempt + 1)
+                return@post
+            }
+            val snapshot = consumePendingAlbumCover(Tab.ALBUMS)
+            if (snapshot != null) {
+                if (row != null && art != null && art.isShown &&
+                    art.getGlobalVisibleRect(android.graphics.Rect())
+                ) {
+                    albumCoverTransition.start(snapshot, art)
+                } else {
+                    albumCoverTransition.fade(snapshot)
+                }
+            } else {
+                fadeAlbumListIn(screen)
+            }
+        }
+    }
+
     private fun showSongs() {
+        val openAlbum = albumDetail
+        if (openAlbum != null && filter?.first != openAlbum.name) {
+            albumDetail = null
+            clearPendingAlbumCover()
+            albumCoverTransition.cancel()
+        }
+        albumHeaderCover = null
         if (filter == null && tab == Tab.SONGS) {
             showAllSongsHub()
             return
@@ -773,7 +1016,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         } else null
         val screen = ListScreen(this)
         screen.setOnRefresh { done -> refreshLibrary(rescan = true, firstRun = true, onComplete = done) }
-        shelves?.let { screen.setHeader(it) }
+        val albumHeader = albumDetail?.let { makeAlbumHeader(it) }
+        if (albumHeader != null) screen.setHeader(albumHeader) else shelves?.let { screen.setHeader(it) }
         val adapter = TrackListAdapter(
             TrackRow.Subtitle.ARTIST_ALBUM,
             { track, position ->
@@ -816,13 +1060,16 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             adapter.bindSelection(null)
         }
         mount(screen)
+        consumePendingAlbumCover(Tab.SONGS)?.let {
+            albumCoverTransition.start(it, albumHeaderCover)
+        }
         titleView.text = filter?.first ?: "Songs"
         // The library adapter is assembled before this ListView is attached to the
         // host. Re-notify once the first layout pass has begun: this avoids a blank
         // viewport on devices that miss the detached ListView's initial observer
         // notification while MediaStore has already populated the count/header.
         if (list.isNotEmpty()) screen.listView.post {
-            if (currentScreen === screen && screen.listView.adapter === adapter) {
+            if (currentScreen === screen && songAdapter === adapter) {
                 screen.listView.visibility = View.VISIBLE
                 adapter.notifyDataSetChanged()
                 screen.listView.requestLayout()
@@ -1222,6 +1469,13 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun showGroups(which: Tab) {
+        albumHeaderCover = null
+        albumDetail = null
+        if (which != Tab.ALBUMS) {
+            albumReturnPending = false
+            clearPendingAlbumCover()
+            albumCoverTransition.cancel()
+        }
         // Grouping screens have their own cards in the list body; the header
         // filter belongs to the song list only.
         filterButtonVisible(false)
@@ -1237,10 +1491,15 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }
         val screen = ListScreen(this)
         screen.setOnRefresh { done -> refreshLibrary(rescan = true, firstRun = true, onComplete = done) }
-        val adapter = EntryAdapter({ entry ->
+        val adapter = EntryAdapter({ entry, row ->
+            if (currentScreen !== screen) return@EntryAdapter
             val group = groups.firstOrNull { it.name == entry.title } ?: return@EntryAdapter
-            filter = group.name to group.tracks
-            selectTab(Tab.SONGS)
+            if (which == Tab.ALBUMS) {
+                openAlbum(group, screen, row)
+            } else {
+                filter = group.name to group.tracks
+                selectTab(Tab.SONGS)
+            }
         }, { entry ->
             val group = groups.firstOrNull { it.name == entry.title }
             if (group != null) {
@@ -1251,7 +1510,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                             0 -> playFrom(group.tracks, 0, group.name)
                             1 -> shuffleAll(group.tracks, group.name)
                             2 -> { ensureService(); player.append(group.tracks); toast("Added ${group.tracks.size} songs") }
-                            3 -> { filter = group.name to group.tracks; selectTab(Tab.SONGS) }
+                            3 -> if (which == Tab.ALBUMS) {
+                                openAlbum(group, screen, null)
+                            } else {
+                                filter = group.name to group.tracks
+                                selectTab(Tab.SONGS)
+                            }
                         }
                     }.show()
             }
@@ -1288,6 +1552,10 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         screen.listView.adapter = adapter
         mount(screen)
         titleView.text = which.label
+        if (which == Tab.ALBUMS && albumReturnPending) {
+            albumReturnPending = false
+            restoreAlbumReturn(screen)
+        }
     }
 
     private fun showPlaylists() {
@@ -1296,7 +1564,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         val screen = ListScreen(this)
         screen.setOnRefresh { done -> refreshLibrary(rescan = true, firstRun = true, onComplete = done) }
         val names = prefs.playlistNames()
-        val adapter = EntryAdapter({ entry ->
+        val adapter = EntryAdapter({ entry, _ ->
             val uris = prefs.playlistTracks(entry.title)
             val playlistTracks = uris.mapNotNull { uri -> tracks.firstOrNull { it.uri == uri } }
             if (playlistTracks.isEmpty()) {
@@ -1396,10 +1664,17 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun mount(screen: ListScreen) {
+        if (pendingAlbumCoverTab != null && pendingAlbumCoverTab != tab) {
+            clearPendingAlbumCover()
+        }
+        if (albumReturnPending && tab != Tab.ALBUMS) albumReturnPending = false
         // Keep exactly one active list in the host. The old two-layer outgoing
         // animation retained stale screens and delayed removals across fast tab
         // switches; those views could be removed after being reused as the target.
         host.animate().cancel()
+        albumCoverTransition.cancel()
+        resetListAnimations(currentScreen)
+        resetListAnimations(screen)
         // The host is the parent of every tab. Never let a cancelled entrance
         // animation leave the entire library layer transparent.
         host.alpha = 1f
@@ -1982,7 +2257,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             miniArt.alpha = if (bitmap == null) 0f else 1f
         }
         val current = player.current()?.uri
-        (currentScreen?.listView?.adapter as? TrackListAdapter)?.updateNowPlaying(current)
+        val listAdapter = currentScreen?.listView?.adapter
+        when {
+            listAdapter is TrackListAdapter -> listAdapter.updateNowPlaying(current)
+            listAdapter is android.widget.HeaderViewListAdapter && albumDetail != null ->
+                songAdapter?.updateNowPlaying(current)
+        }
     }
 
     // --------------------------------------------------------------- system
@@ -1998,6 +2278,10 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     override fun onDestroy() {
         super.onDestroy()
+        discardAlbumTransition()
+        resetListAnimations(currentScreen)
+        albumDetail = null
+        currentScreen = null
         player.removeListener(this)
         worker.shutdown()
     }
@@ -2008,6 +2292,22 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             // Back leaves selection before it leaves the list: the mode is a detour,
             // not a place.
             exitSelection()
+            return
+        }
+        if (albumDetail != null) {
+            // Cancel an opening flight before capturing the real header image. The
+            // pending opening snapshot belongs to the old screen and is discarded.
+            albumCoverTransition.cancel()
+            clearPendingAlbumCover()
+            val snapshot = if (albumCoverTransition.animationsEnabled()) {
+                albumCoverTransition.capture(albumHeaderCover)
+            } else null
+            albumDetail = null
+            filter = null
+            albumReturnPending = true
+            pendingAlbumCover = snapshot
+            pendingAlbumCoverTab = if (snapshot != null) Tab.ALBUMS else null
+            selectTab(Tab.ALBUMS)
             return
         }
         if (filter != null) {

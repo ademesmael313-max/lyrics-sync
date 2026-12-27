@@ -181,6 +181,8 @@ class TrackListAdapter(
 
     private fun bindRow(position: Int, convertView: View?, parent: ViewGroup?): View {
         val view = convertView ?: TrackRow.view(parent)
+        view.alpha = 1f
+        view.translationY = 0f
         val track = items[position]
         TrackRow.bind(view, track, subtitleMode, artCache, track.uri == playingUri)
         view.findViewById<TextView>(R.id.trackSubtitle).typeface = null
@@ -258,7 +260,7 @@ class TrackListAdapter(
 
 /** Simple two-line row used by albums / artists / folders / playlists. */
 class EntryAdapter(
-    private val onEntry: (Entry) -> Unit,
+    private val onEntry: (Entry, View) -> Unit,
     private val onMore: ((Entry) -> Unit)? = null
 ) : BaseAdapter() {
 
@@ -303,9 +305,9 @@ class EntryAdapter(
         art.clipToOutline = true
         art.background = Theme.rounded(Theme.colors(view.context).surfaceAlt, 12f * view.resources.displayMetrics.density)
         val track = entry.artTrack
+        view.tag = track?.id
         if (track != null) {
             val artKey = Artwork.key(track, 160)
-            view.tag = track.id
             if (artCache.containsKey(artKey)) {
                 art.setImageBitmap(artCache[artKey])
             } else {
@@ -319,7 +321,7 @@ class EntryAdapter(
             art.setImageResource(entry.iconRes)
             art.setBackgroundColor(Theme.colors(view.context).surfaceAlt)
         }
-        view.setOnClickListener { onEntry(entry) }
+        view.setOnClickListener { onEntry(entry, view) }
         val more = view.findViewById<ImageButton>(R.id.trackMore)
         if (onMore != null) {
             more.visibility = View.VISIBLE
