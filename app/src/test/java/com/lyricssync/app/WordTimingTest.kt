@@ -57,4 +57,34 @@ class WordTimingTest {
         // Never exceeds the text length.
         assertEquals(text.length, WordTiming.charOffset(text, 0L, 4_000L, 1_000_000L))
     }
+
+    @Test
+    fun renderedWidthsWeightWordTiming() {
+        val words = WordTiming.wordsByWidth(
+            "short muchlonger tiny",
+            1_000L,
+            6_000L,
+            floatArrayOf(1f, 3f, 1f)
+        )
+        assertEquals(3, words.size)
+        assertEquals(1_000L, words[0].startMs)
+        assertEquals(2_000L, words[0].endMs)
+        assertEquals(2_000L, words[1].startMs)
+        assertEquals(5_000L, words[1].endMs)
+        assertEquals(5_000L, words[2].startMs)
+        assertEquals(6_000L, words[2].endMs)
+    }
+
+    @Test
+    fun invalidWidthsFallBackSafely() {
+        val words = WordTiming.wordsByWidth(
+            "one two", 0L, 2_000L, floatArrayOf(0f, Float.NaN)
+        )
+        assertEquals(2, words.size)
+        assertEquals(1_000L, words[0].endMs - words[0].startMs)
+        assertEquals(1_000L, words[1].endMs - words[1].startMs)
+        assertEquals(2, WordTiming.wordsByWidth(
+            "one two", 0L, 2_000L, floatArrayOf(1f)
+        ).size)
+    }
 }
