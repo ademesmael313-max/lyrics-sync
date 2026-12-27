@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import android.view.VelocityTracker
 import android.widget.FrameLayout
 import kotlin.math.abs
 
@@ -38,13 +39,48 @@ class CoverSwipeLayout @JvmOverloads constructor(
     /** Travel in pixels from where the finger went down. Up is negative. */
     var onSwipeProgress: ((dy: Float) -> Unit)? = null
 
-    /** Finger up or cancel, with the final travel in pixels. */
-    var onSwipeEnd: ((dy: Float) -> Unit)? = null
+    /** Finger up, with final travel and vertical velocity in pixels/second. */
+    var onSwipeEnd: ((dy: Float, velocityY: Float) -> Unit)? = null
+
+    /** A cancelled touch is never a committed song skip. */
+    var onSwipeCancel: ((dy: Float) -> Unit)? = null
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downY = 0f
     private var downX = 0f
     private var claimed = false
+    private var velocityTracker: VelocityTracker? = null
+    private var lastVelocityEventTime = Long.MIN_VALUE
+
+    private fun startVelocityTracking(event: MotionEvent) {
+        velocityTracker?.recycle()
+        velocityTracker = VelocityTracker.obtain()
+        lastVelocityEventTime = Long.MIN_VALUE
+        trackVelocity(event)
+    }
+
+    private fun trackVelocity(event: MotionEvent) {
+        if (lastVelocityEventTime != event.eventTime) {
+            velocityTracker?.addMovement(event)
+            lastVelocityEventTime = event.eventTime
+        }
+    }
+
+    private fun finishVelocityTracking(): Float {
+        val tracker = velocityTracker ?: return 0f
+        tracker.computeCurrentVelocity(1000)
+        val velocity = tracker.yVelocity
+        tracker.recycle()
+        velocityTracker = null
+        lastVelocityEventTime = Long.MIN_VALUE
+        return velocity
+    }
+
+    private fun clearVelocityTracking() {
+        velocityTracker?.recycle()
+        velocityTracker = null
+        lastVelocityEventTime = Long.MIN_VALUE
+    }
 
     companion object {
         /** A drag has to be at least this much more vertical than horizontal. */
@@ -57,8 +93,10 @@ class CoverSwipeLayout @JvmOverloads constructor(
                 downY = ev.rawY
                 downX = ev.rawX
                 claimed = false
+                startVelocityTracking(ev)
             }
             MotionEvent.ACTION_MOVE -> {
+                trackVelocity(ev)
                 if (claimed) return true
                 val dy = ev.rawY - downY
                 val dx = ev.rawX - downX
@@ -71,7 +109,7 @@ class CoverSwipeLayout @JvmOverloads constructor(
                     return true
                 }
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> claimed = false
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (!claimed) clearVelocityTracking()
         }
         return false
     }
@@ -80,11 +118,24 @@ class CoverSwipeLayout @JvmOverloads constructor(
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (!claimed) return super.onTouchEvent(ev)
         when (ev.actionMasked) {
-            MotionEvent.ACTION_MOVE -> onSwipeProgress?.invoke(ev.rawY - downY)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_MOVE -> {
+                trackVelocity(ev)
+                onSwipeProgress?.invoke(ev.rawY - downY)
+            }
+            MotionEvent.ACTION_UP -> {
+                trackVelocity(ev)
+                val dy = ev.rawY - downY
+                val velocityY = finishVelocityTracking()
                 claimed = false
                 parent?.requestDisallowInterceptTouchEvent(false)
-                onSwipeEnd?.invoke(ev.rawY - downY)
+                onSwipeEnd?.invoke(dy, velocityY)
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                val dy = ev.rawY - downY
+                clearVelocityTracking()
+                claimed = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                onSwipeCancel?.invoke(dy)
             }
         }
         return true
