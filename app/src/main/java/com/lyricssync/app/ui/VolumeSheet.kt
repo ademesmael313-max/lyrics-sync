@@ -99,7 +99,7 @@ class VolumeSheet private constructor(private val activity: Activity) {
         val slider = SeekBar(activity).apply {
             max = 100
             progress = (level * 100).roundToInt().coerceIn(0, 100)
-            isSplitTrack = false
+            setSplitTrack(false)
             progressTintList = android.content.res.ColorStateList.valueOf(colors.accent)
             thumbTintList = android.content.res.ColorStateList.valueOf(colors.accent)
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(
