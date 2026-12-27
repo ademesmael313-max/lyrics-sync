@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_play_pause_start">
+    <target android:name="left_shape" android:animation="@animator/play_left_to_pause" />
+    <target android:name="right_shape" android:animation="@animator/play_right_to_pause" />
+</animated-vector>

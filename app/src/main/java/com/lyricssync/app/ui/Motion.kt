@@ -28,6 +28,13 @@ object Motion {
 
     /** Animations that must be cancelled when restarted, keyed by their view. */
     private val running = WeakHashMap<View, Animator>()
+    private val playbackStates = WeakHashMap<View, Boolean>()
+    private val restingElevations = WeakHashMap<View, Float>()
+
+    private const val PAUSED_COVER_SCALE = 0.85f
+    private const val WAKE_OVERSHOOT_SCALE = 1.018f
+    private const val WAKE_OVERSHOOT_END = 0.78f
+    private const val PLAYBACK_COVER_DURATION_MS = 350L
 
     private fun replace(view: View, animator: Animator) {
         running.remove(view)?.cancel()
@@ -130,23 +137,95 @@ object Motion {
     // --------------------------------------------------------------- living
 
     /**
-     * A slow, endless breath on [view] while [on], so the screen is never
-     * completely still during playback. Cancelled and reset when [on] is false.
+     * Playback owns the cover's scale from pause through wake and breathing. It
+     * always starts from the on-screen value, and duplicate state callbacks are no-ops.
+     * `animate = false` is for first render and resume: put the view in the right state
+     * without running a pause/play transition.
      */
-    fun breathe(view: View, on: Boolean, min: Float = 0.985f, max: Float = 1.015f) {
-        if (!on) {
-            running.remove(view)?.cancel()
-            view.animate().cancel()
-            view.scaleX = 1f
-            view.scaleY = 1f
+    fun breathe(
+        view: View,
+        on: Boolean,
+        min: Float = 0.985f,
+        max: Float = 1.015f,
+        animate: Boolean = true,
+        force: Boolean = false
+    ) {
+        val oldState = playbackStates[view]
+        if (!force && oldState == on) return
+        playbackStates[view] = on
+        if (!restingElevations.containsKey(view)) restingElevations[view] = view.elevation
+        val restingElevation = restingElevations[view] ?: 0f
+        val lowElevation = restingElevation * 0.4f
+        running.remove(view)?.cancel()
+
+        if (!animate || oldState == null || !systemAnimationsEnabled(view)) {
+            val scale = if (on) 1f else PAUSED_COVER_SCALE
+            view.scaleX = scale
+            view.scaleY = scale
+            view.elevation = if (on) restingElevation else lowElevation
+            if (on && systemAnimationsEnabled(view)) startBreathing(view, min, max)
             return
         }
-        if (running[view]?.isRunning == true) return
-        val animator = ValueAnimator.ofFloat(min, max).apply {
+
+        val startScale = view.scaleX
+        val startElevation = view.elevation
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = PLAYBACK_COVER_DURATION_MS
+            interpolator = DecelerateInterpolator(1.35f)
+            addUpdateListener { valueAnimator ->
+                val fraction = valueAnimator.animatedValue as Float
+                val scale = if (on) {
+                    // A small lift, then land exactly at 1.0 before the breath begins.
+                    if (fraction < WAKE_OVERSHOOT_END) {
+                        lerp(startScale, WAKE_OVERSHOOT_SCALE, fraction / WAKE_OVERSHOOT_END)
+                    } else {
+                        lerp(
+                            WAKE_OVERSHOOT_SCALE,
+                            1f,
+                            (fraction - WAKE_OVERSHOOT_END) / (1f - WAKE_OVERSHOOT_END)
+                        )
+                    }
+                } else {
+                    lerp(startScale, PAUSED_COVER_SCALE, fraction)
+                }
+                view.scaleX = scale
+                view.scaleY = scale
+                view.elevation = lerp(
+                    startElevation,
+                    if (on) restingElevation else lowElevation,
+                    fraction
+                )
+            }
+        }
+        var cancelled = false
+        animator.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationCancel(animation: Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: Animator) {
+                if (cancelled || playbackStates[view] != on) return
+                if (running[view] === animation) running.remove(view)
+                if (on) {
+                    view.scaleX = 1f
+                    view.scaleY = 1f
+                    view.elevation = restingElevation
+                    startBreathing(view, min, max)
+                } else {
+                    view.scaleX = PAUSED_COVER_SCALE
+                    view.scaleY = PAUSED_COVER_SCALE
+                    view.elevation = lowElevation
+                }
+            }
+        })
+        replace(view, animator)
+    }
+
+    private fun startBreathing(view: View, min: Float, max: Float) {
+        if (playbackStates[view] != true || running[view]?.isRunning == true) return
+        val animator = ValueAnimator.ofFloat(1f, max, min, 1f).apply {
             duration = 2_600L
-            startDelay = 220L
             repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.REVERSE
             interpolator = DecelerateInterpolator(1.2f)
             addUpdateListener {
                 val value = it.animatedValue as Float
@@ -156,6 +235,20 @@ object Motion {
         }
         replace(view, animator)
     }
+
+    private fun systemAnimationsEnabled(view: View): Boolean =
+        android.provider.Settings.Global.getFloat(
+            view.context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) != 0f && android.provider.Settings.Global.getFloat(
+            view.context.contentResolver,
+            android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE,
+            1f
+        ) != 0f
+
+    private fun lerp(from: Float, to: Float, fraction: Float): Float =
+        from + (to - from) * fraction
 
     /** Fades a view in when [visible], out when not, instead of a hard cut. */
     fun fade(view: View, visible: Boolean, durationMs: Long = 180L) {
@@ -210,5 +303,7 @@ object Motion {
     /** Cancels whatever this object is running on [view] (call from onDestroy). */
     fun stop(view: View) {
         running.remove(view)?.cancel()
+        playbackStates.remove(view)
+        restingElevations.remove(view)
     }
 }

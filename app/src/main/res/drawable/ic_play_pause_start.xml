@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Two triangle halves share an edge so each can morph into one pause bar. -->
+    <path
+        android:name="left_shape"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8,5.14 L12,7.636 L12,16.364 L8,18.86 Z" />
+    <path
+        android:name="right_shape"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,7.636 L19,12 L12,16.364 L12,7.636 Z" />
+</vector>

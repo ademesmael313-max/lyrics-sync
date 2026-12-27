@@ -9,6 +9,7 @@ import android.os.Looper
 import android.animation.ValueAnimator
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.AnimatedVectorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.transition.ChangeBounds
 import android.transition.ChangeImageTransform
@@ -79,6 +80,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private var scrubbing = false
     private var lastHeatRefresh = 0L
     private var lastTrackKey: String? = null
+    private var lastPlayPauseState: Boolean? = null
+    private var hasResumedOnce = false
+    private val activePlayPauseDrawables = ArrayList<AnimatedVectorDrawable>(2)
     private var paletteAnimator: ValueAnimator? = null
     private var activePaletteFrame: PaletteFrame? = null
     private var targetPaletteFrame: PaletteFrame? = null
@@ -712,7 +716,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             coverPreviewUri = null
             coverMotionOwned = false
             coverGestureInvalidated = false
-            Motion.breathe(artFrame, player.isPlaying)
             swipePill.animate().alpha(0f).setDuration(PILL_FADE_MS)
                 .withEndAction { swipePill.visibility = View.GONE }.start()
         }
@@ -802,7 +805,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         pendingCoverCommitUri = null
         coverPreviewUri = null
         coverMotionOwned = false
-        Motion.breathe(artFrame, player.isPlaying)
     }
 
     private fun lerp(from: Float, to: Float, fraction: Float): Float =
@@ -980,6 +982,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     }
 
     private fun render(forceArt: Boolean = false) {
+        val playing = player.isPlaying
+        renderPlayPauseState(playing, animate = false)
+        Motion.breathe(artFrame, playing, animate = false)
         val track = current()
         if (track == null) {
             // Reset everything: the seek bar, platter and bar used to keep the
@@ -987,8 +992,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             Motion.swapText(title, "Nothing playing")
             Motion.swapText(artist, "Pick a song from your library")
             album.text = ""
-            playButton.setImageResource(R.drawable.ic_play)
-            barPlay.setImageResource(R.drawable.ic_play)
             barTitle.text = title.text
             barArtist.text = artist.text
             seek.durationMs = 0
@@ -998,7 +1001,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             duration.text = "--:--"
             barSeek.max = 1
             barSeek.progress = 0
-            Motion.breathe(artFrame, false)
             preview.load(null)
             return
         }
@@ -1018,17 +1020,11 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         origin.text = originName
         // Memory count for this track, appended once the origin label exists.
         syncMemories(track)
-        playButton.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
-        barPlay.setImageResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         barTitle.text = title.text
         barArtist.text = artist.text
         shuffle.setColorFilter(if (player.queue.shuffleEnabled) colors.accent else colors.textSecondary)
         renderRepeat()
         renderLike()
-
-        // A barely visible breath on the cover keeps the screen alive while the
-        // song plays; it stops the moment playback does.
-        Motion.breathe(artFrame, player.isPlaying)
 
         val key = Artwork.key(track, 1024)
         if (forceArt || key != lastTrackKey) {
@@ -1297,11 +1293,41 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         seek.dismissPill()
     }
 
+    private fun renderPlayPauseState(playing: Boolean, animate: Boolean, force: Boolean = false): Boolean {
+        if (!force && lastPlayPauseState == playing) return false
+        val hadState = lastPlayPauseState != null
+        val morphWasRunning = activePlayPauseDrawables.any { it.isRunning }
+        lastPlayPauseState = playing
+        activePlayPauseDrawables.forEach { it.stop() }
+        activePlayPauseDrawables.clear()
+
+        // If a second toggle interrupts a morph, snap to its new endpoint instead
+        // of restarting an AVD from the wrong endpoint and visibly jumping backward.
+        val useAnimatedVector = animate && hadState && !morphWasRunning && systemAnimationsEnabled()
+        if (useAnimatedVector) {
+            val drawableRes = if (playing) R.drawable.avd_play_to_pause else R.drawable.avd_pause_to_play
+            listOf(playButton, barPlay).forEach { button ->
+                val drawable = getDrawable(drawableRes) as? AnimatedVectorDrawable
+                if (drawable == null) {
+                    button.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+                } else {
+                    button.setImageDrawable(drawable)
+                    activePlayPauseDrawables += drawable
+                    drawable.start()
+                }
+            }
+        } else {
+            val icon = if (playing) R.drawable.ic_pause else R.drawable.ic_play
+            playButton.setImageResource(icon)
+            barPlay.setImageResource(icon)
+        }
+        return true
+    }
+
     override fun onStateChanged(playing: Boolean) {
-        playButton.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
-        barPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        if (isFinishing || !renderPlayPauseState(playing, animate = true)) return
+        Motion.breathe(artFrame, playing, animate = true)
         Motion.pop(playButton, 1.08f)
-        Motion.breathe(artFrame, playing)
     }
 
     override fun onProgress(positionMs: Long, durationMs: Long) = updateProgress()
@@ -1321,12 +1347,17 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         colors = Theme.colors(this)
         Theme.apply(this)
         styleBar()
+        renderPlayPauseState(player.isPlaying, animate = false, force = true)
+        val forceCoverSync = hasResumedOnce
+        hasResumedOnce = true
+        Motion.breathe(artFrame, player.isPlaying, animate = false, force = forceCoverSync)
         render(forceArt = false)
     }
 
     override fun onDestroy() {
         // Stop the endless animations so a closed screen is not redrawn forever.
         Motion.stop(artFrame)
+        stopPlayPauseAnimations()
         paletteAnimator?.cancel()
         paletteAnimator = null
         stopCoverMotion()
@@ -1343,7 +1374,15 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
      * swipe-up/down pair reads as one gesture in two directions. Only used when the
      * screen was reached by swiping, not by a tap on the cover.
      */
+    private fun stopPlayPauseAnimations() {
+        activePlayPauseDrawables.forEach { it.stop() }
+        activePlayPauseDrawables.clear()
+    }
+
     override fun finish() {
+        // Do not let a playback animator keep scaling the screen during its exit.
+        Motion.stop(artFrame)
+        stopPlayPauseAnimations()
         // Framework shared-element return handles back, collapse-button and drag close.
         super.finish()
     }
