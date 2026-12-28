@@ -59,6 +59,11 @@
             android:launchMode="singleTop" />
 
         <activity
+            android:name=".DrivingModeActivity"
+            android:exported="false"
+            android:launchMode="singleTop" />
+
+        <activity
             android:name=".LyricsActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
