@@ -17,6 +17,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
@@ -35,15 +36,17 @@ import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.media.Track
 import com.lyricssync.app.player.PlayerController
 import com.lyricssync.app.storage.Prefs
+import com.lyricssync.app.ui.EdgeSpring
+import com.lyricssync.app.ui.EdgeTabView
 import com.lyricssync.app.ui.LyricIslandTiming
 import com.lyricssync.app.ui.LyricIslandView
-import kotlin.math.abs
+import com.lyricssync.app.ui.MagneticEdgeMath
 
 /**
  * Owns the overlay window and playback data for the single [LyricIslandView].
  * Lyrics still come from the sibling `.lrc`, the app store, or the optional online
- * lookup. The island owns all internal motion; this service never animates the
- * WindowManager bounds frame by frame.
+ * lookup. The island owns its content animation; the service keeps the window
+ * bounds equal to the visible island so transparent space never blocks touches.
  */
 class LyricPopupService : Service(), PlayerController.Listener {
 
@@ -51,6 +54,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private lateinit var prefs: Prefs
     private lateinit var windowManager: WindowManager
     private lateinit var island: LyricIslandView
+    private lateinit var edgeTab: EdgeTabView
     private lateinit var linesView: com.lyricssync.app.ui.PopupLyricsView
     private lateinit var shell: com.lyricssync.app.ui.PopupCardShell
     private lateinit var liveDot: com.lyricssync.app.ui.PulseDot
@@ -79,8 +83,35 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private var touchDownX = 0f
     private var touchDownY = 0f
     private var touchSlop = 0
-    private var longPressFired = false
-    private var longPressCancelled = false
+    private var dragWindowWidth = 0
+    private var dragWindowHeight = 0
+    private var velocityTracker: VelocityTracker? = null
+    private var touchActive = false
+
+    private var currentEdgeSide: MagneticEdgeMath.Side? = null
+    private var relativeHeight = -1f
+    private var hasExplicitPosition = false
+    private var tuckedSide: MagneticEdgeMath.Side? = null
+    private var tuckedSize: LyricIslandView.Size? = null
+
+    private val edgeSpring = EdgeSpring(
+        onFrame = { x, y, vx, vy -> onEdgeFrame(x, y, vx, vy) },
+        onSettled = { onEdgeSettled() }
+    )
+    private var edgeAnimating = false
+    private var edgeSide = MagneticEdgeMath.Side.LEFT
+    private var edgeTargetX = 0f
+    private var edgeTargetY = 0f
+    private var edgeTuckOnSettle = false
+    private var edgeContactTriggered = false
+    private var edgeContactAtMs = 0L
+
+    private var tabDownX = 0f
+    private var tabDownY = 0f
+    private var tabDragOffsetX = 0
+    private var tabDragOffsetY = 0
+    private var tabDragging = false
+    private var tabVelocityTracker: VelocityTracker? = null
 
     private var trackKey: String? = null
     private var lines: List<LyricLine> = emptyList()
@@ -92,8 +123,8 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private var minContentHeight = 0
     private var maxContentHeight = 0
 
-    // During a morph the window is temporarily the safe screen area. These values
-    // let the island travel inside it without another WindowManager update per frame.
+    // During a morph the window tracks the visible island bounds. No full-screen
+    // transparent touch target is created between the old and new sizes.
     private var morphWindowActive = false
     private var morphStartX = 0
     private var morphStartY = 0
@@ -103,6 +134,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private var currentMorphY = 0
     private var fittingWindow = false
     private val safeInsets = Rect()
+    private var imeInsetBottom = 0
 
     private val prefsWatcher = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -119,13 +151,6 @@ class LyricPopupService : Service(), PlayerController.Listener {
         override fun run() {
             tick()
             main.postDelayed(this, 160L)
-        }
-    }
-
-    private val longPressRunnable = Runnable {
-        if (shown && !dragging && !longPressCancelled && !longPressFired) {
-            longPressFired = true
-            island.performLongClick()
         }
     }
 
@@ -179,6 +204,9 @@ class LyricPopupService : Service(), PlayerController.Listener {
         }
         cardRoot = LayoutInflater.from(this).inflate(R.layout.view_lyric_popup, null) as FrameLayout
         island = cardRoot.findViewById(R.id.popupCard)
+        edgeTab = cardRoot.findViewById(R.id.popupEdgeTab)
+        edgeTab.setOnTouchListener(tabTouchListener)
+        edgeTab.setOnClickListener { restoreTuckedImmediately() }
         linesView = island.lyricView
         shell = island.shellView
         liveDot = cardRoot.findViewById(R.id.popupState)
@@ -198,13 +226,21 @@ class LyricPopupService : Service(), PlayerController.Listener {
         cardRoot.findViewById<ImageButton>(R.id.popupMore).setOnClickListener { showMore() }
         cardRoot.findViewById<ImageButton>(R.id.popupTextOptions).setOnClickListener { cycleTextSize() }
         island.setOnClickListener { onIslandTap() }
-        // Stage 1 keeps the existing long-press transparency action. Stage 2 will
-        // replace it with playback controls and a different gesture hint.
+        // Keep stage 1's existing long-press transparency action unchanged in
+        // stage 2; playback controls are intentionally not part of this stage.
         island.setOnLongClickListener {
             cycleTransparency()
             true
         }
-        island.setOnTouchListener(dragListener)
+        island.onGestureDown = { onIslandGestureDown(it) }
+        island.onDragStarted = { onIslandDragStarted(it) }
+        island.onDragMoved = { onIslandDragMoved(it) }
+        island.onDragEnded = { event, cancelled -> onIslandDragEnded(event, cancelled) }
+        island.onGestureEnded = {
+            touchActive = false
+            velocityTracker?.recycle()
+            velocityTracker = null
+        }
 
         island.onMorphStarted = { beginMorphWindow(it) }
         island.onMorphProgress = { updateMorphPosition(it) }
@@ -219,22 +255,54 @@ class LyricPopupService : Service(), PlayerController.Listener {
             .coerceIn(minContentHeight, maxContentHeight)
         prefs.cardHeight = contentHeight
         island.cardHeightPx = contentHeight
-        val initialSize = LyricIslandView.Size.fromKey(prefs.islandSize)
+        val savedSide = when (prefs.cardEdgeSide) {
+            "LEFT" -> MagneticEdgeMath.Side.LEFT
+            "RIGHT" -> MagneticEdgeMath.Side.RIGHT
+            else -> null
+        }
+        val restoreTucked = prefs.cardTucked && savedSide != null
+        val initialSize = if (restoreTucked) {
+            LyricIslandView.Size.fromKey(prefs.cardTuckedSize)
+        } else {
+            LyricIslandView.Size.fromKey(prefs.islandSize)
+        }
         island.setInitialSize(initialSize)
+        tuckedSide = if (restoreTucked) savedSide else null
+        tuckedSize = if (restoreTucked) initialSize else null
+        currentEdgeSide = savedSide
+        relativeHeight = prefs.cardRelativeY
         // Register the track that produced the restored layout. Otherwise the first
         // ticker pass would mistake it for a song change and discard that layout.
         trackKey = player.current()?.let { "${it.id}:${it.uri}" }
 
         val bounds = safeBounds()
         island.setAvailableBounds(bounds.width(), bounds.height())
-        val (width, height) = island.windowSize(initialSize)
+        val (normalWidth, normalHeight) = island.windowSize(initialSize)
+        val width = (if (restoreTucked) tabWidth(bounds) else normalWidth)
+            .coerceAtMost(bounds.width()).coerceAtLeast(1)
+        val height = (if (restoreTucked) tabHeight(bounds) else normalHeight)
+            .coerceAtMost(bounds.height()).coerceAtLeast(1)
         val defaultX = bounds.left + ((bounds.width() - width) / 2).coerceAtLeast(0)
         val defaultY = bounds.top + (resources.displayMetrics.heightPixels * 0.06f).toInt()
         val savedPosition = prefs.cardX >= 0
-        val initialX = if (savedPosition) prefs.cardX else defaultX
-        // Older installs only have cardY. Keep that position when upgrading;
-        // cardX == -1 means no saved horizontal position, not no saved Y.
-        val initialY = if (savedPosition || prefs.cardY > 0) prefs.cardY else defaultY
+        hasExplicitPosition = savedPosition || savedSide != null || restoreTucked
+        val initialX = when {
+            savedSide != null -> if (savedSide == MagneticEdgeMath.Side.LEFT) {
+                bounds.left
+            } else {
+                bounds.right - width
+            }
+            savedPosition -> prefs.cardX
+            else -> defaultX
+        }
+        val initialY = when {
+            relativeHeight >= 0f ->
+                (bounds.top + relativeHeight * bounds.height() - height / 2f).toInt()
+            // Older installs only have cardY. Keep that position when upgrading;
+            // cardX == -1 means no saved horizontal position, not no saved Y.
+            savedPosition || prefs.cardY > 0 -> prefs.cardY
+            else -> defaultY
+        }
         params = WindowManager.LayoutParams(
             width,
             height,
@@ -251,13 +319,48 @@ class LyricPopupService : Service(), PlayerController.Listener {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER
             }
         }
-        cardRoot.findViewById<View>(R.id.popupClose).visibility =
-            if (initialSize == LyricIslandView.Size.CARD) View.VISIBLE else View.GONE
+        if (restoreTucked) {
+            island.visibility = View.GONE
+            edgeTab.visibility = View.VISIBLE
+            edgeTab.setSide(
+                if (savedSide == MagneticEdgeMath.Side.RIGHT) {
+                    MagneticEdgeMath.Side.RIGHT
+                } else {
+                    MagneticEdgeMath.Side.LEFT
+                }
+            )
+            edgeTab.setAccent(accent)
+            cardRoot.findViewById<View>(R.id.popupClose).visibility = View.GONE
+        } else {
+            island.visibility = View.VISIBLE
+            edgeTab.visibility = View.GONE
+            cardRoot.findViewById<View>(R.id.popupClose).visibility =
+                if (initialSize == LyricIslandView.Size.CARD) View.VISIBLE else View.GONE
+        }
 
         cardRoot.setOnApplyWindowInsetsListener { _, insets ->
             updateSafeInsets(insets)
-            if (windowAdded && !morphWindowActive && !fittingWindow && ::params.isInitialized) {
-                fitSettledWindow(island.currentSize)
+            if (windowAdded && !fittingWindow && ::params.isInitialized) {
+                if (dragging || tabDragging || edgeAnimating || edgeSpring.isRunning) {
+                    cancelEdgeSpring()
+                    touchActive = false
+                    dragging = false
+                    tabDragging = false
+                    if (tuckedSide == null) currentEdgeSide = null
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                    tabVelocityTracker?.recycle()
+                    tabVelocityTracker = null
+                }
+                if (morphWindowActive) {
+                    // A keyboard or bar change must not leave a morph using stale
+                    // bounds. Finish it at its destination, then fit once.
+                    island.completeMorph()
+                } else if (tuckedSide != null) {
+                    fitTuckedWindow()
+                } else {
+                    fitSettledWindow(island.currentSize)
+                }
             }
             insets
         }
@@ -266,7 +369,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
             prefs.cardGestureHint = true
             Toast.makeText(
                 this,
-                "Tap to cycle pill · line · card. Tap and hold for card options.",
+                "Tap to cycle pill · line · card. Hold to cycle transparency.",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -281,7 +384,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
             .onSuccess {
                 windowAdded = true
                 updateSafeInsets()
-                fitSettledWindow(initialSize)
+                if (tuckedSide != null) fitTuckedWindow() else fitSettledWindow(initialSize)
                 if (animationsEnabled()) {
                     cardRoot.animate().alpha(startAlpha).scaleX(1f).scaleY(1f)
                         .setDuration(200L)
@@ -302,56 +405,179 @@ class LyricPopupService : Service(), PlayerController.Listener {
         return true
     }
 
-    private val dragListener = object : View.OnTouchListener {
+    private fun onIslandGestureDown(event: MotionEvent) {
+        // Both kinds of animation are frozen at the touch-down visual position.
+        // Otherwise a morph can move between DOWN and the slop crossing and the
+        // first drag delta would be applied to a different window origin.
+        cancelEdgeSpring()
+        interruptMorphForTouch()
+        touchActive = true
+        dragging = false
+        touchDownX = event.rawX
+        touchDownY = event.rawY
+        val visualSize = island.currentWindowSize
+        dragWindowWidth = visualSize.first
+        dragWindowHeight = visualSize.second
+        dragOffsetX = params.x
+        dragOffsetY = params.y
+        velocityTracker?.recycle()
+        velocityTracker = VelocityTracker.obtain()
+        velocityTracker?.addMovement(event)
+    }
+
+    private fun interruptMorphForTouch() {
+        if (!island.hasMorphAnimation) return
+        val visualSize = island.currentWindowSize
+        val x = currentMorphX
+        val y = currentMorphY
+        if (!island.interruptMorph()) return
+        morphWindowActive = false
+        params.width = visualSize.first.coerceAtLeast(1)
+        params.height = visualSize.second.coerceAtLeast(1)
+        params.x = x
+        params.y = y
+        island.translationX = 0f
+        island.translationY = 0f
+        updateWindowLayout()
+        // Fit uses the interrupted visual dimensions, not the old destination.
+        fitSettledWindow(island.currentSize)
+    }
+
+    private fun onIslandDragStarted(event: MotionEvent) {
+        if (island.hasMorphAnimation) interruptMorphForDrag()
+        dragging = true
+        velocityTracker?.addMovement(event)
+        updateDragPosition(event)
+    }
+
+    private fun onIslandDragMoved(event: MotionEvent) {
+        if (!dragging) return
+        velocityTracker?.addMovement(event)
+        updateDragPosition(event)
+    }
+
+    private fun onIslandDragEnded(event: MotionEvent, cancelled: Boolean) {
+        if (!dragging) return
+        velocityTracker?.addMovement(event)
+        velocityTracker?.computeCurrentVelocity(1000)
+        val vx = if (cancelled) 0f else velocityTracker?.getXVelocity() ?: 0f
+        val vy = if (cancelled) 0f else velocityTracker?.getYVelocity() ?: 0f
+        velocityTracker?.recycle()
+        velocityTracker = null
+        dragging = false
+        if (cancelled) {
+            restoreCancelledDrag()
+        } else {
+            releaseDrag(false, vx, vy)
+        }
+    }
+
+    private fun restoreCancelledDrag() {
+        val bounds = safeBounds()
+        params.width = dragWindowWidth.coerceAtMost(bounds.width()).coerceAtLeast(1)
+        params.height = dragWindowHeight.coerceAtMost(bounds.height()).coerceAtLeast(1)
+        params.x = dragOffsetX.coerceIn(
+            bounds.left, (bounds.right - params.width).coerceAtLeast(bounds.left)
+        )
+        params.y = dragOffsetY.coerceIn(
+            bounds.top, (bounds.bottom - params.height).coerceAtLeast(bounds.top)
+        )
+        morphWindowActive = false
+        island.translationX = 0f
+        island.translationY = 0f
+        updateWindowLayout()
+        updateRelativeHeight()
+    }
+
+    private fun updateDragPosition(event: MotionEvent) {
+        val bounds = safeBounds()
+        val dx = event.rawX - touchDownX
+        val dy = event.rawY - touchDownY
+        // Horizontal travel is deliberately unclamped: dragging beyond an edge
+        // is how the 40% tuck threshold is reached. Vertical travel stays visible.
+        params.x = (dragOffsetX + dx).toInt()
+        val maxY = (bounds.bottom - params.height).coerceAtLeast(bounds.top)
+        params.y = (dragOffsetY + dy).toInt().coerceIn(bounds.top, maxY)
+        updateWindowLayout()
+        updateRelativeHeight()
+    }
+
+    private fun interruptMorphForDrag() {
+        val visualSize = island.currentWindowSize
+        val x = currentMorphX
+        val y = currentMorphY
+        if (!island.interruptMorph()) return
+        morphWindowActive = false
+        params.width = visualSize.first.coerceAtLeast(1)
+        params.height = visualSize.second.coerceAtLeast(1)
+        params.x = x
+        params.y = y
+        dragWindowWidth = params.width
+        dragWindowHeight = params.height
+        dragOffsetX = x
+        dragOffsetY = y
+        island.translationX = 0f
+        island.translationY = 0f
+        updateWindowLayout()
+    }
+
+    private val tabTouchListener = object : View.OnTouchListener {
         override fun onTouch(view: View, event: MotionEvent): Boolean {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    // A new touch takes over cleanly instead of fighting a running morph.
-                    if (island.isMorphing) island.completeMorph()
-                    dragging = false
-                    longPressFired = false
-                    longPressCancelled = false
-                    touchDownX = event.rawX
-                    touchDownY = event.rawY
-                    dragOffsetX = params.x
-                    dragOffsetY = params.y
-                    main.removeCallbacks(longPressRunnable)
-                    main.postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout().toLong())
-                    return true
+                    cancelEdgeSpring()
+                    tabDragging = false
+                    tabDownX = event.rawX
+                    tabDownY = event.rawY
+                    tabDragOffsetX = params.x
+                    tabDragOffsetY = params.y
+                    tabVelocityTracker?.recycle()
+                    tabVelocityTracker = VelocityTracker.obtain()
+                    tabVelocityTracker?.addMovement(event)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - touchDownX).toInt()
-                    val dy = (event.rawY - touchDownY).toInt()
-                    if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
-                        dragging = true
-                        longPressCancelled = true
-                        main.removeCallbacks(longPressRunnable)
+                    val dx = event.rawX - tabDownX
+                    val dy = event.rawY - tabDownY
+                    if (!tabDragging && dx * dx + dy * dy >= touchSlop * touchSlop) {
+                        tabDragging = true
                     }
-                    if (dragging) {
+                    if (tabDragging) {
+                        tabVelocityTracker?.addMovement(event)
                         val bounds = safeBounds()
-                        params.x = (dragOffsetX + dx).coerceIn(
-                            bounds.left, (bounds.right - params.width).coerceAtLeast(bounds.left)
-                        )
-                        params.y = (dragOffsetY + dy).coerceIn(
-                            bounds.top, (bounds.bottom - params.height).coerceAtLeast(bounds.top)
-                        )
+                        params.x = (tabDragOffsetX + dx).toInt()
+                        val maxY = (bounds.bottom - params.height).coerceAtLeast(bounds.top)
+                        params.y = (tabDragOffsetY + dy).toInt().coerceIn(bounds.top, maxY)
                         updateWindowLayout()
+                        updateRelativeHeight()
                     }
-                    return true
                 }
                 MotionEvent.ACTION_UP -> {
-                    main.removeCallbacks(longPressRunnable)
-                    if (!dragging && !longPressFired && !longPressCancelled) view.performClick()
-                    if (dragging) savePosition()
-                    dragging = false
-                    longPressCancelled = false
-                    return true
+                    tabVelocityTracker?.addMovement(event)
+                    tabVelocityTracker?.computeCurrentVelocity(1000)
+                    val vx = if (tabDragging) tabVelocityTracker?.getXVelocity() ?: 0f else 0f
+                    tabVelocityTracker?.recycle()
+                    tabVelocityTracker = null
+                    if (tabDragging) {
+                        tabDragging = false
+                        val side = MagneticEdgeMath.chooseSide(
+                            params.x + params.width / 2f,
+                            safeBounds().centerX().toFloat(),
+                            vx
+                        )
+                        restoreTuckedImmediately(side)
+                    } else {
+                        view.performClick()
+                    }
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    main.removeCallbacks(longPressRunnable)
-                    dragging = false
-                    longPressCancelled = false
-                    return true
+                    tabDragging = false
+                    tabVelocityTracker?.recycle()
+                    tabVelocityTracker = null
+                    // A cancelled pull leaves the tab tucked at its original spot.
+                    params.x = tabDragOffsetX
+                    params.y = tabDragOffsetY
+                    updateWindowLayout()
+                    updateRelativeHeight()
                 }
             }
             return true
@@ -360,6 +586,9 @@ class LyricPopupService : Service(), PlayerController.Listener {
 
     private fun onIslandTap() {
         if (!shown) return
+        touchActive = false
+        velocityTracker?.recycle()
+        velocityTracker = null
         if (menuView.visibility == View.VISIBLE) {
             hideMenu()
         } else if (!restoreIfDimmed()) {
@@ -367,61 +596,346 @@ class LyricPopupService : Service(), PlayerController.Listener {
         }
     }
 
-    private fun savePosition() {
-        prefs.cardX = params.x
-        prefs.cardY = params.y
+    private fun releaseDrag(cancelled: Boolean, velocityX: Float, velocityY: Float) {
+        if (!shown || tuckedSide != null) return
+        hasExplicitPosition = true
+        val releaseVelocityX = if (velocityX.isFinite()) velocityX else 0f
+        val releaseVelocityY = if (velocityY.isFinite()) velocityY else 0f
+        val bounds = safeBounds()
+        val width = params.width.coerceAtLeast(1)
+        val height = params.height.coerceAtLeast(1)
+        val leftOvershoot = (bounds.left - params.x).toFloat().coerceAtLeast(0f)
+        val rightOvershoot = (params.x + width - bounds.right).toFloat().coerceAtLeast(0f)
+        val tuckThreshold = width * 0.40f
+        val tuckSide = if (cancelled) null else when {
+            leftOvershoot > tuckThreshold && leftOvershoot >= rightOvershoot ->
+                MagneticEdgeMath.Side.LEFT
+            rightOvershoot > tuckThreshold -> MagneticEdgeMath.Side.RIGHT
+            else -> null
+        }
+        val side = tuckSide ?: MagneticEdgeMath.chooseSide(
+            params.x + width / 2f,
+            bounds.centerX().toFloat(),
+            if (cancelled) 0f else releaseVelocityX
+        )
+        currentEdgeSide = side
+        val targetX = if (side == MagneticEdgeMath.Side.LEFT) {
+            bounds.left.toFloat()
+        } else {
+            (bounds.right - width).toFloat()
+        }
+        val flingY = if (cancelled) 0f else releaseVelocityY * 0.10f
+        val targetY = (params.y + flingY).coerceIn(
+            bounds.top.toFloat(),
+            (bounds.bottom - height).coerceAtLeast(bounds.top).toFloat()
+        )
+        edgeTuckOnSettle = tuckSide != null
+        startEdgeSpring(side, targetX, targetY, releaseVelocityX, releaseVelocityY)
     }
 
-    /** Enlarge once at morph start; internal animation happens inside this window. */
-    private fun beginMorphWindow(size: LyricIslandView.Size) {
-        if (!shown || !windowAdded || closing) return
-        val bounds = safeBounds()
-        if (!morphWindowActive) {
-            morphStartX = params.x
-            morphStartY = params.y
-            morphWindowActive = true
-            params.x = bounds.left
-            params.y = bounds.top
-            params.width = bounds.width()
-            params.height = bounds.height()
+    private fun startEdgeSpring(
+        side: MagneticEdgeMath.Side,
+        targetX: Float,
+        targetY: Float,
+        velocityX: Float,
+        velocityY: Float
+    ) {
+        edgeSpring.cancel()
+        edgeAnimating = true
+        edgeSide = side
+        edgeTargetX = targetX
+        edgeTargetY = targetY
+        edgeContactTriggered = false
+        island.clearEdgeSquash()
+        if (!animationsEnabled()) {
+            params.x = targetX.toInt()
+            params.y = targetY.toInt()
             updateWindowLayout()
+            onEdgeSettled()
+            return
+        }
+        edgeSpring.start(
+            params.x.toFloat(), params.y.toFloat(), targetX, targetY, velocityX, velocityY
+        )
+    }
+
+    private fun onEdgeFrame(x: Float, y: Float, velocityX: Float, velocityY: Float) {
+        if (!edgeAnimating) return
+        val bounds = safeBounds()
+        // Keep extreme flings finite without changing ordinary finger tracking.
+        val renderX = x.coerceIn(
+            bounds.left - params.width * 2f,
+            bounds.right + params.width * 2f
+        )
+        params.x = renderX.toInt()
+        val maxY = (bounds.bottom - params.height).coerceAtLeast(bounds.top)
+        params.y = y.toInt().coerceIn(bounds.top, maxY)
+        updateWindowLayout()
+        updateRelativeHeight()
+
+        val now = android.os.SystemClock.uptimeMillis()
+        val nearContact = kotlin.math.abs(renderX - edgeTargetX) <= params.width * 0.18f
+        val crossed = if (edgeSide == MagneticEdgeMath.Side.LEFT) {
+            renderX <= edgeTargetX
         } else {
+            renderX >= edgeTargetX
+        }
+        if (!edgeContactTriggered && (nearContact || crossed)) {
+            edgeContactTriggered = true
+            edgeContactAtMs = now
+        }
+        if (edgeContactTriggered) {
+            val contact = (1f - (now - edgeContactAtMs) / 260f).coerceIn(0f, 1f)
+            island.setEdgeSquash(edgeSide, contact)
+        }
+    }
+
+    private fun onEdgeSettled() {
+        if (!edgeAnimating) return
+        edgeAnimating = false
+        val bounds = safeBounds()
+        params.x = when (edgeSide) {
+            MagneticEdgeMath.Side.LEFT -> bounds.left
+            MagneticEdgeMath.Side.RIGHT -> (bounds.right - params.width).coerceAtLeast(bounds.left)
+        }
+        val maxY = (bounds.bottom - params.height).coerceAtLeast(bounds.top)
+        params.y = edgeTargetY.toInt().coerceIn(bounds.top, maxY)
+        island.clearEdgeSquash()
+        updateWindowLayout()
+        val tuck = edgeTuckOnSettle
+        edgeTuckOnSettle = false
+        if (tuck) tuckToEdge(edgeSide) else savePosition()
+    }
+
+    private fun cancelEdgeSpring() {
+        val wasAnimating = edgeAnimating || edgeSpring.isRunning
+        if (wasAnimating) {
+            edgeSpring.cancel()
+            edgeAnimating = false
+            edgeTuckOnSettle = false
+            // The old destination is no longer authoritative. The next completed
+            // gesture or fit will derive a side from the actual visual position.
+            currentEdgeSide = null
+        }
+        if (::island.isInitialized) island.clearEdgeSquash()
+    }
+
+    private fun tuckToEdge(side: MagneticEdgeMath.Side) {
+        edgeSpring.cancel()
+        edgeAnimating = false
+        edgeTuckOnSettle = false
+        updateRelativeHeight()
+        tuckedSide = side
+        tuckedSize = island.currentSize
+        currentEdgeSide = side
+        fitTuckedWindow()
+        savePosition()
+    }
+
+    /** Restores the size that was visible before tucking, without adding a size state. */
+    private fun restoreTuckedImmediately(preferredSide: MagneticEdgeMath.Side? = null) {
+        val oldSide = tuckedSide ?: return
+        hasExplicitPosition = true
+        edgeSpring.cancel()
+        edgeAnimating = false
+        edgeTuckOnSettle = false
+        val bounds = safeBounds()
+        val side = preferredSide ?: oldSide
+        val previousSize = tuckedSize
+            ?: LyricIslandView.Size.fromKey(prefs.cardTuckedSize)
+        val oldCenter = params.y + params.height / 2f
+        tuckedSide = null
+        tuckedSize = null
+        island.setSizeImmediate(previousSize)
+        island.visibility = View.VISIBLE
+        edgeTab.visibility = View.GONE
+        island.translationX = 0f
+        island.translationY = 0f
+        island.clearEdgeSquash()
+        island.setAvailableBounds(bounds.width(), bounds.height())
+        val (width, height) = island.windowSize(previousSize)
+        params.width = width.coerceAtMost(bounds.width()).coerceAtLeast(1)
+        params.height = height.coerceAtMost(bounds.height()).coerceAtLeast(1)
+        params.x = if (side == MagneticEdgeMath.Side.LEFT) {
+            bounds.left
+        } else {
+            (bounds.right - params.width).coerceAtLeast(bounds.left)
+        }
+        val center = if (relativeHeight >= 0f) {
+            bounds.top + relativeHeight * bounds.height()
+        } else {
+            oldCenter
+        }
+        val maxY = (bounds.bottom - height).coerceAtLeast(bounds.top)
+        params.y = (center - height / 2f).toInt().coerceIn(bounds.top, maxY)
+        currentEdgeSide = side
+        prefs.islandSize = previousSize.name
+        prefs.cardTucked = false
+        cardRoot.findViewById<View>(R.id.popupClose).visibility =
+            if (previousSize == LyricIslandView.Size.CARD) View.VISIBLE else View.GONE
+        menuView.animate().cancel()
+        menuView.visibility = View.GONE
+        menuView.alpha = 1f
+        updateWindowLayout()
+        savePosition()
+    }
+
+    private fun fitTuckedWindow() {
+        if (!shown || !windowAdded || !::params.isInitialized || fittingWindow) return
+        val side = tuckedSide ?: currentEdgeSide ?: sideForCurrentPosition()
+        tuckedSide = side
+        fittingWindow = true
+        try {
+            val bounds = safeBounds()
+            island.setAvailableBounds(bounds.width(), bounds.height())
+            val width = tabWidth(bounds)
+            val height = tabHeight(bounds)
+            val oldCenter = params.y + params.height / 2f
+            val fraction = if (relativeHeight >= 0f) {
+                relativeHeight
+            } else {
+                ((oldCenter - bounds.top) / bounds.height().coerceAtLeast(1)).coerceIn(0f, 1f)
+            }
+            relativeHeight = fraction
+            params.width = width
+            params.height = height
+            params.x = if (side == MagneticEdgeMath.Side.LEFT) bounds.left else bounds.right - width
+            val center = bounds.top + fraction * bounds.height()
+            val maxY = (bounds.bottom - height).coerceAtLeast(bounds.top)
+            params.y = (center - height / 2f).toInt().coerceIn(bounds.top, maxY)
+            island.visibility = View.GONE
+            island.translationX = 0f
+            island.translationY = 0f
+            island.clearEdgeSquash()
+            edgeTab.visibility = View.VISIBLE
+            edgeTab.setSide(side)
+            edgeTab.setAccent(accent)
+            currentEdgeSide = side
+            cardRoot.findViewById<View>(R.id.popupClose).visibility = View.GONE
+            menuView.animate().cancel()
+            menuView.visibility = View.GONE
+            menuView.alpha = 1f
+            updateWindowLayout()
+        } finally {
+            fittingWindow = false
+        }
+    }
+
+    private fun tabWidth(bounds: Rect): Int =
+        dp(32).coerceAtMost(bounds.width()).coerceAtLeast(1)
+
+    private fun tabHeight(bounds: Rect): Int {
+        val minimum = dp(48).coerceAtMost(bounds.height())
+        return dp(72).coerceIn(minimum, bounds.height()).coerceAtLeast(1)
+    }
+
+    private fun sideForCurrentPosition(): MagneticEdgeMath.Side {
+        val bounds = safeBounds()
+        return MagneticEdgeMath.chooseSide(
+            params.x + params.width / 2f,
+            bounds.centerX().toFloat(),
+            0f
+        )
+    }
+
+    private fun updateRelativeHeight() {
+        if (!::params.isInitialized) return
+        val bounds = safeBounds()
+        val center = params.y + params.height / 2f
+        relativeHeight = ((center - bounds.top) / bounds.height().coerceAtLeast(1))
+            .coerceIn(0f, 1f)
+    }
+
+    private fun savePosition() {
+        if (!::params.isInitialized) return
+        updateRelativeHeight()
+        val side = currentEdgeSide ?: sideForCurrentPosition()
+        currentEdgeSide = side
+        prefs.cardX = params.x
+        prefs.cardY = params.y
+        prefs.cardRelativeY = relativeHeight
+        prefs.cardEdgeSide = side.name
+        prefs.cardTucked = tuckedSide != null
+        prefs.cardTuckedSize = (tuckedSize ?: island.currentSize).name
+    }
+
+    /** Start a morph without creating a full-screen transparent touch target. */
+    private fun beginMorphWindow(size: LyricIslandView.Size) {
+        if (!shown || !windowAdded || closing || tuckedSide != null) return
+        cancelEdgeSpring()
+        val bounds = safeBounds()
+        val visualSize = island.currentWindowSize
+        if (morphWindowActive) {
             morphStartX = currentMorphX
             morphStartY = currentMorphY
+        } else {
+            morphStartX = params.x
+            morphStartY = params.y
         }
+        morphWindowActive = true
+        params.width = visualSize.first.coerceAtMost(bounds.width())
+        params.height = visualSize.second.coerceAtMost(bounds.height())
+        params.x = morphStartX
+        params.y = morphStartY
         val (targetWidth, targetHeight) = island.windowSize(size)
-        morphEndX = morphStartX.coerceIn(
-            bounds.left, (bounds.right - targetWidth).coerceAtLeast(bounds.left)
-        )
+        morphEndX = when (currentEdgeSide) {
+            MagneticEdgeMath.Side.LEFT -> bounds.left
+            MagneticEdgeMath.Side.RIGHT -> (bounds.right - targetWidth).coerceAtLeast(bounds.left)
+            null -> morphStartX.coerceIn(
+                bounds.left, (bounds.right - targetWidth).coerceAtLeast(bounds.left)
+            )
+        }
         morphEndY = morphStartY.coerceIn(
             bounds.top, (bounds.bottom - targetHeight).coerceAtLeast(bounds.top)
         )
-        currentMorphX = morphStartX
-        currentMorphY = morphStartY
-        island.translationX = (morphStartX - bounds.left).toFloat()
-        island.translationY = (morphStartY - bounds.top).toFloat()
+        currentMorphX = params.x
+        currentMorphY = params.y
+        island.translationX = 0f
+        island.translationY = 0f
         cardRoot.findViewById<View>(R.id.popupClose).visibility = View.GONE
+        menuView.animate().cancel()
+        menuView.visibility = View.GONE
+        menuView.alpha = 1f
+        updateWindowLayout()
     }
 
+    /** Keep the window equal to the visible shape on every morph frame. */
     private fun updateMorphPosition(fraction: Float) {
         if (!morphWindowActive) return
         val bounds = safeBounds()
         val x = morphStartX + (morphEndX - morphStartX) * fraction
         val y = morphStartY + (morphEndY - morphStartY) * fraction
-        currentMorphX = x.toInt()
-        currentMorphY = y.toInt()
-        island.translationX = (x - bounds.left).toFloat()
-        island.translationY = (y - bounds.top).toFloat()
+        val visualSize = island.currentWindowSize
+        params.width = visualSize.first.coerceAtMost(bounds.width())
+        params.height = visualSize.second.coerceAtMost(bounds.height())
+        params.x = x.toInt().coerceIn(
+            bounds.left, (bounds.right - params.width).coerceAtLeast(bounds.left)
+        )
+        params.y = y.toInt().coerceIn(
+            bounds.top, (bounds.bottom - params.height).coerceAtLeast(bounds.top)
+        )
+        currentMorphX = params.x
+        currentMorphY = params.y
+        island.translationX = 0f
+        island.translationY = 0f
+        updateWindowLayout()
+        updateRelativeHeight()
     }
 
     /** Fit the final shape once, leaving no invisible close/resize strip behind. */
     private fun fitSettledWindow(size: LyricIslandView.Size) {
         if (!shown || !windowAdded || !::params.isInitialized || fittingWindow) return
+        if (tuckedSide != null) {
+            fitTuckedWindow()
+            return
+        }
         fittingWindow = true
         try {
             val bounds = safeBounds()
             island.setAvailableBounds(bounds.width(), bounds.height())
-            val (requestedWidth, requestedHeight) = island.windowSize(size)
+            // Use the current visual dimensions when a drag interrupted a morph;
+            // settled morphs already have the destination dimensions here.
+            val (requestedWidth, requestedHeight) = island.currentWindowSize
             params.width = requestedWidth.coerceAtMost(bounds.width())
             params.height = requestedHeight.coerceAtMost(bounds.height())
             val desiredX = if (morphWindowActive) morphEndX else params.x
@@ -432,15 +946,15 @@ class LyricPopupService : Service(), PlayerController.Listener {
             params.y = desiredY.coerceIn(
                 bounds.top, (bounds.bottom - params.height).coerceAtLeast(bounds.top)
             )
-            if (morphWindowActive) {
-                island.translationX = 0f
-                island.translationY = 0f
-                morphWindowActive = false
-            }
+            island.translationX = 0f
+            island.translationY = 0f
+            morphWindowActive = false
             cardRoot.findViewById<View>(R.id.popupClose).visibility =
                 if (size == LyricIslandView.Size.CARD) View.VISIBLE else View.GONE
             if (size != LyricIslandView.Size.CARD) hideMenu()
             updateWindowLayout()
+            updateRelativeHeight()
+            if (hasExplicitPosition) savePosition()
         } finally {
             fittingWindow = false
         }
@@ -453,12 +967,52 @@ class LyricPopupService : Service(), PlayerController.Listener {
 
     private fun updateSafeInsets(insets: android.view.WindowInsets? = cardRoot.rootWindowInsets) {
         if (insets == null) return
-        safeInsets.set(
-            insets.stableInsetLeft,
-            insets.stableInsetTop,
-            insets.stableInsetRight,
-            insets.stableInsetBottom
-        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val system = insets.getInsets(
+                android.view.WindowInsets.Type.systemBars() or
+                    android.view.WindowInsets.Type.displayCutout()
+            )
+            safeInsets.set(system.left, system.top, system.right, system.bottom)
+            imeInsetBottom = if (insets.isVisible(android.view.WindowInsets.Type.ime())) {
+                insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+            } else {
+                0
+            }
+        } else {
+            safeInsets.set(
+                insets.stableInsetLeft,
+                insets.stableInsetTop,
+                insets.stableInsetRight,
+                insets.stableInsetBottom
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val cutout = insets.displayCutout
+                if (cutout != null) {
+                    val metrics = resources.displayMetrics
+                    var left = safeInsets.left
+                    var top = safeInsets.top
+                    var right = safeInsets.right
+                    var bottom = safeInsets.bottom
+                    for (rect in cutout.boundingRects) {
+                        if (rect.isEmpty) continue
+                        if (rect.centerY() < metrics.heightPixels / 2) {
+                            top = maxOf(top, rect.bottom)
+                        } else if (rect.centerY() > metrics.heightPixels / 2) {
+                            bottom = maxOf(bottom, metrics.heightPixels - rect.top)
+                        }
+                        if (rect.centerX() < metrics.widthPixels / 2) {
+                            left = maxOf(left, rect.right)
+                        } else if (rect.centerX() > metrics.widthPixels / 2) {
+                            right = maxOf(right, metrics.widthPixels - rect.left)
+                        }
+                    }
+                    safeInsets.set(left, top, right, bottom)
+                }
+            }
+            // Before API 30, systemWindowInsets also includes a visible IME.
+            // Keep only the amount beyond the stable system-bar reserve.
+            imeInsetBottom = (insets.systemWindowInsetBottom - safeInsets.bottom).coerceAtLeast(0)
+        }
     }
 
     private fun safeBounds(): Rect {
@@ -467,27 +1021,102 @@ class LyricPopupService : Service(), PlayerController.Listener {
         val top = safeInsets.top.coerceIn(0, metrics.heightPixels / 2)
         val right = (metrics.widthPixels - safeInsets.right.coerceIn(0, metrics.widthPixels / 2))
             .coerceAtLeast(left + 1)
-        val bottom = (metrics.heightPixels - safeInsets.bottom.coerceIn(0, metrics.heightPixels / 2))
-            .coerceAtLeast(top + 1)
+        // Gesture navigation can leave no stable bottom inset even though its
+        // back-swipe region is still active. Reserve a small strip on Q+ unless
+        // the IME already occupies that area.
+        val gestureReserve = if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            imeInsetBottom == 0 && safeInsets.bottom == 0
+        ) {
+            dp(24)
+        } else {
+            0
+        }
+        val bottomInset = (maxOf(safeInsets.bottom, imeInsetBottom) + gestureReserve)
+            .coerceIn(0, metrics.heightPixels / 2)
+        val bottom = (metrics.heightPixels - bottomInset).coerceAtLeast(top + 1)
         return Rect(left, top, right, bottom)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (!shown || !windowAdded || !::island.isInitialized) return
-        updateSafeInsets()
+        if (!shown || !windowAdded || !::island.isInitialized || !::params.isInitialized) return
+
+        // Capture the visual position before cancelling anything. In particular,
+        // a spring's target is not necessarily where the window currently is.
+        val oldBounds = safeBounds()
         val wasMorphing = morphWindowActive
-        val x = currentMorphX
-        val y = currentMorphY
-        island.refreshMetrics()
-        if (wasMorphing) {
-            morphWindowActive = false
-            params.x = x
-            params.y = y
-            island.translationX = 0f
-            island.translationY = 0f
+        val wasEdgeAnimating = edgeAnimating || edgeSpring.isRunning
+        val wasDragging = dragging || tabDragging
+        val interrupted = wasMorphing || wasEdgeAnimating || wasDragging
+        val tuckRequested = edgeTuckOnSettle
+        val visualSize = island.currentWindowSize
+        val oldX = if (wasMorphing) currentMorphX else params.x
+        val oldY = if (wasMorphing) currentMorphY else params.y
+        val oldWidth = if (wasMorphing) visualSize.first else params.width
+        val oldHeight = if (wasMorphing) visualSize.second else params.height
+        val oldCenterX = oldX + oldWidth / 2f
+        val oldCenterY = oldY + oldHeight / 2f
+        val relativeX = ((oldCenterX - oldBounds.left) / oldBounds.width().coerceAtLeast(1))
+            .coerceIn(0f, 1f)
+        val fraction = if (interrupted || relativeHeight < 0f) {
+            ((oldCenterY - oldBounds.top) / oldBounds.height().coerceAtLeast(1))
+                .coerceIn(0f, 1f)
+        } else {
+            relativeHeight
         }
+        if (wasDragging) hasExplicitPosition = true
+
+        cancelEdgeSpring()
+        touchActive = false
+        dragging = false
+        tabDragging = false
+        velocityTracker?.recycle()
+        velocityTracker = null
+        tabVelocityTracker?.recycle()
+        tabVelocityTracker = null
+        updateSafeInsets()
+        val bounds = safeBounds()
+        relativeHeight = fraction
+        island.refreshMetrics()
+        morphWindowActive = false
+        island.translationX = 0f
+        island.translationY = 0f
+
+        if (tuckedSide != null) {
+            if (wasDragging) {
+                tuckedSide = MagneticEdgeMath.chooseSide(
+                    oldCenterX, oldBounds.centerX().toFloat(), 0f
+                )
+                currentEdgeSide = tuckedSide
+            }
+            fitTuckedWindow()
+            if (hasExplicitPosition) savePosition()
+            return
+        }
+
+        if (interrupted) currentEdgeSide = null
+        val (width, height) = island.currentWindowSize
+        params.width = width.coerceAtMost(bounds.width())
+        params.height = height.coerceAtMost(bounds.height())
+        params.x = when (currentEdgeSide) {
+            MagneticEdgeMath.Side.LEFT -> bounds.left
+            MagneticEdgeMath.Side.RIGHT -> bounds.right - params.width
+            null -> {
+                val center = bounds.left + relativeX * bounds.width()
+                (center - params.width / 2f).toInt().coerceIn(
+                    bounds.left, (bounds.right - params.width).coerceAtLeast(bounds.left)
+                )
+            }
+        }
+        val maxY = (bounds.bottom - params.height).coerceAtLeast(bounds.top)
+        params.y = (bounds.top + fraction * bounds.height() - params.height / 2f)
+            .toInt().coerceIn(bounds.top, maxY)
         fitSettledWindow(island.currentSize)
+        if (hasExplicitPosition) savePosition()
+        if (tuckRequested && tuckedSide == null && !fittingWindow) {
+            tuckToEdge(currentEdgeSide ?: sideForCurrentPosition())
+        }
     }
 
     // --------------------------------------------------------- transparency
@@ -581,7 +1210,12 @@ class LyricPopupService : Service(), PlayerController.Listener {
                 // The saved size is restored when the overlay is launched. A manual
                 // choice is a per-song override; a real song change returns to the
                 // automatic card behavior instead of carrying that override forward.
-                island.resetForTrack(LyricIslandView.Size.CARD)
+                if (tuckedSide != null) {
+                    tuckedSize = LyricIslandView.Size.CARD
+                    prefs.cardTuckedSize = LyricIslandView.Size.CARD.name
+                } else {
+                    island.resetForTrack(LyricIslandView.Size.CARD)
+                }
             }
             refreshLyrics()
         }
@@ -644,7 +1278,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
         if (index < 0 && lines.isNotEmpty() && lines.none { it.isTimed }) {
             linesView.setBadge("untimed")
         }
-        if (!dragging) {
+        if (!dragging && !touchActive && !edgeAnimating && tuckedSide == null) {
             val gap = LyricIslandTiming.longGap(lines, index, corrected)
             island.setPlayback(corrected, gap, player.isPlaying)
         }
@@ -672,6 +1306,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private fun applyAccent(color: Int) {
         accent = color
         island.setAccent(color)
+        if (::edgeTab.isInitialized) edgeTab.setAccent(color)
         liveDot.setAccent(color)
     }
 
@@ -924,8 +1559,10 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private fun closeWithAnimation() {
         if (closing) return
         closing = true
+        cancelEdgeSpring()
+        touchActive = false
         hideMenu()
-        if (island.isMorphing) island.completeMorph()
+        if (island.hasMorphAnimation) island.completeMorph()
         cardRoot.animate().cancel()
         if (!animationsEnabled()) {
             stopSelf()
@@ -955,7 +1592,13 @@ class LyricPopupService : Service(), PlayerController.Listener {
 
     override fun onDestroy() {
         main.removeCallbacks(ticker)
-        main.removeCallbacks(longPressRunnable)
+        cancelEdgeSpring()
+        touchActive = false
+        velocityTracker?.recycle()
+        velocityTracker = null
+        tabVelocityTracker?.recycle()
+        tabVelocityTracker = null
+        if (shown && hasExplicitPosition && ::params.isInitialized) savePosition()
         if (::island.isInitialized) island.cancelMorph()
         moodEngine?.release()
         moodEngine = null

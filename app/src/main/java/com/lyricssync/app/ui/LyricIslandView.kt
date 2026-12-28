@@ -14,7 +14,9 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.AttributeSet
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
@@ -79,6 +81,23 @@ class LyricIslandView @JvmOverloads constructor(
     val shellView: PopupCardShell get() = shell
     val currentSize: Size get() = targetSize
     val isMorphing: Boolean get() = morphing
+    val hasMorphAnimation: Boolean get() = morphing || animator != null
+    val currentWindowSize: Pair<Int, Int>
+        get() {
+            val state = displayedState ?: stateFor(targetSize)
+            return state.width.toInt().coerceAtLeast(1) to state.height.toInt().coerceAtLeast(1)
+        }
+
+    var onGestureDown: ((MotionEvent) -> Unit)? = null
+    var onDragStarted: ((MotionEvent) -> Unit)? = null
+    var onDragMoved: ((MotionEvent) -> Unit)? = null
+    var onDragEnded: ((MotionEvent, Boolean) -> Unit)? = null
+    var onGestureEnded: ((MotionEvent) -> Unit)? = null
+
+    private var gestureDownX = 0f
+    private var gestureDownY = 0f
+    private var gestureDragging = false
+    private val gestureTouchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     var cardHeightPx: Int = 0
 
@@ -177,10 +196,25 @@ class LyricIslandView @JvmOverloads constructor(
     /** Sets the restored size without starting an entrance animation. */
     fun setInitialSize(size: Size) {
         cancelMorph()
+        clearEdgeSquash()
         targetSize = size
         manualSizeLocked = false
         autoReturnSize = null
         autoGapEndMs = -1L
+        val state = stateFor(size)
+        displayedState = state
+        linesBaseBox = linesBaseFor(state)
+        laidOutLinesBase = null
+        linesView.setContextVisible(state.contextVisible)
+        applyState(state)
+        requestLayout()
+    }
+
+    /** Sets a settled size without changing the manual/automatic size policy. */
+    fun setSizeImmediate(size: Size) {
+        cancelMorph()
+        clearEdgeSquash()
+        targetSize = size
         val state = stateFor(size)
         displayedState = state
         linesBaseBox = linesBaseFor(state)
@@ -228,6 +262,23 @@ class LyricIslandView @JvmOverloads constructor(
         onMorphFinished?.invoke(targetSize)
     }
 
+    /**
+     * Stops a size morph at its current visual state. Unlike [completeMorph],
+     * this does not jump to the destination or notify the window-fitting callback.
+     */
+    fun interruptMorph(): Boolean {
+        if (!hasMorphAnimation) return false
+        animationGeneration++
+        animator?.cancel()
+        animator = null
+        morphing = false
+        val current = displayedState ?: stateFor(targetSize)
+        displayedState = current
+        linesView.setContextVisible(current.contextVisible)
+        applyState(current)
+        return true
+    }
+
     /** Stops callbacks during teardown; the window is about to be removed. */
     fun cancelMorph() {
         animationGeneration++
@@ -240,6 +291,7 @@ class LyricIslandView @JvmOverloads constructor(
     fun refreshMetrics() {
         if (!::shell.isInitialized) return
         cancelMorph()
+        clearEdgeSquash()
         val end = stateFor(targetSize)
         displayedState = end
         linesBaseBox = linesBaseFor(end)
@@ -298,6 +350,24 @@ class LyricIslandView @JvmOverloads constructor(
     fun setContent(lines: List<LyricLine>, index: Int) = linesView.setContent(lines, index)
     fun setPlayhead(positionMs: Long) = linesView.setPlayhead(positionMs)
 
+    /** A small visual contact squash; it never changes the saved size geometry. */
+    fun setEdgeSquash(side: MagneticEdgeMath.Side?, amount: Float) {
+        if (!::shell.isInitialized) return
+        val value = amount.coerceIn(0f, 1f)
+        if (side == null || value <= 0.001f) {
+            scaleX = 1f
+            scaleY = 1f
+        } else {
+            pivotX = if (side == MagneticEdgeMath.Side.LEFT) 0f else width.toFloat()
+            pivotY = height * 0.5f
+            scaleX = 1f - value * 0.08f
+            scaleY = 1f + value * 0.04f
+        }
+        invalidate()
+    }
+
+    fun clearEdgeSquash() = setEdgeSquash(null, 0f)
+
     /**
      * Automatic gap behavior. A manual tap sets [manualSizeLocked], so automatic
      * shrinking cannot take that choice away until the next song.
@@ -327,6 +397,7 @@ class LyricIslandView @JvmOverloads constructor(
             targetSize = size
             return
         }
+        clearEdgeSquash()
         val end = stateFor(size)
         val start = displayedState ?: end
         if (targetSize == size && !morphing && animator == null) {
@@ -511,6 +582,76 @@ class LyricIslandView @JvmOverloads constructor(
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         val state = displayedState
         if (state != null && ::shell.isInitialized) applyState(state)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val handled = super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP ||
+            event.actionMasked == MotionEvent.ACTION_CANCEL
+        ) {
+            gestureDragging = false
+            onGestureEnded?.invoke(event)
+        }
+        return handled
+    }
+
+    /**
+     * Observe every press, but claim a drag only after the system slop. This is
+     * important when a button owns the initial DOWN: the parent still sees MOVE
+     * and can cancel that child without stealing an ordinary tap.
+     */
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                gestureDownX = event.rawX
+                gestureDownY = event.rawY
+                gestureDragging = false
+                onGestureDown?.invoke(event)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!gestureDragging) {
+                    val dx = event.rawX - gestureDownX
+                    val dy = event.rawY - gestureDownY
+                    if (dx * dx + dy * dy >= gestureTouchSlop * gestureTouchSlop) {
+                        gestureDragging = true
+                        // The parent may own the DOWN rather than a child. Cancel
+                        // its pending long press before taking over the stream.
+                        cancelLongPress()
+                        onDragStarted?.invoke(event)
+                    }
+                }
+            }
+        }
+        return gestureDragging
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!gestureDragging) {
+            // With no child touch target Android may bypass
+            // onInterceptTouchEvent after DOWN. Claim the drag here as well.
+            if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+                val dx = event.rawX - gestureDownX
+                val dy = event.rawY - gestureDownY
+                if (dx * dx + dy * dy >= gestureTouchSlop * gestureTouchSlop) {
+                    gestureDragging = true
+                    cancelLongPress()
+                    onDragStarted?.invoke(event)
+                }
+            }
+            if (!gestureDragging) return super.onTouchEvent(event)
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> onDragMoved?.invoke(event)
+            MotionEvent.ACTION_UP -> {
+                gestureDragging = false
+                onDragEnded?.invoke(event, false)
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                gestureDragging = false
+                onDragEnded?.invoke(event, true)
+            }
+        }
+        return true
     }
 
     override fun onAttachedToWindow() {
