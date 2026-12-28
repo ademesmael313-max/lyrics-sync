@@ -66,6 +66,8 @@ class PlayerController(private val context: Context) {
 
     /** The process-wide line-loop state. It has no dependency on an activity or view. */
     private val lineLoop = LineLoop()
+    /** True while the Timing sheet is previewing a draft range. */
+    private var loopPreview = false
     private var loopSeekPending = false
     private var loopSeekTargetMs = 0L
     private var loopSeekRequestedMs = 0L
@@ -189,10 +191,21 @@ class PlayerController(private val context: Context) {
     val loopSpeed: Float get() = lineLoop.temporarySpeed
     val isLoopActive: Boolean get() = lineLoop.range != null
 
+    /** Pause automatic loop seeks while a transactional timing draft is visible. */
+    fun setLoopPreview(enabled: Boolean) {
+        loopPreview = enabled
+        if (!enabled && isPlaying && lineLoop.range != null) startLoopTicker()
+    }
+
     /** Keeps the player's timing data current while the lyric screen is open or reopened. */
     fun setLoopLyrics(lines: List<LyricLine>, offsetMs: Long, durationMs: Long) {
         val hadRange = lineLoop.range != null
-        val update = lineLoop.updateLyrics(lines, offsetMs, durationMs)
+        val update = lineLoop.updateLyrics(
+            lines,
+            offsetMs,
+            durationMs,
+            preserveRangeOnInvalid = loopPreview
+        )
         if (!hadRange) return
         if (update.ended) {
             cancelLoopSeek()
@@ -205,7 +218,7 @@ class PlayerController(private val context: Context) {
             // An offset correction moves the audio boundaries with the words. If
             // the playhead is no longer in the corrected range, move it to the new
             // lead-in instead of leaving a loop which can never restart correctly.
-            if (active != null && !active.contains(positionMs, durationMs)) {
+            if (!loopPreview && active != null && !active.contains(positionMs, durationMs)) {
                 requestLoopSeek(active.startMs)
             }
             notifyLoopChanged()
@@ -214,14 +227,14 @@ class PlayerController(private val context: Context) {
 
     fun setLoopDuration(durationMs: Long) {
         val hadRange = lineLoop.range != null
-        val update = lineLoop.updateDuration(durationMs)
+        val update = lineLoop.updateDuration(durationMs, preserveRangeOnInvalid = loopPreview)
         if (!hadRange || !update.rangeChanged && !update.ended) return
         if (update.ended) {
             cancelLoopSeek()
             applyLoopSpeed()
         } else {
             val active = lineLoop.range
-            if (active != null && !active.contains(positionMs, durationMs)) {
+            if (!loopPreview && active != null && !active.contains(positionMs, durationMs)) {
                 requestLoopSeek(active.startMs)
             }
         }
@@ -831,6 +844,7 @@ class PlayerController(private val context: Context) {
     }
 
     private fun checkLoopPosition() {
+        if (loopPreview) return
         val active = lineLoop.range ?: return
         val now = android.os.SystemClock.elapsedRealtime()
         if (loopSeekPending) {

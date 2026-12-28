@@ -3,7 +3,10 @@ package com.lyricssync.app.storage
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import com.lyricssync.app.lrc.LyricTiming
 import com.lyricssync.app.media.Track
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Small settings store: appearance, last queue, sleep timer, bookmarks. */
 class Prefs(private val context: Context) {
@@ -266,26 +269,54 @@ class Prefs(private val context: Context) {
         get() = prefs.getInt(KEY_SKIP_SECONDS, 10)
         set(value) = prefs.edit().putInt(KEY_SKIP_SECONDS, value).apply()
 
-    /** Milliseconds per tap of the line-nudge buttons. */
     /**
-     * Per-song lyric offset, in milliseconds.
+     * Per-song lyric offset, in milliseconds. Positive means later; negative means
+     * earlier. The value is keyed by URI and never rewritten into the LRC file.
      *
-     * A song whose lyrics are consistently half a second early stays wrong forever
-     * with only a global nudge: you re-correct it on every listen. This remembers the
-     * correction instead, keyed by URI. Positive means *delay* the lyrics (the line
-     * should appear later than the file says).
+     * [previewLyricOffset] supplies a process-local draft for the Timing sheet. It
+     * is visible to every player surface but is not persisted until Save.
      */
+    fun savedLyricOffset(uri: String): Long =
+        LyricTiming.clamp(prefs.getLong("lyric_offset:${'$'}uri", 0L))
+
     fun lyricOffset(uri: String): Long =
-        prefs.getLong("lyric_offset:${'$'}uri", 0L).coerceIn(-30_000L, 30_000L)
+        LyricTiming.clamp(previewOffsets[uri] ?: prefs.getLong("lyric_offset:${'$'}uri", 0L))
 
     fun setLyricOffset(uri: String, offsetMs: Long) {
-        val clamped = offsetMs.coerceIn(-30_000L, 30_000L)
+        val clamped = LyricTiming.clamp(offsetMs)
         if (clamped == 0L) prefs.edit().remove("lyric_offset:${'$'}uri").apply()
         else prefs.edit().putLong("lyric_offset:${'$'}uri", clamped).apply()
+        previewOffsets.remove(uri)
+        notifyLyricOffset(uri)
     }
 
     fun clearLyricOffset(uri: String) {
         prefs.edit().remove("lyric_offset:${'$'}uri").apply()
+        previewOffsets.remove(uri)
+        notifyLyricOffset(uri)
+    }
+
+    /** Preview a draft without writing SharedPreferences or the original lyrics. */
+    fun previewLyricOffset(uri: String, offsetMs: Long) {
+        if (uri.isBlank()) return
+        previewOffsets[uri] = LyricTiming.clamp(offsetMs)
+        notifyLyricOffset(uri)
+    }
+
+    /** Remove only the draft, revealing the last saved value again. */
+    fun clearLyricOffsetPreview(uri: String) {
+        if (previewOffsets.remove(uri) != null) notifyLyricOffset(uri)
+    }
+
+    /** Observe saved and preview changes from other process-local surfaces. */
+    fun addLyricOffsetListener(listener: (String, Long) -> Unit): () -> Unit {
+        offsetListeners += listener
+        return { offsetListeners -= listener }
+    }
+
+    private fun notifyLyricOffset(uri: String) {
+        val value = lyricOffset(uri)
+        offsetListeners.forEach { it(uri, value) }
     }
 
     /** True when this song has a remembered correction, for the UI to badge. */
@@ -304,6 +335,7 @@ class Prefs(private val context: Context) {
         get() = prefs.getBoolean("notif_asked", false)
         set(value) = prefs.edit().putBoolean("notif_asked", value).apply()
 
+    /** Milliseconds per tap of the existing line-nudge buttons. */
     var nudgeMs: Int
         get() = prefs.getInt(KEY_NUDGE_MS, 10)
         set(value) = prefs.edit().putInt(KEY_NUDGE_MS, value).apply()
@@ -730,6 +762,9 @@ class Prefs(private val context: Context) {
 
     /** Shared constants, public so the floating card can watch for style changes. */
     companion object {
+        private val previewOffsets = ConcurrentHashMap<String, Long>()
+        private val offsetListeners = CopyOnWriteArrayList<(String, Long) -> Unit>()
+
         const val KEY_THEME = "theme"
         const val KEY_ACCENT = "accent"
         const val KEY_DYNAMIC = "dynamic"

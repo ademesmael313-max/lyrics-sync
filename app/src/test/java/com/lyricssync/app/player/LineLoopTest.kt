@@ -144,7 +144,7 @@ class LineLoopTest {
     }
 
     @Test
-    fun timingOffsetChangeRecalculatesRangeWithoutResettingRepeats() {
+    fun positiveOffsetMovesLoopLaterWithoutResettingRepeats() {
         val loop = armedLoop(lines(1_000L to "one", 5_000L to "two", 9_000L to "three"))
         loop.selectLine(0, 1f)
         loop.restarted()
@@ -157,9 +157,45 @@ class LineLoopTest {
 
         assertTrue(update.rangeChanged)
         assertFalse(update.ended)
-        assertEquals(0L, loop.range!!.startMs)
-        assertEquals(4_000L, loop.range!!.endMs)
+        // Original 1 s line + 1 s later offset = 2 s; the 300 ms lead-in is 1.7 s.
+        assertEquals(1_700L, loop.range!!.startMs)
+        assertEquals(6_000L, loop.range!!.endMs)
         assertEquals(1, loop.repeatCount)
+    }
+
+    @Test
+    fun negativeOffsetClampsAnEarlierLineToTheStartOfAudio() {
+        val range = LineLoop.calculateRange(
+            lines(1_000L to "one", 5_000L to "two"),
+            0,
+            0,
+            offsetMs = -2_000L,
+            durationMs = 10_000L
+        )!!
+
+        assertEquals(0L, range.startMs)
+        assertEquals(3_000L, range.endMs)
+    }
+
+    @Test
+    fun previewKeepsALoopUntilTheDraftIsFinalized() {
+        val lyrics = lines(1_000L to "one", 5_000L to "two")
+        val loop = armedLoop(lyrics, durationMs = 10_000L)
+        loop.selectLine(0, 1f)
+        val originalRange = loop.range
+
+        val preview = loop.updateLyrics(
+            lyrics,
+            newOffsetMs = 10_000L,
+            newDurationMs = 10_000L,
+            preserveRangeOnInvalid = true
+        )
+        assertFalse(preview.ended)
+        assertEquals(originalRange, loop.range)
+
+        val restored = loop.updateLyrics(lyrics, 0L, 10_000L)
+        assertFalse(restored.ended)
+        assertEquals(originalRange, loop.range)
     }
 
     @Test

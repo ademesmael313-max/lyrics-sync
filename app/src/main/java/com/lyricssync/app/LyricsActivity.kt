@@ -18,12 +18,14 @@ import android.widget.Toast
 import com.lyricssync.app.lrc.Lrc
 import com.lyricssync.app.lrc.LrcDocument
 import com.lyricssync.app.lrc.LyricLine
+import com.lyricssync.app.lrc.LyricTiming
 import com.lyricssync.app.lrc.LyricsFinder
 import com.lyricssync.app.lrc.LyricsSync
 import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.player.PlayerController
 import com.lyricssync.app.storage.Prefs
 import com.lyricssync.app.ui.LyricOptionsSheet
+import com.lyricssync.app.ui.TimingWheelView
 import com.lyricssync.app.ui.Artwork
 import com.lyricssync.app.ui.Motion
 import com.lyricssync.app.player.RepeatMode
@@ -47,6 +49,16 @@ class LyricsActivity : Activity(), PlayerController.Listener {
      * lambda (called every frame) never touches SharedPreferences.
      */
     private var songOffsetMs = 0L
+
+    /** Transactional state for the whole-song Timing sheet. */
+    private var timingDialog: AlertDialog? = null
+    private var timingPanelOpen = false
+    private var timingTrackUri: String? = null
+    private var timingOriginalOffsetMs = 0L
+    private var timingDraftOffsetMs = 0L
+    private var timingWheel: TimingWheelView? = null
+    private var timingLabel: TextView? = null
+
     private lateinit var syncView: com.lyricssync.app.ui.SpotifyLyricsView
     private lateinit var titleView: TextView
     private lateinit var subtitleView: TextView
@@ -72,6 +84,12 @@ class LyricsActivity : Activity(), PlayerController.Listener {
      * instead of up to a quarter of a second late.
      */
     private val smooth = com.lyricssync.app.player.PlayheadSmoother()
+
+    /** Widget reads are debounced so a fling does not perform disk I/O per step. */
+    private val timingHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val widgetPreviewRefresh = Runnable {
+        com.lyricssync.app.widget.LyricsWidgetProvider.refresh(this)
+    }
 
     /**
      * True when the sheet has untimed lines and no duration was available to
@@ -143,6 +161,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         applyBackdrop()
         renderControls()
         loadForCurrent()
+        restoreTimingState(savedInstanceState)
         // The smoother used to start at 0 and stay there until the first progress
         // tick — and a paused song never sends one — so the lyrics always ran from
         // the top of the song. Seed it from where the audio actually is, and retry
@@ -353,6 +372,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         durationView = findViewById(R.id.syncDuration)
 
         findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
+        findViewById<View>(R.id.btnTiming).setOnClickListener { showTimingPanel() }
         playButton.setOnClickListener { player.toggle() }
         findViewById<View>(R.id.btnStamp).setOnClickListener { stampNextLine() }
         // ± buttons become the user's own step, and the labels say so.
@@ -405,12 +425,13 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                     // interpolation keeps running from the old position until the
                     // next tick — which is exactly the "it does not sync" symptom.
                     smooth.reset(progress.toLong())
-                    syncView.setPosition(progress.toLong())
+                    val corrected = LyricTiming.correctedPosition(progress.toLong(), songOffsetMs)
+                    syncView.setPosition(corrected)
                     // The sheet's own clock follows the smoother, so it has to be told
                     // about the jump even when the frame loop is not running — a seek
                     // while paused used to leave the words where they were.
-                    syncView.clockNow(progress.toLong() + songOffsetMs)
-                    syncView.jumpTo(Lrc.indexAt(lines, progress.toLong() + songOffsetMs))
+                    syncView.clockNow(corrected)
+                    syncView.jumpTo(Lrc.indexAt(lines, corrected))
                 }
             }
 
@@ -420,12 +441,17 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
         // Spotify behaviour: a tap seeks, a long-press edits the line.
         syncView.onSeekTo = seek@{ timeMs ->
+            // The view reports an original LRC timestamp. Convert it to the
+            // corresponding audio position before seeking, then convert back once
+            // for the lyric view so the selected line remains active.
             if (timeMs >= 0L) {
-                player.seekTo(timeMs)
-                smooth.reset(timeMs)
-                syncView.setPosition(timeMs)
-                syncView.clockNow(timeMs + songOffsetMs)
-                syncView.jumpTo(Lrc.indexAt(lines, timeMs + songOffsetMs))
+                val audioPosition = LyricTiming.audioStart(timeMs, songOffsetMs)
+                player.seekTo(audioPosition)
+                smooth.reset(audioPosition)
+                val corrected = LyricTiming.correctedPosition(audioPosition, songOffsetMs)
+                syncView.setPosition(corrected)
+                syncView.clockNow(corrected)
+                syncView.jumpTo(Lrc.indexAt(lines, corrected))
             }
         }
         syncView.onLineTapped = tap@{ index ->
@@ -449,14 +475,16 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         // The remembered per-song correction is applied *here*, at the clock, not
         // by rewriting the lines: one number keeps the highlight, the scroll and the
         // word fill together, and it survives a reload of the same lyrics.
-        syncView.clock = { smooth.advance() + songOffsetMs }
+        syncView.clock = { LyricTiming.correctedPosition(smooth.advance(), songOffsetMs) }
         syncView.onSelectionChanged = { indexes -> renderQuoteBar(indexes) }
         syncView.onSelectionDismissed = { renderQuoteBar(emptyList()) }
         syncView.onLineLongPressed = press@ { index ->
             val line = lines.getOrNull(index) ?: return@press
             if (!line.isTimed) {
                 val updated = lines.toMutableList()
-                updated[index] = line.copy(startMs = player.positionMs)
+                updated[index] = line.copy(
+                    startMs = LyricTiming.correctedPosition(player.positionMs, songOffsetMs).coerceAtLeast(0L)
+                )
                 persist(updated)
                 toast("Stamped line ${index + 1}")
             } else {
@@ -575,6 +603,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     private fun loadForCurrent() {
         val track = player.current()
+        if (timingPanelOpen && timingTrackUri != track?.uri) {
+            finishTimingSheet(save = false)
+        }
         if (track == null) {
             titleView.text = "No song playing"
             subtitleView.text = "Play a song to sync its lyrics"
@@ -588,8 +619,13 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         syncView.plainStyle = prefs.plainLyrics
         syncView.wordByWord = prefs.lyricWordByWord
         titleView.text = prefs.displayTitle(track.uri, track.title)
-        // Pick up whatever correction this song earned on a previous listen.
-        songOffsetMs = prefs.lyricOffset(track.uri)
+        // Pick up whatever correction this song earned on a previous listen. An
+        // open Timing sheet keeps its draft across a lyrics/duration reload.
+        songOffsetMs = if (timingPanelOpen && timingTrackUri == track.uri) {
+            timingDraftOffsetMs
+        } else {
+            prefs.lyricOffset(track.uri)
+        }
         val loaded = loadLyrics(track)
         lines = loaded.first
         source = loaded.second
@@ -602,7 +638,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         if (songOffsetMs != 0L) {
             // Say it out loud in the subtitle: a sheet that is deliberately shifted
             // must not look like a bug, and the number is the undo.
-            subtitleView.text = "${subtitleView.text} \u00b7 ${if (songOffsetMs > 0) "+" else ""}${songOffsetMs} ms"
+            subtitleView.text = "${subtitleView.text} \u00b7 ${LyricTiming.label(songOffsetMs)}"
         }
         Artwork.load(this, track, 240) { bitmap -> if (bitmap != null) artView.setImageBitmap(bitmap) }
         renderControls()
@@ -626,17 +662,20 @@ class LyricsActivity : Activity(), PlayerController.Listener {
      */
     private fun shiftLyrics(deltaMs: Long) {
         val uri = player.current()?.uri ?: return
-        songOffsetMs = (songOffsetMs + deltaMs).coerceIn(-30_000L, 30_000L)
+        songOffsetMs = LyricTiming.clamp(songOffsetMs + deltaMs)
         prefs.setLyricOffset(uri, songOffsetMs)
         smooth.reset(player.positionMs)
-        syncView.jumpTo(Lrc.indexAt(lines, player.positionMs + songOffsetMs))
+        val corrected = LyricTiming.correctedPosition(player.positionMs, songOffsetMs)
+        syncView.setPosition(corrected)
+        syncView.clockNow(corrected)
+        syncView.jumpTo(Lrc.indexAt(lines, corrected))
         syncLoopLyrics()
         renderLoopState(animate = false)
+        refreshWidgetNow()
         toast(
             when {
                 songOffsetMs == 0L -> "Lyrics back in step"
-                songOffsetMs > 0L -> "Lyrics +${songOffsetMs} ms \u00b7 remembered for this song"
-                else -> "Lyrics ${songOffsetMs} ms \u00b7 remembered for this song"
+                else -> "${LyricTiming.label(songOffsetMs)} \u00b7 remembered for this song"
             }
         )
     }
@@ -646,9 +685,13 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         songOffsetMs = 0L
         prefs.clearLyricOffset(uri)
         smooth.reset(player.positionMs)
-        syncView.jumpTo(Lrc.indexAt(lines, player.positionMs))
+        val corrected = LyricTiming.correctedPosition(player.positionMs, songOffsetMs)
+        syncView.setPosition(corrected)
+        syncView.clockNow(corrected)
+        syncView.jumpTo(Lrc.indexAt(lines, corrected))
         syncLoopLyrics()
         renderLoopState(animate = false)
+        refreshWidgetNow()
         toast("Lyric offset cleared")
     }
 
@@ -856,7 +899,10 @@ class LyricsActivity : Activity(), PlayerController.Listener {
                         syncView.setLines(lines)
                         syncLoopLyrics()
                         renderLoopState(animate = false)
-                        activeIndex = Lrc.indexAt(lines, player.positionMs)
+                        activeIndex = Lrc.indexAt(
+                            lines,
+                            LyricTiming.correctedPosition(player.positionMs, songOffsetMs)
+                        )
                         syncView.jumpTo(activeIndex)
                         saveAll(quiet = true)
                         renderCounts(track)
@@ -891,9 +937,11 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     private fun seedPlayhead(attempt: Int = 0) {
         val position = player.positionMs
         smooth.sync(position, player.isPlaying)
-        val index = Lrc.indexAt(lines, position + songOffsetMs)
+        val corrected = LyricTiming.correctedPosition(position, songOffsetMs)
+        val index = Lrc.indexAt(lines, corrected)
         if (lines.isNotEmpty() && index >= 0) {
-            syncView.setPosition(position)
+            syncView.setPosition(corrected)
+            syncView.clockNow(corrected)
             syncView.jumpTo(index)
         }
         // The rows may not be measured on the very first pass; try again next frame
@@ -906,13 +954,187 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     private fun idFor(track: com.lyricssync.app.media.Track): String =
         "track-" + track.uri.hashCode().toUInt().toString(16)
 
+    // ---------------------------------------------------------------- timing sheet
+
+    private fun showTimingPanel() {
+        if (timingPanelOpen) return
+        val track = player.current() ?: run {
+            toast("Play a song first")
+            return
+        }
+        val content = LayoutInflater.from(this).inflate(R.layout.sheet_timing, null)
+        val wheel = content.findViewById<TimingWheelView>(R.id.timingWheel)
+        val label = content.findViewById<TextView>(R.id.timingOffsetLabel)
+
+        // A sheet always starts from the persisted value; any stale process-local
+        // draft belongs to a previous transaction, not to this opening.
+        prefs.clearLyricOffsetPreview(track.uri)
+        player.setLoopPreview(true)
+        timingPanelOpen = true
+        timingTrackUri = track.uri
+        timingOriginalOffsetMs = prefs.savedLyricOffset(track.uri)
+        timingDraftOffsetMs = timingOriginalOffsetMs
+        timingWheel = wheel
+        timingLabel = label
+        songOffsetMs = timingDraftOffsetMs
+
+        wheel.setOffsetMs(timingDraftOffsetMs)
+        label.text = LyricTiming.label(timingDraftOffsetMs)
+        wheel.onOffsetChanged = { value -> updateTimingDraft(value, updateWheel = false) }
+        content.findViewById<View>(R.id.timingTap).setOnClickListener { tapTimingLine() }
+        content.findViewById<View>(R.id.timingReset).setOnClickListener {
+            updateTimingDraft(0L, updateWheel = true)
+        }
+        content.findViewById<View>(R.id.timingStamp).setOnClickListener { stampNextLine() }
+        content.findViewById<View>(R.id.timingCancel).setOnClickListener {
+            finishTimingSheet(save = false)
+        }
+        content.findViewById<View>(R.id.timingSave).setOnClickListener {
+            finishTimingSheet(save = true)
+        }
+
+        timingDialog = Sheets.show(
+            this,
+            content,
+            0.78f,
+            onDismiss = { onTimingSheetDismissed() },
+            animate = systemAnimationsEnabled(),
+            spring = true
+        )
+    }
+
+    private fun onTimingSheetDismissed() {
+        if (!timingPanelOpen) return
+        finishTimingSheet(save = false, dismiss = false)
+    }
+
+    /**
+     * Finish the transaction. Cancel/back clears only the in-memory preview;
+     * Save writes the existing per-song preference and never rewrites lyrics.
+     */
+    private fun finishTimingSheet(save: Boolean, restore: Boolean = true, dismiss: Boolean = true) {
+        if (!timingPanelOpen) {
+            if (dismiss) timingDialog?.dismiss()
+            return
+        }
+        val uri = timingTrackUri
+        val original = timingOriginalOffsetMs
+        val draft = timingDraftOffsetMs
+        val dialog = timingDialog
+
+        timingPanelOpen = false
+        player.setLoopPreview(false)
+        timingDialog = null
+        timingWheel?.onOffsetChanged = null
+        timingWheel = null
+        timingLabel = null
+
+        if (uri != null) {
+            if (save) prefs.setLyricOffset(uri, draft)
+            else prefs.clearLyricOffsetPreview(uri)
+        }
+        if (restore && uri == player.current()?.uri) {
+            songOffsetMs = if (save) draft else original
+            refreshTimingPreview()
+        }
+        refreshWidgetNow()
+
+        timingTrackUri = null
+        timingOriginalOffsetMs = 0L
+        timingDraftOffsetMs = 0L
+        if (dismiss) dialog?.dismiss()
+    }
+
+    private fun updateTimingDraft(value: Long, updateWheel: Boolean) {
+        val uri = timingTrackUri ?: return
+        if (player.current()?.uri != uri) return
+        val clamped = LyricTiming.clamp(value)
+        timingDraftOffsetMs = clamped
+        songOffsetMs = clamped
+        if (updateWheel) timingWheel?.setOffsetMs(clamped)
+        timingLabel?.text = LyricTiming.label(clamped)
+        prefs.previewLyricOffset(uri, clamped)
+        refreshTimingPreview()
+    }
+
+    /** Update every visible timing consumer without waiting for another audio tick. */
+    private fun refreshTimingPreview() {
+        if (::syncView.isInitialized) {
+            val corrected = LyricTiming.correctedPosition(player.positionMs, songOffsetMs)
+            syncView.setPosition(corrected)
+            syncView.clockNow(corrected)
+        }
+        syncLoopLyrics()
+        updateTimingBoundary()
+        timingHandler.removeCallbacks(widgetPreviewRefresh)
+        timingHandler.postDelayed(widgetPreviewRefresh, 250L)
+    }
+
+    private fun refreshWidgetNow() {
+        timingHandler.removeCallbacks(widgetPreviewRefresh)
+        com.lyricssync.app.widget.LyricsWidgetProvider.refresh(this)
+    }
+
+    private fun updateTimingBoundary() {
+        val corrected = LyricTiming.correctedPosition(player.positionMs, songOffsetMs)
+        val next = lines.getOrNull(Lrc.indexAt(lines, corrected) + 1)
+        player.lineBoundaryMs = next?.let { LyricTiming.audioStart(it.startMs, songOffsetMs) } ?: -1L
+    }
+
+    /** The button is the tap: use the line currently being sung at this instant. */
+    private fun tapTimingLine() {
+        if (player.current() == null) return
+        if (lines.none { it.isTimed }) {
+            toast("Untimed lyrics need timestamps first")
+            return
+        }
+        val corrected = LyricTiming.correctedPosition(player.positionMs, songOffsetMs)
+        val index = com.lyricssync.app.lrc.ActiveLine.activeAt(lines, corrected)
+        val line = lines.getOrNull(index)?.takeIf { it.isTimed && it.text.isNotBlank() }
+            ?: lines.lastOrNull { it.isTimed && it.text.isNotBlank() && it.startMs <= corrected }
+        if (line == null) {
+            toast("Wait for a timed lyric line")
+            return
+        }
+        val offset = LyricTiming.offsetForTap(line.startMs, player.positionMs) ?: return
+        updateTimingDraft(offset, updateWheel = true)
+        toast(LyricTiming.label(offset))
+    }
+
+    private fun restoreTimingState(state: Bundle?) {
+        if (state == null || !state.getBoolean(STATE_TIMING_OPEN, false)) return
+        val uri = state.getString(STATE_TIMING_URI) ?: return
+        if (player.current()?.uri != uri) return
+        val original = state.getLong(STATE_TIMING_ORIGINAL, prefs.savedLyricOffset(uri))
+        val draft = LyricTiming.clamp(state.getLong(STATE_TIMING_DRAFT, original))
+        showTimingPanel()
+        if (!timingPanelOpen) return
+        timingOriginalOffsetMs = original
+        updateTimingDraft(draft, updateWheel = true)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (timingPanelOpen) {
+            outState.putBoolean(STATE_TIMING_OPEN, true)
+            outState.putString(STATE_TIMING_URI, timingTrackUri)
+            outState.putLong(STATE_TIMING_ORIGINAL, timingOriginalOffsetMs)
+            outState.putLong(STATE_TIMING_DRAFT, timingDraftOffsetMs)
+        }
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        timingWheel?.setOffsetMs(timingDraftOffsetMs)
+    }
+
     // ---------------------------------------------------------------- editing
 
     private fun stampNextLine() {
         val track = player.current() ?: return
         if (lines.isEmpty()) {
             toast("Add lyrics first")
-            editFullSheet()
+            if (!timingPanelOpen) editFullSheet()
             return
         }
         val index = lines.indexOfFirst { !it.isTimed }
@@ -921,7 +1143,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
             return
         }
         val updated = lines.toMutableList()
-        updated[index] = updated[index].copy(startMs = player.positionMs)
+        updated[index] = updated[index].copy(
+            startMs = LyricTiming.correctedPosition(player.positionMs, songOffsetMs).coerceAtLeast(0L)
+        )
         persist(updated)
         toast("Stamped line ${index + 1}")
         renderCounts(track)
@@ -958,7 +1182,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         }
         content.findViewById<View>(R.id.lineEdRestamp).setOnClickListener {
             val updated = lines.toMutableList()
-            updated[index] = updated[index].copy(startMs = player.positionMs)
+            updated[index] = updated[index].copy(
+                startMs = LyricTiming.correctedPosition(player.positionMs, songOffsetMs).coerceAtLeast(0L)
+            )
             persist(updated)
             render()
         }
@@ -1016,7 +1242,10 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         syncView.setLines(lines)
         syncLoopLyrics()
         renderLoopState(animate = false)
-        activeIndex = Lrc.indexAt(lines, player.positionMs)
+        activeIndex = Lrc.indexAt(
+            lines,
+            LyricTiming.correctedPosition(player.positionMs, songOffsetMs)
+        )
         syncView.jumpTo(activeIndex)
         saveAll(quiet = true)
     }
@@ -1067,8 +1296,28 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     private fun exportLrc() {
         val track = player.current() ?: return
+        val message = if (songOffsetMs == 0L) {
+            "Export the original timestamps, or include the saved timing offset."
+        } else {
+            "Include ${LyricTiming.label(songOffsetMs)} in this export copy? " +
+                "The original lyrics file will not be changed."
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Export lyrics")
+            .setMessage(message)
+            .setNegativeButton("Original") { _, _ -> exportLrc(includeOffset = false) }
+            .setPositiveButton("Include offset") { _, _ -> exportLrc(includeOffset = true) }
+            .setNeutralButton("Cancel", null)
+            .show()
+    }
+
+    private fun exportLrc(includeOffset: Boolean) {
+        val track = player.current() ?: return
         val doc = LrcDocument()
-        doc.lines.addAll(lines)
+        // Shift a copy only. saveAll() and the sibling/source LRC stay untouched.
+        doc.lines.addAll(
+            if (includeOffset) LyricTiming.shiftedLines(lines, songOffsetMs) else lines
+        )
         doc.tags["ti"] = track.title
         doc.tags["ar"] = track.subtitle
         val name = track.title.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifEmpty { "lyrics" }
@@ -1159,11 +1408,15 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     }
 
     override fun onPause() {
+        // Leaving the screen abandons an unsaved wheel draft, just like Cancel/back.
+        if (timingPanelOpen) finishTimingSheet(save = false)
         window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onPause()
     }
 
     override fun onTrackChanged(track: com.lyricssync.app.media.Track?) {
+        // A draft belongs to the old song; never apply it to the new track.
+        if (timingPanelOpen) finishTimingSheet(save = false)
         // A new song starts a new timeline: never carry the old playhead across.
         smooth.reset(0L)
         // Warm the next song's lyrics while this one plays, so the sheet does not
@@ -1197,8 +1450,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         mood?.tick()
         // Tell the player when the *next* line starts, so the sleep timer's fade can
         // end on a line instead of mid-word. Cheap: the array is already sorted.
-        player.lineBoundaryMs = lines.getOrNull(Lrc.indexAt(lines, positionMs + songOffsetMs) + 1)
-            ?.startMs?.minus(songOffsetMs) ?: -1L
+        val corrected = LyricTiming.correctedPosition(positionMs, songOffsetMs)
+        player.lineBoundaryMs = lines.getOrNull(Lrc.indexAt(lines, corrected) + 1)
+            ?.let { LyricTiming.audioStart(it.startMs, songOffsetMs) } ?: -1L
         // The seek bar is held while the user drags it; the lyrics are not. They
         // used to be skipped along with the bar, so the sheet froze mid-drag and
         // stayed frozen if the drag ended without a stop event (an accidental
@@ -1220,9 +1474,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         }
         // Interpolate the tick, then let the view binary-search and spring from it.
         smooth.onTick(positionMs, playing)
-        syncView.setPosition(positionMs)
+        syncView.setPosition(corrected)
         // Lyric memories: count each line once, when it becomes the active one.
-        val current = Lrc.indexAt(lines, positionMs)
+        val current = Lrc.indexAt(lines, corrected)
         if (current >= 0 && current != memoryIndex) rememberLine(current)
         findViewById<ImageButton>(R.id.btnPlay).setImageResource(
             if (playing) R.drawable.ic_pause else R.drawable.ic_play
@@ -1230,6 +1484,8 @@ class LyricsActivity : Activity(), PlayerController.Listener {
     }
 
     override fun onDestroy() {
+        if (timingPanelOpen) finishTimingSheet(save = false)
+        timingHandler.removeCallbacks(widgetPreviewRefresh)
         super.onDestroy()
         mood?.release()
         player.removeListener(this)
@@ -1270,5 +1526,9 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         private const val SEED_RETRIES = 6
         private const val REQ_IMPORT = 3001
         private const val REQ_EXPORT = 3002
+        private const val STATE_TIMING_OPEN = "timing_open"
+        private const val STATE_TIMING_URI = "timing_uri"
+        private const val STATE_TIMING_ORIGINAL = "timing_original"
+        private const val STATE_TIMING_DRAFT = "timing_draft"
     }
 }

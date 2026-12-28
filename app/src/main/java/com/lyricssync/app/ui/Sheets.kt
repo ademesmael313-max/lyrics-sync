@@ -25,11 +25,19 @@ import com.lyricssync.app.storage.Prefs
  *  as a sheet does the job with three lines of code and no dependencies). */
 object Sheets {
 
-    fun show(activity: Activity, content: View, heightFraction: Float = 0.72f) {
+    fun show(
+        activity: Activity,
+        content: View,
+        heightFraction: Float = 0.72f,
+        onDismiss: (() -> Unit)? = null,
+        animate: Boolean = true,
+        spring: Boolean = false
+    ): android.app.AlertDialog {
         val colors = Theme.colors(activity)
+        val animateIn = animate && systemAnimationsEnabled(activity)
         val container = FrameLayout(activity)
         container.setBackgroundColor(0x88000000.toInt())
-        container.alpha = 0f
+        container.alpha = if (animateIn) 0f else 1f
         container.addView(
             content,
             FrameLayout.LayoutParams(
@@ -41,11 +49,16 @@ object Sheets {
         val dialog = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
             .setView(container)
             .create()
-        container.setOnClickListener { dismissAnimated(dialog, content, container) }
+        container.setOnClickListener {
+            if (animateIn) dismissAnimated(dialog, content, container) else dialog.dismiss()
+        }
         content.setOnClickListener { /* swallow */ }
         if (content.tag != "card") content.background = Theme.rounded(colors.surface, 0f)
         openSheet = dialog
-        dialog.setOnDismissListener { if (openSheet === dialog) openSheet = null }
+        dialog.setOnDismissListener {
+            if (openSheet === dialog) openSheet = null
+            onDismiss?.invoke()
+        }
         dialog.show()
         // AlertDialog may apply its theme's wrap-content width during show(); set
         // the full-screen sheet bounds afterward so match-parent content is truly
@@ -56,28 +69,37 @@ object Sheets {
             setGravity(Gravity.BOTTOM)
         }
 
-        // Sheets rise from the bottom edge and settle, while the scrim fades in.
         val lift = 48f * activity.resources.displayMetrics.density
-        content.translationY = lift
-        container.animate().alpha(1f).setDuration(160L).start()
-        content.animate()
-            .translationY(0f)
-            .setDuration(260L)
-            .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
-            .start()
+        if (animateIn) {
+            // Sheets rise from the bottom edge and settle, while the scrim fades in.
+            content.translationY = lift
+            container.animate().alpha(1f).setDuration(160L).start()
+            content.animate()
+                .translationY(0f)
+                .setDuration(260L)
+                .setInterpolator(
+                    if (spring) android.view.animation.OvershootInterpolator(1.35f)
+                    else android.view.animation.DecelerateInterpolator(1.6f)
+                )
+                .start()
 
-        // Stagger the direct children of the sheet so rows arrive one after another.
-        if (content is android.view.ViewGroup) {
-            for (index in 0 until content.childCount) {
-                val child = content.getChildAt(index)
-                child.alpha = 0f
-                child.translationY = lift * 0.4f
-                child.animate().alpha(1f).translationY(0f)
-                    .setStartDelay(60L + index * 30L)
-                    .setDuration(240L)
-                    .start()
+            // Stagger the direct children of the sheet so rows arrive one after another.
+            if (content is android.view.ViewGroup) {
+                for (index in 0 until content.childCount) {
+                    val child = content.getChildAt(index)
+                    child.alpha = 0f
+                    child.translationY = lift * 0.4f
+                    child.animate().alpha(1f).translationY(0f)
+                        .setStartDelay(60L + index * 30L)
+                        .setDuration(240L)
+                        .start()
+                }
             }
+        } else {
+            content.translationY = 0f
+            container.alpha = 1f
         }
+        return dialog
     }
 
     /** Programmatic close, used by the queue sheet's swipe-down gesture. */
@@ -96,6 +118,18 @@ object Sheets {
             .withEndAction { runCatching { dialog.dismiss() } }
             .start()
     }
+
+    private fun systemAnimationsEnabled(activity: Activity): Boolean = runCatching {
+        android.provider.Settings.Global.getFloat(
+            activity.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) != 0f && android.provider.Settings.Global.getFloat(
+            activity.contentResolver,
+            android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE,
+            1f
+        ) != 0f
+    }.getOrDefault(true)
 
     fun dp(activity: Activity, value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
 

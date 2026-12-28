@@ -24,6 +24,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.lyricssync.app.lrc.Lrc
 import com.lyricssync.app.lrc.LyricLine
+import com.lyricssync.app.lrc.LyricTiming
 import com.lyricssync.app.lrc.LyricsFinder
 import com.lyricssync.app.lrc.LyricsSync
 import com.lyricssync.app.media.MediaRepository
@@ -111,6 +112,8 @@ class LyricPopupService : Service(), PlayerController.Listener {
         }
     }
 
+    private var removeOffsetListener: (() -> Unit)? = null
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private val ticker = object : Runnable {
@@ -127,6 +130,11 @@ class LyricPopupService : Service(), PlayerController.Listener {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         createChannel()
         player.addListener(this)
+        removeOffsetListener = prefs.addLyricOffsetListener { uri, _ ->
+            if (shown && uri == player.current()?.uri) {
+                main.post { if (shown) tick() }
+            }
+        }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(prefsWatcher, android.content.IntentFilter(Prefs.ACTION_CARD_STYLE),
@@ -467,7 +475,8 @@ class LyricPopupService : Service(), PlayerController.Listener {
         }
         // Same per-song correction the lyrics sheet applies, so the floating card
         // and the sheet never disagree about where a line starts.
-        val corrected = position + prefs.lyricOffset(player.current()?.uri ?: "")
+        val offset = prefs.lyricOffset(track.uri)
+        val corrected = LyricTiming.correctedPosition(position, offset)
         linesView.setPlayhead(corrected)
         // The bloom and the live dot follow the music. Cheap: a float each.
         val energy = if (prefs.moodEngine) (moodEngine?.energy ?: computedEnergy()) else computedEnergy()
@@ -477,7 +486,7 @@ class LyricPopupService : Service(), PlayerController.Listener {
         liveDot.setPlaying(player.isPlaying)
         // Same rules as the sheet: the bold belongs to a sung line, and a stamp
         // that is replaced within a second is not a line change.
-        val index = com.lyricssync.app.lrc.ActiveLine.activeAt(lines, position)
+        val index = com.lyricssync.app.lrc.ActiveLine.activeAt(lines, corrected)
         if (index != activeIndex) {
             activeIndex = index
             linesView.setContent(lines, index)
@@ -541,7 +550,13 @@ class LyricPopupService : Service(), PlayerController.Listener {
         lines = local.first
         activeIndex = -2
         if (local.first.isNotEmpty()) {
-            linesView.setContent(lines, com.lyricssync.app.lrc.ActiveLine.activeAt(lines, player.positionMs))
+            linesView.setContent(
+                lines,
+                com.lyricssync.app.lrc.ActiveLine.activeAt(
+                    lines,
+                    LyricTiming.correctedPosition(player.positionMs, prefs.lyricOffset(track.uri))
+                )
+            )
             linesView.setBadge(local.second.tag())
             if (!manual) return
         }
@@ -616,7 +631,13 @@ class LyricPopupService : Service(), PlayerController.Listener {
                 lines = parsed
                 activeIndex = -2
                 linesView.setBadge(found.source.tag())
-                linesView.setContent(lines, com.lyricssync.app.lrc.ActiveLine.activeAt(lines, player.positionMs))
+                linesView.setContent(
+                    lines,
+                    com.lyricssync.app.lrc.ActiveLine.activeAt(
+                        lines,
+                        LyricTiming.correctedPosition(player.positionMs, prefs.lyricOffset(track.uri))
+                    )
+                )
                 Toast.makeText(this, "Lyrics found · ${found.source}", Toast.LENGTH_SHORT).show()
             }
         }.start()
@@ -900,6 +921,8 @@ class LyricPopupService : Service(), PlayerController.Listener {
         moodEngine?.release()
         moodEngine = null
         main.removeCallbacks(ticker)
+        removeOffsetListener?.invoke()
+        removeOffsetListener = null
         runCatching { unregisterReceiver(prefsWatcher) }
         player.removeListener(this)
         if (shown) {

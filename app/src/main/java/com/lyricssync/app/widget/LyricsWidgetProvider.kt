@@ -11,8 +11,10 @@ import com.lyricssync.app.LyricsActivity
 import com.lyricssync.app.NowPlayingActivity
 import com.lyricssync.app.PlayerActivity
 import com.lyricssync.app.R
+import com.lyricssync.app.LyricsStore
 import com.lyricssync.app.lrc.Lrc
 import com.lyricssync.app.lrc.LyricLine
+import com.lyricssync.app.lrc.LyricTiming
 import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.media.Track
 import com.lyricssync.app.player.PlayerController
@@ -73,12 +75,26 @@ class LyricsWidgetProvider : AppWidgetProvider() {
 
         private fun lineFor(context: Context, track: Track, positionMs: Long): String? {
             val file = MediaRepository.siblingLrc(track.folder)
-            val text = file?.let { runCatching { it.readText() }.getOrNull() } ?: return null
+            val stored = LyricsStore.library(context.filesDir).song(
+                "track-" + track.uri.hashCode().toUInt().toString(16)
+            )
+            val text = file?.let { runCatching { it.readText() }.getOrNull() }
+                ?: stored?.lrc?.takeIf { it.isNotBlank() }
+                ?: com.lyricssync.app.demo.DemoLyrics.forTrack(track)
+                ?: return null
             val lines: List<LyricLine> = Lrc.parse(text).sorted().lines
             // Plain lyrics get estimated timings, so the widget's line advances
             // with the song rather than staying on the first one.
-            val prepared = com.lyricssync.app.lrc.LyricsSync.prepare(lines, track.durationMs)
-            val index = Lrc.indexAt(prepared.lines, positionMs)
+            val prepared = com.lyricssync.app.lrc.LyricsSync.prepare(
+                lines,
+                track.durationMs,
+                Prefs(context).estimateTiming
+            )
+            val corrected = LyricTiming.correctedPosition(
+                positionMs,
+                Prefs(context).lyricOffset(track.uri)
+            )
+            val index = Lrc.indexAt(prepared.lines, corrected)
             if (index < 0) return prepared.lines.firstOrNull()?.text
             return prepared.lines.getOrNull(index)?.text
         }
