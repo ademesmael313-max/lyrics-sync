@@ -323,6 +323,11 @@ class Prefs(private val context: Context) {
         get() = prefs.getBoolean("keep_awake_lyrics", true)
         set(value) = prefs.edit().putBoolean("keep_awake_lyrics", value).apply()
 
+    /** Hide the lyric row in Driving mode; title and artist remain visible. */
+    var drivingHideLyrics: Boolean
+        get() = prefs.getBoolean("driving_hide_lyrics", true)
+        set(value) = prefs.edit().putBoolean("driving_hide_lyrics", value).apply()
+
     var followLyrics: Boolean
         get() = prefs.getBoolean(KEY_FOLLOW_LYRICS, true)
         set(value) = prefs.edit().putBoolean(KEY_FOLLOW_LYRICS, value).apply()

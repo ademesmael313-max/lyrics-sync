@@ -791,6 +791,11 @@ class SettingsActivity : Activity() {
             "Stops the display sleeping while the lyrics sheet is open",
             prefs.keepScreenOnLyrics
         ) { prefs.keepScreenOnLyrics = it },
+        SettingRow.Toggle(
+            "Hide lyrics in Driving mode",
+            "Show only the song title and artist while driving. On by default",
+            prefs.drivingHideLyrics
+        ) { prefs.drivingHideLyrics = it },
         SettingRow.Section("Resume"),
         SettingRow.Toggle(
             "Remember the queue",

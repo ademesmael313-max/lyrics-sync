@@ -699,6 +699,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         val entries = listOf(
             "Song info" to R.drawable.ic_info,
             "Add to queue" to R.drawable.ic_plus,
+            "Driving mode" to R.drawable.ic_play,
             "More actions" to R.drawable.ic_more
         )
         com.lyricssync.app.ui.GlassMenu.show(this, findViewById(R.id.npMore), null, entries) { index ->
@@ -708,6 +709,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
                     player.append(listOf(track))
                     toast("Added to queue")
                 }
+                2 -> startActivity(Intent(this, DrivingModeActivity::class.java))
                 else -> TrackSheet.show(this, track, player, player.sleepTimer)
             }
         }
