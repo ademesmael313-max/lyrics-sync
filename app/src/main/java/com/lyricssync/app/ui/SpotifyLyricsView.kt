@@ -76,6 +76,7 @@ class SpotifyLyricsView @JvmOverloads constructor(
     private var loopPulseAnimator: ValueAnimator? = null
     private var loopPulseProgress = 0f
     private var loopPulseVisible = false
+    private var loopPulsePending = false
 
     private val loopCapsulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -338,7 +339,9 @@ class SpotifyLyricsView @JvmOverloads constructor(
     /** Replaces the lyric list. Resets animation state and re-centres. */
     fun setLines(newLines: List<LyricLine>) {
         lines = newLines
-        clearLoopRange()
+        // A restart can arrive while new rows are being loaded. Keep its pending
+        // pulse so setLoopRange can deliver it once the new capsule exists.
+        clearLoopRange(preservePulse = true)
         selection.clear()
         onSelectionChanged?.invoke(emptyList())
         rowAnim = FloatArray(newLines.size)
@@ -359,9 +362,12 @@ class SpotifyLyricsView @JvmOverloads constructor(
     }
 
     /** Shows one soft capsule around the player-supplied inclusive row range. */
-    fun setLoopRange(firstLine: Int, lastLine: Int) {
+    @JvmOverloads
+    fun setLoopRange(firstLine: Int, lastLine: Int, animate: Boolean = true) {
         if (firstLine !in lines.indices || lastLine !in lines.indices) {
-            clearLoopRange()
+            // The rows may simply not be loaded yet; do not lose a restart pulse
+            // that is waiting for this range to become drawable.
+            clearLoopRange(preservePulse = true)
             return
         }
         val first = minOf(firstLine, lastLine)
@@ -370,14 +376,21 @@ class SpotifyLyricsView @JvmOverloads constructor(
         loopFirstLine = first
         loopLastLine = last
         if (!changed) {
+            // A reopen or a non-animated refresh must also settle an in-flight
+            // extension; otherwise the old animator can keep moving the capsule.
+            if (!animate) animateLoopCapsule(animate = false)
             invalidate()
+            if (loopPulsePending) pulseLoop()
             return
         }
-        animateLoopCapsule(animate = true)
+        animateLoopCapsule(animate = animate)
         invalidate()
+        if (loopPulsePending) pulseLoop()
     }
 
-    fun clearLoopRange() {
+    @JvmOverloads
+    fun clearLoopRange(preservePulse: Boolean = false) {
+        if (preservePulse && loopPulseVisible) loopPulsePending = true
         loopFirstLine = -1
         loopLastLine = -1
         loopCapsuleAnimator?.cancel()
@@ -385,6 +398,7 @@ class SpotifyLyricsView @JvmOverloads constructor(
         loopPulseAnimator?.cancel()
         loopPulseAnimator = null
         loopPulseVisible = false
+        if (!preservePulse) loopPulsePending = false
         loopCapsuleTop = 0f
         loopCapsuleBottom = 0f
         invalidate()
@@ -392,7 +406,12 @@ class SpotifyLyricsView @JvmOverloads constructor(
 
     /** Runs a short highlight along the capsule after each player restart. */
     fun pulseLoop() {
-        if (!loopRangeActive || !systemAnimationsEnabled()) return
+        if (!loopRangeActive) {
+            loopPulsePending = true
+            return
+        }
+        loopPulsePending = false
+        if (!systemAnimationsEnabled()) return
         loopPulseAnimator?.cancel()
         loopPulseProgress = 0f
         loopPulseVisible = true

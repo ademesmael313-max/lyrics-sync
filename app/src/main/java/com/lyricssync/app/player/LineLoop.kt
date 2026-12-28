@@ -85,11 +85,17 @@ class LineLoop {
         offsetMs = newOffsetMs
         durationMs = newDurationMs.coerceAtLeast(0L)
         if (previous == null) return Update(rangeChanged = false, ended = false)
-        val sameFirst = lines.getOrNull(previous.firstLine) == previousEndpoints?.first
-        val sameLast = lines.getOrNull(previous.lastLine) == previousEndpoints?.second
+        val firstEndpoint = previousEndpoints?.first
+        val lastEndpoint = previousEndpoints?.second
+        val sameFirst = firstEndpoint != null &&
+            lines.getOrNull(previous.firstLine)?.text == firstEndpoint.text
+        val sameLast = lastEndpoint != null &&
+            lines.getOrNull(previous.lastLine)?.text == lastEndpoint.text
         if (!sameFirst || !sameLast) {
-            // A valid replacement at the same row index is still a different
-            // lyric. Do not silently carry the old audio range onto new words.
+            // Different words at an endpoint mean the old audio range no longer
+            // describes the same lyric. A same-word timestamp refresh is instead
+            // recalculated below, which keeps screen reopens and timing estimates
+            // from discarding an otherwise valid loop.
             endRange()
             return Update(rangeChanged = true, ended = true)
         }

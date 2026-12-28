@@ -733,6 +733,9 @@ class PlayerController(private val context: Context) {
         volumeLevel = store.volume
         balanceLevel = store.eqBalance
         speedLevel = store.playbackSpeed
+        // The loaded player and the loop model must agree on the saved normal
+        // speed. The next loop captures this value, and ending a loop restores it.
+        lineLoop.setNormalSpeed(speedLevel)
         duckFactor = 1f
         levelFactor = levelFor(track)
         applyOutputGains()
