@@ -272,6 +272,15 @@
                     android:text="Sync" />
 
                 <Button
+                    android:id="@+id/btnTiming"
+                    style="@style/Button.SyncChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:minHeight="36dp"
+                    android:text="Timing" />
+
+                <Button
                     android:id="@+id/btnEditLyrics"
                     style="@style/Button.SyncChip"
                     android:layout_width="wrap_content"
@@ -293,6 +302,14 @@
                     android:layout_width="0dp"
                     android:layout_height="1dp"
                     android:layout_weight="1" />
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:orientation="horizontal">
 
                 <Button
                     android:id="@+id/btnFloatingNow"
@@ -370,7 +387,6 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:layout_weight="1"
-                    android:visibility="gone"
                     android:text="@string/export_lrc" />
 
                 <Button

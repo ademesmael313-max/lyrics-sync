@@ -1,6 +1,7 @@
 package com.lyricssync.app.player
 
 import com.lyricssync.app.lrc.LyricLine
+import com.lyricssync.app.lrc.LyricTiming
 import kotlin.math.abs
 
 /**
@@ -14,7 +15,8 @@ import kotlin.math.abs
  * and untimed rows. Only a timed row with words can be an endpoint; any timed
  * row can be the next-line timing boundary. Duplicate or non-increasing stamps
  * are skipped so they cannot turn a loop into a zero-length restart. The audio
- * timeline is the lyric timeline minus [offsetMs], matching LyricsActivity's clock.
+ * timeline is the lyric timeline plus [offsetMs], matching LyricsActivity's clock.
+ * Positive offsets therefore move an audible line later in the audio.
  */
 class LineLoop {
 
@@ -74,7 +76,8 @@ class LineLoop {
     fun updateLyrics(
         newLines: List<LyricLine>,
         newOffsetMs: Long,
-        newDurationMs: Long
+        newDurationMs: Long,
+        preserveRangeOnInvalid: Boolean = false
     ): Update {
         val previous = range
         val previousEndpoints = endpointLines
@@ -99,6 +102,10 @@ class LineLoop {
             durationMs = durationMs
         )
         if (updated == null) {
+            // A transient wheel draft may push an endpoint before zero or past
+            // the song. Keep the old loop alive until Save/Cancel finalizes it;
+            // the next update recalculates from the new lines and offset.
+            if (preserveRangeOnInvalid) return Update(rangeChanged = false, ended = false)
             endRange()
             return Update(rangeChanged = true, ended = true)
         }
@@ -107,10 +114,13 @@ class LineLoop {
     }
 
     /** Recalculates a song-end boundary when MediaPlayer reports its duration. */
-    fun updateDuration(newDurationMs: Long): Update {
+    fun updateDuration(
+        newDurationMs: Long,
+        preserveRangeOnInvalid: Boolean = false
+    ): Update {
         val normalized = newDurationMs.coerceAtLeast(0L)
         if (normalized == durationMs) return Update(rangeChanged = false, ended = false)
-        return updateLyrics(lines, offsetMs, normalized)
+        return updateLyrics(lines, offsetMs, normalized, preserveRangeOnInvalid)
     }
 
     /**
@@ -202,7 +212,7 @@ class LineLoop {
 
         /**
          * Calculates an audio-timeline range. [offsetMs] has the same sign as
-         * LyricsActivity.songOffsetMs: audio start = lyric start - offset.
+         * LyricsActivity.songOffsetMs: audio start = lyric start + offset.
          */
         fun calculateRange(
             lines: List<LyricLine>,
@@ -261,7 +271,7 @@ class LineLoop {
         }
 
         private fun audioStart(line: LyricLine, offsetMs: Long): Long =
-            (line.startMs - offsetMs).coerceAtLeast(0L)
+            LyricTiming.audioStart(line.startMs, offsetMs)
 
         private fun normalizeSpeed(speed: Float): Float = speed.coerceIn(0.5f, 2f)
     }

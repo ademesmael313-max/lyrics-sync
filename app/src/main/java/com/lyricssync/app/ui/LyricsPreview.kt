@@ -11,6 +11,7 @@ import com.lyricssync.app.LyricsStore
 import com.lyricssync.app.R
 import com.lyricssync.app.lrc.Lrc
 import com.lyricssync.app.lrc.LyricLine
+import com.lyricssync.app.lrc.LyricTiming
 import com.lyricssync.app.lrc.LyricsSync
 import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.media.Track
@@ -41,6 +42,7 @@ class LyricsPreview(private val activity: Activity) {
     private val prefs = Prefs(activity)
 
     private var trackKey: String? = null
+    private var currentUri: String? = null
     private var lines: List<LyricLine> = emptyList()
     private var activeIndex = -1
 
@@ -57,12 +59,14 @@ class LyricsPreview(private val activity: Activity) {
     fun load(track: Track?) {
         if (track == null) {
             trackKey = null
+            currentUri = null
             lines = emptyList()
             activeIndex = -1
             card.visibility = View.GONE
             return
         }
         val key = track.uri
+        currentUri = key
         if (key == trackKey) return
         trackKey = key
         // Blank immediately: the previous song's words must never linger.
@@ -101,7 +105,11 @@ class LyricsPreview(private val activity: Activity) {
     }
 
     private fun render(positionMs: Long) {
-        val index = Lrc.indexAt(lines, positionMs)
+        val corrected = LyricTiming.correctedPosition(
+            positionMs,
+            prefs.lyricOffset(currentUri.orEmpty())
+        )
+        val index = Lrc.indexAt(lines, corrected)
         val target = if (index >= 0) index else firstTimedIndex()
         if (target < 0) return
         if (target == activeIndex) return
