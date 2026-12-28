@@ -2,9 +2,9 @@
 
 ## Plain-English plan
 
-1. **Keep the timing rules in pure Kotlin.** `LineLoop.kt` owns selectable endpoints, inclusive row ranges, the 300 ms lead-in, the next strictly increasing timed-row boundary (or song end), repeat count, lyric offsets, duration changes, and the three temporary speeds. It has no Android views.
+1. **Keep the timing rules in pure Kotlin.** `LineLoop.kt` owns selectable endpoints, inclusive row ranges, the 300 ms lead-in, the next strictly increasing timed-row boundary (or song end), repeat count, lyric offsets, duration changes, and the three temporary speeds. Same-word timestamp refreshes recalculate the range without resetting repeats; changed words or an untimed endpoint still end it. It has no Android views.
 2. **Keep playback in `PlayerController`.** The player owns the active range and its 25 ms checker, so looping continues with the lyrics screen closed. It coalesces seeks to the latest target, uses API 26+ `MediaPlayer.SEEK_CLOSEST` with the legacy fallback, suppresses crossfade/preload while looping, ends the range on a song change or an outside seek, and preserves it across pause.
-3. **Use the existing lyric screen for controls only.** `LyricsActivity` wires the loop button and player callbacks. `SpotifyLyricsView` draws the accent capsule, dims rows outside it, animates extensions, and pulses on restart. With loop mode off, a line tap falls through to the original seek/quote behavior. `SyncView.kt` is unchanged.
+3. **Use the existing lyric screen for controls only.** `LyricsActivity` wires the loop button and player callbacks. `SpotifyLyricsView` draws the accent capsule, dims rows outside it, animates extensions, and pulses on restart. Pending pulses survive row reloads, non-animated restores settle the capsule immediately, and reopening re-renders the player-owned range. With loop mode off, a line tap falls through to the original seek/quote behavior. `SyncView.kt` is unchanged.
 4. **Make the floating bar small and temporary-speed aware.** It shows the inclusive line range and repeat count, offers 0.5x/0.75x/1x, and restores the user's normal speed when the range ends. The bar and capsule have non-animated fallbacks when system animations are disabled.
 
 ## New files and IDs (declared before the code below)
@@ -21,9 +21,9 @@ New view IDs, all prefixed with `loop`:
 
 Modified files: `LyricsActivity.kt`, `player/PlayerController.kt`, `ui/SpotifyLyricsView.kt`, and `layout/screen_sync.xml`. No existing view ID was renamed or removed; `SyncView.kt`, `Prefs.kt`, and the existing timing classes are unchanged. The new player listener callbacks and loop-specific view/activity methods are new APIs introduced by this feature, not pre-existing APIs.
 
-## Exact file-by-file old/new code
+## Initial implementation: exact file-by-file old/new code (snapshot)
 
-For modified files, the unified diffs below are the exact old/new code (`--- a/...` is old and `+++ b/...` is new). New files are shown in full with old content explicitly marked absent. Temporary compiler stubs are not part of the app and are not included.
+For modified files, the unified diffs below are the exact old/new code from the initial implementation (`--- a/...` is old and `+++ b/...` is new). New files are shown in full with old content explicitly marked absent. Temporary compiler stubs are not part of the app and are not included. The current follow-up changes are summarized separately below; the current source and test files are authoritative.
 
 
 ### `app/src/main/java/com/lyricssync/app/LyricsActivity.kt` — old/new unified diff
@@ -1804,11 +1804,23 @@ class LineLoopTest {
 }
 ```
 
+## Current follow-up audit
+
+The current working-tree diff changes only these implementation/test files, plus this report:
+
+- `player/LineLoop.kt`: same-word endpoint timestamp refreshes now recalculate the range; changed words or an untimed endpoint still end it.
+- `player/PlayerController.kt`: a track load synchronizes the loop model's saved normal speed with the loaded player speed.
+- `LyricsActivity.kt`: non-animated restores are passed to the capsule, and restart rendering happens before pulse delivery.
+- `ui/SpotifyLyricsView.kt`: capsule restoration can be non-animated, a pending restart pulse is retained until rows are available, and `@JvmOverloads` preserves the existing Java call signatures.
+- `player/LineLoopTest.kt`: adds same-word refresh, untimed-endpoint, backward-extension, and normal-speed-restoration tests.
+
+The exact old/new unified patch is the current `git diff` for those files. No libraries, dependency files, or view IDs were added or changed.
+
 ## JUnit range-calculation tests
 
-`LineLoopTest.kt` contains 15 JUnit tests covering the 300 ms lead-in, extension across blank/untimed rows, ending by tapping inside or disabling mode, song-end and duration updates, duplicate timestamps, blank timed boundaries, very short positive ranges, offset changes, endpoint edits/replacement, speed choices/restoration, tick boundaries, and repeat counting.
+`LineLoopTest.kt` contains 21 JUnit tests covering the 300 ms lead-in, forward and backward extension across blank/untimed rows, ending by tapping inside or disabling mode, song-end and duration updates, duplicate timestamps, blank timed boundaries, very short positive ranges, offset changes, same-word timestamp refreshes, invalid endpoint edits/replacement, speed choices/restoration, tick boundaries, and repeat counting.
 
-The tests were compiled and run with the temporary desktop Kotlin/JUnit-compatible runner: **15 passed**. They are ordinary JUnit 4 tests and can also be run by Gradle in a normal Android development environment with:
+These are ordinary JUnit 4 tests. Java is unavailable in this sandbox, so they have **not** been compiled or executed here. They can be run by Gradle in a normal Android development environment with:
 
 ```bash
 ./gradlew testDebugUnitTest --tests 'com.lyricssync.app.player.LineLoopTest'
@@ -1816,14 +1828,12 @@ The tests were compiled and run with the temporary desktop Kotlin/JUnit-compatib
 
 ## Validation performed
 
-- Pure `LineLoop`/`LineLoopTest` desktop run: **15/15 passed**.
-- Targeted `kotlinc` compilation of the real player/timing sources: **passed with warnings only**.
-- Targeted `kotlinc` compilation of the real `SpotifyLyricsView` sources: **passed**.
-- Targeted `kotlinc` compilation of `LyricsActivity` against the real player/view APIs and temporary Android stubs: **passed with warnings only**.
-- Both changed layouts parse as XML; all nine new IDs are declared exactly once; `git diff --check` passes.
+- `git diff --check`: passed.
+- All layout XML files parsed successfully; the loop ID reference check found no missing IDs.
+- The edited loop API call sites and the 21 JUnit test declarations were checked statically.
 - No project dependency or library files were changed.
 
-A full Gradle/Android build and phone validation were **not** possible in this sandbox. `./gradlew testDebugUnitTest --offline` attempted to download Gradle 8.14.3 and failed with an SSL handshake error; no Android SDK or `adb` is installed. The targeted stub compiles are not a substitute for a real Android build or device test.
+A full Gradle/Android build, JUnit run, APK build, and phone validation were **not** performed in this sandbox because Java and ADB are unavailable. Static checks are not a substitute for those runtime checks.
 
 ## Phone testing checklist
 

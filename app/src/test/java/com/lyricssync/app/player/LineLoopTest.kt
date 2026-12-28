@@ -260,6 +260,72 @@ class LineLoopTest {
     }
 
     @Test
+    fun sameWordTimestampRefreshRecalculatesWithoutEndingTheLoop() {
+        val original = lines(1_000L to "one", 5_000L to "two", 9_000L to "three")
+        val loop = armedLoop(original)
+        loop.selectLine(0, 1.5f)
+        assertTrue(loop.setTemporarySpeed(0.5f))
+        loop.restarted()
+
+        val refreshed = original.mapIndexed { index, line ->
+            if (index == 0) line.copy(startMs = 1_500L) else line
+        }
+        val update = loop.updateLyrics(refreshed, 0L, 30_000L)
+
+        assertFalse(update.ended)
+        assertTrue(update.rangeChanged)
+        assertEquals(1_200L, loop.range!!.startMs)
+        assertEquals(5_000L, loop.range!!.endMs)
+        assertEquals(1, loop.repeatCount)
+        assertEquals(0.5f, loop.temporarySpeed, 0.001f)
+    }
+
+    @Test
+    fun sameWordEndpointThatBecomesUntimedEndsTheLoop() {
+        val loop = armedLoop(lines(1_000L to "one", 5_000L to "two"))
+        loop.selectLine(0, 1f)
+
+        val update = loop.updateLyrics(
+            lines(-1L to "one", 5_000L to "two"),
+            0L,
+            30_000L
+        )
+
+        assertTrue(update.ended)
+        assertNull(loop.range)
+    }
+
+    @Test
+    fun secondTapCanExtendBackwardsThroughEveryRowBetween() {
+        val loop = armedLoop(
+            lines(1_000L to "one", 3_000L to "two", 5_000L to "three", 9_000L to "four")
+        )
+        loop.selectLine(2, 1f)
+
+        val extended = loop.selectLine(0, 1f)
+
+        assertEquals(LineLoop.TapResult.EXTENDED, extended.result)
+        assertEquals(0, extended.range!!.firstLine)
+        assertEquals(2, extended.range.lastLine)
+        assertEquals(700L, extended.range.startMs)
+        assertEquals(9_000L, extended.range.endMs)
+    }
+
+    @Test
+    fun normalSpeedChangedDuringLoopIsRestoredWhenItEnds() {
+        val loop = armedLoop(lines(1_000L to "one", 5_000L to "two"))
+        loop.selectLine(0, 1.5f)
+        assertTrue(loop.setTemporarySpeed(0.5f))
+
+        loop.setNormalSpeed(1.25f)
+        assertEquals(0.5f, loop.temporarySpeed, 0.001f)
+        loop.endRange()
+
+        assertEquals(1.25f, loop.normalSpeed, 0.001f)
+        assertEquals(1.25f, loop.temporarySpeed, 0.001f)
+    }
+
+    @Test
     fun disablingModeEndsAnActiveRange() {
         val loop = armedLoop(lines(1_000L to "one", 5_000L to "two"))
         loop.selectLine(0, 1f)

@@ -520,7 +520,7 @@ class LyricsActivity : Activity(), PlayerController.Listener {
         if (!::syncView.isInitialized) return
         val range = player.loopRange
         if (range == null) syncView.clearLoopRange()
-        else syncView.setLoopRange(range.firstLine, range.lastLine)
+        else syncView.setLoopRange(range.firstLine, range.lastLine, animate = animate)
 
         val button = findViewById<ImageButton>(R.id.loopButton)
         button.setImageResource(if (player.loopMode) R.drawable.ic_repeat_one else R.drawable.ic_repeat)
@@ -1440,7 +1440,13 @@ class LyricsActivity : Activity(), PlayerController.Listener {
 
     override fun onLoopRestarted() {
         if (!::syncView.isInitialized || isDestroyed) return
-        runOnUiThread { syncView.pulseLoop() }
+        runOnUiThread {
+            // A restart can arrive just as a recreated screen is loading its rows.
+            // Render the player-owned range first so the pulse has a capsule to
+            // travel along instead of being dropped with an empty view.
+            renderLoopState(animate = false)
+            syncView.pulseLoop()
+        }
     }
 
     override fun onProgress(positionMs: Long, durationMs: Long) = onTick(positionMs, durationMs, player.isPlaying)
