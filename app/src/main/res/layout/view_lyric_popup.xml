@@ -1,63 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-    Floating lyric card, laid out like the reference:
-    a flat slate panel with the song line, a hairline separator, the big lyric,
-    a header "state" bubble + ⋮, and a bottom strip of "A" · up/down grip · "+".
-    The grey × bubble floats below the card, aligned to its left edge.
--->
+<!-- One living lyric island. LyricIslandView owns the shell, cover, lyrics and
+     card-only chrome; the service owns only the overlay window and playback. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true">
 
-    <!-- Overflow menu, drawn inside the overlay card. A platform dialog cannot be
-         shown from a Service context, so the menu lives here instead. -->
-    <ScrollView
-        android:id="@+id/popupMenu"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layout_marginBottom="38dp"
-        android:background="@drawable/bg_popup_card"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp"
-        android:paddingTop="10dp"
-        android:paddingBottom="10dp"
-        android:visibility="gone">
-
-        <LinearLayout
-            android:id="@+id/popupMenuRows"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical" />
-    </ScrollView>
-
-    <!-- Shell: rounded translucent panel with an aurora border and an accent
-         bloom. The card is a window child, so the system will not round it for us;
-         bg_popup_card cannot be used here without leaving four hard corners. -->
-    <com.lyricssync.app.ui.PopupCardShell
-        android:id="@+id/popupShell"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layout_marginBottom="38dp" />
-
-    <LinearLayout
+    <com.lyricssync.app.ui.LyricIslandView
         android:id="@+id/popupCard"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_marginBottom="38dp"
-        android:orientation="vertical"
-        android:tag="card"
-        android:background="@android:color/transparent"
-        android:paddingTop="14dp"
-        android:paddingBottom="6dp">
+        android:clickable="true"
+        android:focusable="true"
+        android:contentDescription="Lyric island. Tap to change size.">
 
-        <!-- Header: title + artist on the left, state bubble and overflow right -->
+        <com.lyricssync.app.ui.PopupCardShell
+            android:id="@+id/popupShell"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <ImageView
+            android:id="@+id/popupCover"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_art_placeholder"
+            android:contentDescription="Album cover"
+            android:scaleType="centerCrop"
+            android:src="@drawable/ic_music_note" />
+
+        <com.lyricssync.app.ui.IslandEqualizerView
+            android:id="@+id/popupEqualizer"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <com.lyricssync.app.ui.PopupLyricsView
+            android:id="@+id/popupLines"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
         <LinearLayout
             android:id="@+id/popupHeader"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:paddingStart="16dp"
+            android:orientation="horizontal"
             android:paddingEnd="6dp">
 
             <LinearLayout
@@ -70,22 +56,21 @@
                     android:id="@+id/popupTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:textColor="@color/text_primary"
-                    android:textSize="17sp"
-                    android:fontFamily="sans-serif-medium"
-                    android:maxLines="1"
                     android:ellipsize="end"
-                    android:text="Nothing playing" />
+                    android:maxLines="1"
+                    android:text="Nothing playing"
+                    android:textColor="@color/text_primary"
+                    android:textSize="17sp" />
 
                 <TextView
                     android:id="@+id/popupArtist"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:paddingTop="1dp"
                     android:textColor="@color/text_secondary"
-                    android:textSize="13sp"
-                    android:maxLines="1"
-                    android:ellipsize="end" />
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <ProgressBar
@@ -97,7 +82,6 @@
                 android:indeterminateTint="@color/text_secondary"
                 android:visibility="gone" />
 
-            <!-- Live indicator: a dot that pulses with the song -->
             <com.lyricssync.app.ui.PulseDot
                 android:id="@+id/popupState"
                 android:layout_width="26dp"
@@ -109,93 +93,90 @@
                 android:layout_width="40dp"
                 android:layout_height="40dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="More"
                 android:src="@drawable/ic_more"
-                android:tint="@color/text_primary"
-                android:contentDescription="More" />
+                android:tint="@color/text_primary" />
         </LinearLayout>
 
         <View
             android:id="@+id/popupDivider"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="1dp"
-            android:layout_marginStart="18dp"
-            android:layout_marginEnd="18dp"
-            android:layout_marginTop="12dp"
             android:background="@drawable/bg_popup_divider" />
 
-        <com.lyricssync.app.ui.PopupLyricsView
-            android:id="@+id/popupLines"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:minHeight="72dp" />
-
-        <!-- Bottom strip: type size, height grip, find lyrics -->
         <LinearLayout
-            android:layout_width="match_parent"
+            android:id="@+id/popupBottom"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:paddingTop="2dp"
-            android:paddingBottom="4dp">
+            android:orientation="horizontal"
+            android:paddingStart="60dp"
+            android:paddingEnd="10dp">
 
             <ImageButton
                 android:id="@+id/popupTextOptions"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Text size"
                 android:src="@drawable/ic_text_size"
-                android:tint="@color/text_primary"
-                android:contentDescription="Text size" />
+                android:tint="@color/text_primary" />
 
             <View
                 android:layout_width="0dp"
                 android:layout_height="1dp"
                 android:layout_weight="1" />
 
+            <!-- Retained for the existing CardTransparency tint helper. Stage 1
+                 intentionally does not resize the WindowManager every frame. -->
             <ImageButton
                 android:id="@+id/popupResize"
-                android:layout_width="52dp"
+                android:layout_width="44dp"
                 android:layout_height="44dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Resize"
                 android:src="@drawable/ic_resize"
-                android:tint="@color/text_secondary"
-                android:contentDescription="Drag to resize" />
-
-            <View
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
+                android:visibility="gone" />
 
             <ImageButton
                 android:id="@+id/popupAdd"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Find lyrics"
                 android:src="@drawable/ic_plus"
-                android:tint="@color/text_primary"
-                android:contentDescription="Find lyrics" />
+                android:tint="@color/text_primary" />
         </LinearLayout>
+    </com.lyricssync.app.ui.LyricIslandView>
 
-        <!-- The header area doubles as the drag handle for moving the card. -->
-        <View
-            android:id="@+id/popupDrag"
-            android:layout_width="1dp"
-            android:layout_height="1dp" />
-    </LinearLayout>
-
-    <!-- Grey × bubble, below the card, its centre on the card's left edge -->
+    <!-- Kept inside the island's final bounds; no invisible close strip is added
+         to the WindowManager window after a morph. -->
     <ImageButton
         android:id="@+id/popupClose"
-        android:layout_width="56dp"
-        android:layout_height="56dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:layout_gravity="bottom|start"
         android:layout_marginStart="4dp"
         android:layout_marginBottom="4dp"
         android:background="@drawable/bg_popup_close"
+        android:contentDescription="Close"
         android:src="@drawable/ic_close"
-        android:tint="@color/text_primary"
-        android:contentDescription="Close" />
+        android:tint="@color/text_primary" />
+
+    <ScrollView
+        android:id="@+id/popupMenu"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_popup_card"
+        android:paddingStart="10dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="10dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/popupMenuRows"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </ScrollView>
 </FrameLayout>

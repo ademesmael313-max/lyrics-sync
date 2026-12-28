@@ -7,7 +7,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -16,9 +18,11 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.ImageButton
-import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -31,80 +35,75 @@ import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.media.Track
 import com.lyricssync.app.player.PlayerController
 import com.lyricssync.app.storage.Prefs
-import java.io.File
+import com.lyricssync.app.ui.LyricIslandTiming
+import com.lyricssync.app.ui.LyricIslandView
 import kotlin.math.abs
 
 /**
- * The Musixmatch-style floating lyric card.
- *
- * A `TYPE_APPLICATION_OVERLAY` window that stays on top of whatever app is in
- * front, follows the real player second by second, and can be dragged
- * anywhere. Lyrics come from the sibling `.lrc`, the app store, or - when the
- * user turned online lyrics on - from [LyricsFinder].
+ * Owns the overlay window and playback data for the single [LyricIslandView].
+ * Lyrics still come from the sibling `.lrc`, the app store, or the optional online
+ * lookup. The island owns all internal motion; this service never animates the
+ * WindowManager bounds frame by frame.
  */
 class LyricPopupService : Service(), PlayerController.Listener {
 
     private lateinit var player: PlayerController
     private lateinit var prefs: Prefs
     private lateinit var windowManager: WindowManager
-    private lateinit var card: View
+    private lateinit var island: LyricIslandView
     private lateinit var linesView: com.lyricssync.app.ui.PopupLyricsView
     private lateinit var shell: com.lyricssync.app.ui.PopupCardShell
     private lateinit var liveDot: com.lyricssync.app.ui.PulseDot
-
-    /** The card's accent: the cover's colour, so the overlay belongs to the song. */
-    private var accent = 0xFF7C5CFF.toInt()
-
-    /**
-     * Energy source for the bloom. The mood engine only exists where the living UI
-     * is switched on, so the card can own one quietly: no listener, no UI of its
-     * own, just the band energy the bloom needs.
-     */
-    private var moodEngine: com.lyricssync.app.mood.MoodEngine? = null
-
-    /** Which track the accent was derived from, so the cover loads once. */
-    private var lastAccentKey: String? = null
-
-    /** Set when the lyrics loaded before the player knew the track length. */
-    private var timingRetryPending = false
     private lateinit var titleView: TextView
     private lateinit var artistView: TextView
     private lateinit var spinner: ProgressBar
-    private lateinit var cardRoot: View
+    private lateinit var cardRoot: FrameLayout
     private lateinit var params: WindowManager.LayoutParams
+    private lateinit var menuView: View
+    private lateinit var menuRows: LinearLayout
+
+    private var accent = 0xFF7C5CFF.toInt()
+    private var moodEngine: com.lyricssync.app.mood.MoodEngine? = null
+    private var lastAccentKey: String? = null
+    private var timingRetryPending = false
 
     private val main = Handler(Looper.getMainLooper())
     private var shown = false
+    private var windowAdded = false
+    private var closing = false
+    private var fetching = false
+
     private var dragOffsetX = 0
     private var dragOffsetY = 0
     private var dragging = false
     private var touchDownX = 0f
     private var touchDownY = 0f
+    private var touchSlop = 0
+    private var longPressFired = false
+    private var longPressCancelled = false
 
     private var trackKey: String? = null
     private var lines: List<LyricLine> = emptyList()
     private var activeIndex = -2
-    private var fetching = false
-    private var closing = false
-    private var minContentHeight = 0
-    private lateinit var bubbleView: ImageView
-    private lateinit var menuView: View
-    private lateinit var menuRows: android.widget.LinearLayout
-    private var bubbleDownX = 0f
-    private var bubbleDownY = 0f
-    private var bubbleMoved = false
-
-    private var maxContentHeight = 0
-
-    /** Set when a fully faded card should accept a tap anywhere to come back. */
     private var ghosted = false
     private var lastPlaying = false
     private var lastLevel = -1
 
-    /**
-     * Watches for the transparency preferences changing while the card is up, so a
-     * change in Settings or the full lyric sheet applies without a restart.
-     */
+    private var minContentHeight = 0
+    private var maxContentHeight = 0
+
+    // During a morph the window is temporarily the safe screen area. These values
+    // let the island travel inside it without another WindowManager update per frame.
+    private var morphWindowActive = false
+    private var morphStartX = 0
+    private var morphStartY = 0
+    private var morphEndX = 0
+    private var morphEndY = 0
+    private var currentMorphX = 0
+    private var currentMorphY = 0
+    private var fittingWindow = false
+    private val safeInsets = Rect()
+
     private val prefsWatcher = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != Prefs.ACTION_CARD_STYLE || !shown) return
@@ -123,22 +122,31 @@ class LyricPopupService : Service(), PlayerController.Listener {
         }
     }
 
+    private val longPressRunnable = Runnable {
+        if (shown && !dragging && !longPressCancelled && !longPressFired) {
+            longPressFired = true
+            island.performLongClick()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         player = PlayerController.get(this)
         prefs = Prefs(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        touchSlop = ViewConfiguration.get(this).scaledTouchSlop
         createChannel()
         player.addListener(this)
         removeOffsetListener = prefs.addLyricOffsetListener { uri, _ ->
-            if (shown && uri == player.current()?.uri) {
-                main.post { if (shown) tick() }
-            }
+            if (shown && uri == player.current()?.uri) main.post { if (shown) tick() }
         }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(prefsWatcher, android.content.IntentFilter(Prefs.ACTION_CARD_STYLE),
-                    Context.RECEIVER_NOT_EXPORTED)
+                registerReceiver(
+                    prefsWatcher,
+                    android.content.IntentFilter(Prefs.ACTION_CARD_STYLE),
+                    Context.RECEIVER_NOT_EXPORTED
+                )
             } else {
                 @Suppress("UnspecifiedRegisterReceiverFlag")
                 registerReceiver(prefsWatcher, android.content.IntentFilter(Prefs.ACTION_CARD_STYLE))
@@ -169,241 +177,365 @@ class LyricPopupService : Service(), PlayerController.Listener {
             Toast.makeText(this, "Allow display over other apps to use the lyric card", Toast.LENGTH_LONG).show()
             return false
         }
-        cardRoot = LayoutInflater.from(this).inflate(R.layout.view_lyric_popup, null)
-        card = cardRoot.findViewById(R.id.popupCard)
-        linesView = card.findViewById(R.id.popupLines)
-        shell = cardRoot.findViewById(R.id.popupShell)
+        cardRoot = LayoutInflater.from(this).inflate(R.layout.view_lyric_popup, null) as FrameLayout
+        island = cardRoot.findViewById(R.id.popupCard)
+        linesView = island.lyricView
+        shell = island.shellView
         liveDot = cardRoot.findViewById(R.id.popupState)
-        titleView = card.findViewById(R.id.popupTitle)
-        artistView = card.findViewById(R.id.popupArtist)
-        spinner = card.findViewById(R.id.popupProgress)
+        titleView = cardRoot.findViewById(R.id.popupTitle)
+        artistView = cardRoot.findViewById(R.id.popupArtist)
+        spinner = cardRoot.findViewById(R.id.popupProgress)
         menuView = cardRoot.findViewById(R.id.popupMenu)
         menuRows = cardRoot.findViewById(R.id.popupMenuRows)
+
         linesView.wordByWord = prefs.lyricWordByWord
         linesView.scale = prefs.lyricScale
         linesView.setPlaying(player.isPlaying)
         startEnergyEngine()
+
         cardRoot.findViewById<ImageButton>(R.id.popupClose).setOnClickListener { closeWithAnimation() }
         cardRoot.findViewById<ImageButton>(R.id.popupAdd).setOnClickListener { refreshLyrics(manual = true) }
         cardRoot.findViewById<ImageButton>(R.id.popupMore).setOnClickListener { showMore() }
         cardRoot.findViewById<ImageButton>(R.id.popupTextOptions).setOnClickListener { cycleTextSize() }
-        // Musixmatch gestures: tap the words (or the header) to expand into the full
-        // sheet, drag the card down past a threshold to minimise to a bubble.
-        linesView.setOnClickListener {
-            // An open menu swallows the first tap; then a faded card restores; then
-            // a plain tap opens the sheet.
-            if (menuView.visibility == View.VISIBLE) {
-                hideMenu()
-            } else if (!restoreIfDimmed()) {
-                openLyrics()
-            }
-        }
-
-        // The bubble under the card is 56 dp plus an 8 dp gap plus 4 dp of margin.
-        val bubbleArea = BUBBLE_AREA_DP
-        minContentHeight = dp(150)
-        maxContentHeight = (resources.displayMetrics.heightPixels * 0.80f).toInt() - dp(bubbleArea)
-        val contentHeight = (if (prefs.cardHeight > 0) prefs.cardHeight else dp(216))
-            .coerceIn(minContentHeight, maxContentHeight)
-        prefs.cardHeight = contentHeight
-        val cardHeight = contentHeight + dp(bubbleArea)
-        val width = (resources.displayMetrics.widthPixels * 0.94f).toInt()
-        val margin = (resources.displayMetrics.widthPixels * 0.03f).toInt()
-        params = WindowManager.LayoutParams(
-            width,
-            cardHeight,
-            overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = margin
-            y = if (prefs.cardY > 0) prefs.cardY else (resources.displayMetrics.heightPixels * 0.06f).toInt()
-            // Never park the card (plus its × bubble) off the bottom of the screen.
-            if (y + cardHeight > resources.displayMetrics.heightPixels) {
-                y = (resources.displayMetrics.heightPixels - cardHeight).coerceAtLeast(0)
-            }
-        }
-
-        val drag = object : View.OnTouchListener {
-            override fun onTouch(view: View, event: MotionEvent): Boolean {
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        dragging = false
-                        touchDownX = event.rawX
-                        touchDownY = event.rawY
-                        dragOffsetX = params.x
-                        dragOffsetY = params.y
-                        return true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = (event.rawX - touchDownX).toInt()
-                        val dy = (event.rawY - touchDownY).toInt()
-                        if (abs(dx) > 12 || abs(dy) > 12) dragging = true
-                        if (dragging) {
-                            params.x = (dragOffsetX + dx).coerceAtLeast(0)
-                            params.y = (dragOffsetY + dy).coerceAtLeast(0)
-                            runCatching { windowManager.updateViewLayout(cardRoot, params) }
-                        }
-                        return true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        val dropped = (event.rawY - touchDownY)
-                        if (!dragging) {
-                            openLyrics()
-                        } else if (dropped > dp(MINIMISE_DRAG_DP)) {
-                            // Dragged well down: shrink to a bubble instead of parking
-                            // the card over whatever is underneath.
-                            minimise()
-                        } else {
-                            prefs.cardY = params.y
-                        }
-                        dragging = false
-                        return true
-                    }
-                }
-                return false
-            }
-        }
-        card.findViewById<View>(R.id.popupHeader).setOnTouchListener(drag)
-        // Long-press the card body anywhere to cycle the transparency in place.
-        card.setOnLongClickListener {
+        island.setOnClickListener { onIslandTap() }
+        // Stage 1 keeps the existing long-press transparency action. Stage 2 will
+        // replace it with playback controls and a different gesture hint.
+        island.setOnLongClickListener {
             cycleTransparency()
             true
         }
+        island.setOnTouchListener(dragListener)
 
-        // The middle grip of the bottom strip: drag up/down to resize, or tap to
-        // jump between the short (three-line) and tall (five-line) shapes.
-        var resizeStartY = 0f
-        var resizeStartHeight = 0
-        var resizing = false
-        cardRoot.findViewById<View>(R.id.popupResize).setOnTouchListener { view, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    resizeStartY = event.rawY
-                    resizeStartHeight = params.height
-                    resizing = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val delta = (event.rawY - resizeStartY).toInt()
-                    if (abs(delta) > 8) resizing = true
-                    if (resizing) {
-                        params.height = (resizeStartHeight + delta)
-                            .coerceIn(minContentHeight + dp(bubbleArea), maxContentHeight + dp(bubbleArea))
-                        runCatching { windowManager.updateViewLayout(cardRoot, params) }
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (resizing) {
-                        prefs.cardHeight = params.height - dp(bubbleArea)
-                    } else {
-                        toggleCardHeight()
-                    }
-                    resizing = false
-                    true
-                }
-                else -> false
+        island.onMorphStarted = { beginMorphWindow(it) }
+        island.onMorphProgress = { updateMorphPosition(it) }
+        island.onMorphFinished = { fitSettledWindow(it) }
+        island.onManualSizeSelected = { selected -> prefs.islandSize = selected.name }
+
+        val maxHeight = (resources.displayMetrics.heightPixels * 0.82f).toInt()
+            .coerceAtLeast(dp(220))
+        minContentHeight = dp(280).coerceAtMost(maxHeight)
+        maxContentHeight = maxHeight
+        val contentHeight = (if (prefs.cardHeight > 0) prefs.cardHeight else dp(320))
+            .coerceIn(minContentHeight, maxContentHeight)
+        prefs.cardHeight = contentHeight
+        island.cardHeightPx = contentHeight
+        val initialSize = LyricIslandView.Size.fromKey(prefs.islandSize)
+        island.setInitialSize(initialSize)
+        // Register the track that produced the restored layout. Otherwise the first
+        // ticker pass would mistake it for a song change and discard that layout.
+        trackKey = player.current()?.let { "${it.id}:${it.uri}" }
+
+        val bounds = safeBounds()
+        island.setAvailableBounds(bounds.width(), bounds.height())
+        val (width, height) = island.windowSize(initialSize)
+        val defaultX = bounds.left + ((bounds.width() - width) / 2).coerceAtLeast(0)
+        val defaultY = bounds.top + (resources.displayMetrics.heightPixels * 0.06f).toInt()
+        val savedPosition = prefs.cardX >= 0
+        val initialX = if (savedPosition) prefs.cardX else defaultX
+        // Older installs only have cardY. Keep that position when upgrading;
+        // cardX == -1 means no saved horizontal position, not no saved Y.
+        val initialY = if (savedPosition || prefs.cardY > 0) prefs.cardY else defaultY
+        params = WindowManager.LayoutParams(
+            width,
+            height,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = initialX.coerceIn(bounds.left, (bounds.right - width).coerceAtLeast(bounds.left))
+            y = initialY.coerceIn(bounds.top, (bounds.bottom - height).coerceAtLeast(bounds.top))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER
             }
         }
+        cardRoot.findViewById<View>(R.id.popupClose).visibility =
+            if (initialSize == LyricIslandView.Size.CARD) View.VISIBLE else View.GONE
 
-        // One-time hint: the card is see-through now, and a double-tap fades it.
+        cardRoot.setOnApplyWindowInsetsListener { _, insets ->
+            updateSafeInsets(insets)
+            if (windowAdded && !morphWindowActive && !fittingWindow && ::params.isInitialized) {
+                fitSettledWindow(island.currentSize)
+            }
+            insets
+        }
+
         if (!prefs.cardGestureHint) {
             prefs.cardGestureHint = true
             Toast.makeText(
                 this,
-                "Tap and hold the card to cycle solid · clear · ghost",
+                "Tap to cycle pill · line · card. Tap and hold for card options.",
                 Toast.LENGTH_LONG
             ).show()
         }
-        // See-through lyrics: the fill fades, the words do not. `shown` must be true
-        // here or the first paint would skip the level and open as solid glass.
+
         shown = true
         applyTransparency(animate = false)
-
-        // Small scale-in so the card arrives rather than appearing. A card that is
-        // meant to start faded keeps its (possibly low) target alpha.
         val startAlpha = if (prefs.cardAutoFade && player.isPlaying) prefs.cardFadedAlpha / 255f else 1f
-        cardRoot.scaleX = 0.92f
-        cardRoot.scaleY = 0.92f
         cardRoot.alpha = 0f
+        cardRoot.scaleX = 0.96f
+        cardRoot.scaleY = 0.96f
         runCatching { windowManager.addView(cardRoot, params) }
             .onSuccess {
-                cardRoot.animate().alpha(startAlpha).scaleX(1f).scaleY(1f)
-                    .setDuration(200L)
-                    .setInterpolator(android.view.animation.OvershootInterpolator(1.4f))
-                    .start()
+                windowAdded = true
+                updateSafeInsets()
+                fitSettledWindow(initialSize)
+                if (animationsEnabled()) {
+                    cardRoot.animate().alpha(startAlpha).scaleX(1f).scaleY(1f)
+                        .setDuration(200L)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
+                        .start()
+                } else {
+                    cardRoot.alpha = startAlpha
+                    cardRoot.scaleX = 1f
+                    cardRoot.scaleY = 1f
+                }
             }
             .onFailure {
+                shown = false
+                windowAdded = false
                 stopSelf()
                 return false
             }
         return true
     }
 
+    private val dragListener = object : View.OnTouchListener {
+        override fun onTouch(view: View, event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    // A new touch takes over cleanly instead of fighting a running morph.
+                    if (island.isMorphing) island.completeMorph()
+                    dragging = false
+                    longPressFired = false
+                    longPressCancelled = false
+                    touchDownX = event.rawX
+                    touchDownY = event.rawY
+                    dragOffsetX = params.x
+                    dragOffsetY = params.y
+                    main.removeCallbacks(longPressRunnable)
+                    main.postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout().toLong())
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - touchDownX).toInt()
+                    val dy = (event.rawY - touchDownY).toInt()
+                    if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                        dragging = true
+                        longPressCancelled = true
+                        main.removeCallbacks(longPressRunnable)
+                    }
+                    if (dragging) {
+                        val bounds = safeBounds()
+                        params.x = (dragOffsetX + dx).coerceIn(
+                            bounds.left, (bounds.right - params.width).coerceAtLeast(bounds.left)
+                        )
+                        params.y = (dragOffsetY + dy).coerceIn(
+                            bounds.top, (bounds.bottom - params.height).coerceAtLeast(bounds.top)
+                        )
+                        updateWindowLayout()
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    main.removeCallbacks(longPressRunnable)
+                    if (!dragging && !longPressFired && !longPressCancelled) view.performClick()
+                    if (dragging) savePosition()
+                    dragging = false
+                    longPressCancelled = false
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    main.removeCallbacks(longPressRunnable)
+                    dragging = false
+                    longPressCancelled = false
+                    return true
+                }
+            }
+            return true
+        }
+    }
+
+    private fun onIslandTap() {
+        if (!shown) return
+        if (menuView.visibility == View.VISIBLE) {
+            hideMenu()
+        } else if (!restoreIfDimmed()) {
+            island.cycleSize()
+        }
+    }
+
+    private fun savePosition() {
+        prefs.cardX = params.x
+        prefs.cardY = params.y
+    }
+
+    /** Enlarge once at morph start; internal animation happens inside this window. */
+    private fun beginMorphWindow(size: LyricIslandView.Size) {
+        if (!shown || !windowAdded || closing) return
+        val bounds = safeBounds()
+        if (!morphWindowActive) {
+            morphStartX = params.x
+            morphStartY = params.y
+            morphWindowActive = true
+            params.x = bounds.left
+            params.y = bounds.top
+            params.width = bounds.width()
+            params.height = bounds.height()
+            updateWindowLayout()
+        } else {
+            morphStartX = currentMorphX
+            morphStartY = currentMorphY
+        }
+        val (targetWidth, targetHeight) = island.windowSize(size)
+        morphEndX = morphStartX.coerceIn(
+            bounds.left, (bounds.right - targetWidth).coerceAtLeast(bounds.left)
+        )
+        morphEndY = morphStartY.coerceIn(
+            bounds.top, (bounds.bottom - targetHeight).coerceAtLeast(bounds.top)
+        )
+        currentMorphX = morphStartX
+        currentMorphY = morphStartY
+        island.translationX = (morphStartX - bounds.left).toFloat()
+        island.translationY = (morphStartY - bounds.top).toFloat()
+        cardRoot.findViewById<View>(R.id.popupClose).visibility = View.GONE
+    }
+
+    private fun updateMorphPosition(fraction: Float) {
+        if (!morphWindowActive) return
+        val bounds = safeBounds()
+        val x = morphStartX + (morphEndX - morphStartX) * fraction
+        val y = morphStartY + (morphEndY - morphStartY) * fraction
+        currentMorphX = x.toInt()
+        currentMorphY = y.toInt()
+        island.translationX = (x - bounds.left).toFloat()
+        island.translationY = (y - bounds.top).toFloat()
+    }
+
+    /** Fit the final shape once, leaving no invisible close/resize strip behind. */
+    private fun fitSettledWindow(size: LyricIslandView.Size) {
+        if (!shown || !windowAdded || !::params.isInitialized || fittingWindow) return
+        fittingWindow = true
+        try {
+            val bounds = safeBounds()
+            island.setAvailableBounds(bounds.width(), bounds.height())
+            val (requestedWidth, requestedHeight) = island.windowSize(size)
+            params.width = requestedWidth.coerceAtMost(bounds.width())
+            params.height = requestedHeight.coerceAtMost(bounds.height())
+            val desiredX = if (morphWindowActive) morphEndX else params.x
+            val desiredY = if (morphWindowActive) morphEndY else params.y
+            params.x = desiredX.coerceIn(
+                bounds.left, (bounds.right - params.width).coerceAtLeast(bounds.left)
+            )
+            params.y = desiredY.coerceIn(
+                bounds.top, (bounds.bottom - params.height).coerceAtLeast(bounds.top)
+            )
+            if (morphWindowActive) {
+                island.translationX = 0f
+                island.translationY = 0f
+                morphWindowActive = false
+            }
+            cardRoot.findViewById<View>(R.id.popupClose).visibility =
+                if (size == LyricIslandView.Size.CARD) View.VISIBLE else View.GONE
+            if (size != LyricIslandView.Size.CARD) hideMenu()
+            updateWindowLayout()
+        } finally {
+            fittingWindow = false
+        }
+    }
+
+    private fun updateWindowLayout() {
+        if (!windowAdded) return
+        runCatching { windowManager.updateViewLayout(cardRoot, params) }
+    }
+
+    private fun updateSafeInsets(insets: android.view.WindowInsets? = cardRoot.rootWindowInsets) {
+        if (insets == null) return
+        safeInsets.set(
+            insets.stableInsetLeft,
+            insets.stableInsetTop,
+            insets.stableInsetRight,
+            insets.stableInsetBottom
+        )
+    }
+
+    private fun safeBounds(): Rect {
+        val metrics = resources.displayMetrics
+        val left = safeInsets.left.coerceIn(0, metrics.widthPixels / 2)
+        val top = safeInsets.top.coerceIn(0, metrics.heightPixels / 2)
+        val right = (metrics.widthPixels - safeInsets.right.coerceIn(0, metrics.widthPixels / 2))
+            .coerceAtLeast(left + 1)
+        val bottom = (metrics.heightPixels - safeInsets.bottom.coerceIn(0, metrics.heightPixels / 2))
+            .coerceAtLeast(top + 1)
+        return Rect(left, top, right, bottom)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!shown || !windowAdded || !::island.isInitialized) return
+        updateSafeInsets()
+        val wasMorphing = morphWindowActive
+        val x = currentMorphX
+        val y = currentMorphY
+        island.refreshMetrics()
+        if (wasMorphing) {
+            morphWindowActive = false
+            params.x = x
+            params.y = y
+            island.translationX = 0f
+            island.translationY = 0f
+        }
+        fitSettledWindow(island.currentSize)
+    }
+
     // --------------------------------------------------------- transparency
 
-    /**
-     * Applies the stored transparency level and the auto-fade state to the card.
-     *
-     * The level drives the *fill* (via [CardTransparency]) and the scrim behind the
-     * words; the auto-fade drives the *window* alpha, so the lyrics dim toward a
-     * watermark while a song plays and come back the moment it pauses.
-     */
     private fun applyTransparency(animate: Boolean) {
         if (!shown) return
         val level = com.lyricssync.app.ui.CardTransparency.clamp(prefs.cardTransparency)
-        // The style goes on first, then the transparency level on top of it: the
-        // level is a modifier, and applying it last is what lets a style keep its
-        // own identity while the level lightens it.
         val style = com.lyricssync.app.ui.CardStyle.of(prefs.cardStyle)
-        runCatching { shell.setStyle(style) }
-        runCatching { linesView.setStyle(style) }
-        com.lyricssync.app.ui.CardTransparency.apply(card, linesView, level, shell)
+        island.setStyle(style)
+        island.setTransparency(level)
+        com.lyricssync.app.ui.CardTransparency.apply(island, linesView, level, shell)
         com.lyricssync.app.ui.CardTransparency.tintActions(cardRoot, tintFor(level))
         lastLevel = level
         updateWindowAlpha(animate)
     }
 
-    /** Actions stay white-ish; on ghost they sit directly on the page. */
     private fun tintFor(level: Int): Int =
         if (level == com.lyricssync.app.ui.CardTransparency.GHOST) 0xE6FFFFFF.toInt()
         else 0xFFFFFFFF.toInt()
 
-    /**
-     * Fades the whole card while playing when auto-fade is on. Never below the
-     * point where the words stop being readable — [CardTransparency]'s scrim is what
-     * allows that floor to be as low as it is.
-     */
     private fun updateWindowAlpha(animate: Boolean) {
         if (!shown) return
-        val playing = player.isPlaying
-        val shouldFade = prefs.cardAutoFade && playing
+        val shouldFade = prefs.cardAutoFade && player.isPlaying
         if (shouldFade == ghosted && !animate) {
-            // Nothing to do, but keep the alpha in sync after a rebuild.
             cardRoot.alpha = if (shouldFade) prefs.cardFadedAlpha / 255f else 1f
             return
         }
         ghosted = shouldFade
         val target = if (shouldFade) prefs.cardFadedAlpha / 255f else 1f
-        if (animate && shown) {
+        if (animate && shown && animationsEnabled()) {
             cardRoot.animate().cancel()
             cardRoot.animate().alpha(target).setDuration(if (shouldFade) 420L else 260L).start()
         } else {
+            cardRoot.animate().cancel()
             cardRoot.alpha = target
         }
-        // At the faded level a stray tap should bring the card back, not open lyrics.
         cardRoot.tag = if (shouldFade) "dimmed" else "card"
     }
 
-    /** A tap on a fully dimmed card restores it instead of navigating away. */
     private fun restoreIfDimmed(): Boolean {
         if (!ghosted) return false
         ghosted = false
         cardRoot.animate().cancel()
-        cardRoot.animate().alpha(1f).setDuration(220L).start()
+        if (animationsEnabled()) {
+            cardRoot.animate().alpha(1f).setDuration(220L).start()
+        } else {
+            cardRoot.alpha = 1f
+        }
         main.postDelayed({ if (shown) updateWindowAlpha(animate = true) }, 2600L)
         return true
     }
@@ -419,6 +551,18 @@ class LyricPopupService : Service(), PlayerController.Listener {
     private fun canDrawOverlays(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M || android.provider.Settings.canDrawOverlays(this)
 
+    private fun animationsEnabled(): Boolean = runCatching {
+        android.provider.Settings.Global.getFloat(
+            this.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) != 0f && android.provider.Settings.Global.getFloat(
+            this.contentResolver,
+            android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE,
+            1f
+        ) != 0f
+    }.getOrDefault(true)
+
     private fun openLyrics() {
         val intent = Intent(this, LyricsActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -433,13 +577,22 @@ class LyricPopupService : Service(), PlayerController.Listener {
         val key = track?.let { "${it.id}:${it.uri}" }
         if (key != trackKey) {
             trackKey = key
+            if (::island.isInitialized) {
+                // The saved size is restored when the overlay is launched. A manual
+                // choice is a per-song override; a real song change returns to the
+                // automatic card behavior instead of carrying that override forward.
+                island.resetForTrack(LyricIslandView.Size.CARD)
+            }
             refreshLyrics()
         }
         if (track == null) {
-            linesView.setPlaying(false)
-            linesView.setContent(emptyList(), -1)
+            island.setPlaying(false)
+            island.setContent(emptyList(), -1)
+            island.setPlayback(0L, null, false)
             linesView.setBadge("")
             linesView.setProgress(0f)
+            titleView.text = "Nothing playing"
+            artistView.text = ""
             return
         }
         if (prefs.cardTransparency != lastLevel) applyTransparency(animate = true)
@@ -447,24 +600,27 @@ class LyricPopupService : Service(), PlayerController.Listener {
             lastPlaying = player.isPlaying
             updateWindowAlpha(animate = true)
         }
-        // The view owns its frame clock; the service only supplies playback state.
-        linesView.setPlaying(player.isPlaying)
+        island.setPlaying(player.isPlaying)
         titleView.text = prefs.displayTitle(track.uri, track.title)
         artistView.text = prefs.displayArtist(track.uri, track.subtitle)
-        // The song changed: the card's accent comes from the new cover, and the
-        // energy engine re-attaches to the new audio session.
         if (key != lastAccentKey) {
             lastAccentKey = key
             startEnergyEngine()
-            com.lyricssync.app.ui.Artwork.load(this, track, 96) { bitmap ->
-                if (bitmap == null) return@load
-                val palette = com.lyricssync.app.ui.ColorPalette.from(bitmap)
-                // The cover's own colour is often very dark; lift it enough to glow.
-                applyAccent(com.lyricssync.app.ui.ColorPalette.mix(palette.primary, -0x1, 0.42f) or 0xFF000000.toInt())
+            val requestKey = key
+            com.lyricssync.app.ui.Artwork.load(this, track, 256) { bitmap ->
+                if (trackKey != requestKey) return@load
+                island.setCover(bitmap)
+                if (bitmap == null) {
+                    applyAccent(0xFF7C5CFF.toInt())
+                } else {
+                    val palette = com.lyricssync.app.ui.ColorPalette.from(bitmap)
+                    applyAccent(
+                        com.lyricssync.app.ui.ColorPalette.mix(palette.primary, -0x1, 0.42f) or
+                            0xFF000000.toInt()
+                    )
+                }
             }
         }
-        // Same look-ahead from the floating card, which is often the only surface
-        // running while the app is in the background.
         com.lyricssync.app.lrc.LyricPrefetcher.prefetchNext(this, player)
         val position = player.positionMs
         val duration = player.durationMs
@@ -473,42 +629,31 @@ class LyricPopupService : Service(), PlayerController.Listener {
             refreshLyrics()
             return
         }
-        // Same per-song correction the lyrics sheet applies, so the floating card
-        // and the sheet never disagree about where a line starts.
-        val offset = prefs.lyricOffset(track.uri)
-        val corrected = LyricTiming.correctedPosition(position, offset)
+        val corrected = LyricTiming.correctedPosition(position, prefs.lyricOffset(track.uri))
         linesView.setPlayhead(corrected)
-        // The bloom and the live dot follow the music. Cheap: a float each.
         val energy = if (prefs.moodEngine) (moodEngine?.energy ?: computedEnergy()) else computedEnergy()
-        linesView.setEnergy(energy)
+        island.setEnergy(energy)
         shell.setEnergy(energy)
         liveDot.setEnergy(energy)
         liveDot.setPlaying(player.isPlaying)
-        // Same rules as the sheet: the bold belongs to a sung line, and a stamp
-        // that is replaced within a second is not a line change.
         val index = com.lyricssync.app.lrc.ActiveLine.activeAt(lines, corrected)
         if (index != activeIndex) {
             activeIndex = index
             linesView.setContent(lines, index)
         }
-        // Untimed and no length to estimate from (yet): say so on the card rather
-        // than leaving the first line pinned while the song plays on.
         if (index < 0 && lines.isNotEmpty() && lines.none { it.isTimed }) {
             linesView.setBadge("untimed")
         }
+        if (!dragging) {
+            val gap = LyricIslandTiming.longGap(lines, index, corrected)
+            island.setPlayback(corrected, gap, player.isPlaying)
+        }
     }
 
-    /**
-     * Starts the card's own mood engine when the living UI is on. It is the same
-     * class the lyric sheet uses, with no listener attached: all the card wants is
-     * [com.lyricssync.app.mood.MoodEngine.energy] for the bloom.
-     */
     private fun startEnergyEngine() {
         if (!prefs.moodEngine) return
         if (moodEngine == null) {
-            moodEngine = com.lyricssync.app.mood.MoodEngine(this).apply {
-                listenerEnergy = null
-            }
+            moodEngine = com.lyricssync.app.mood.MoodEngine(this).apply { listenerEnergy = null }
         }
         moodEngine?.stop()
         val started = moodEngine?.start(player.audioSessionId, object : com.lyricssync.app.mood.MoodEngine.Listener {
@@ -517,11 +662,6 @@ class LyricPopupService : Service(), PlayerController.Listener {
         if (!started) moodEngine?.stop()
     }
 
-    /**
-     * Energy when no visualizer is available (no capture permission, or a device
-     * that refuses one). A slow synthetic swell keeps the card breathing instead of
-     * leaving it perfectly still, which is what "not working" looked like.
-     */
     private fun computedEnergy(): Float {
         if (!player.isPlaying) return 0.05f
         val t = (android.os.SystemClock.uptimeMillis() % 2400L) / 2400f
@@ -529,15 +669,12 @@ class LyricPopupService : Service(), PlayerController.Listener {
         return (0.16f + 0.14f * wave).coerceIn(0f, 1f)
     }
 
-    /** Paints the accent derived from the album cover onto every live element. */
     private fun applyAccent(color: Int) {
         accent = color
-        linesView.setAccent(color)
-        shell.setAccent(color)
+        island.setAccent(color)
         liveDot.setAccent(color)
     }
 
-    /** Loads local lyrics first; the network is only used when enabled. */
     private fun refreshLyrics(manual: Boolean = false) {
         val track = player.current()
         if (track == null) {
@@ -573,11 +710,6 @@ class LyricPopupService : Service(), PlayerController.Listener {
         fetchOnline(track)
     }
 
-    /**
-     * Local `.lrc` beside the audio first, then the app's saved copy, then the
-     * bundled demo text. Plain lyrics are given estimated timings so the card
-     * still rolls with the song instead of freezing on the first line.
-     */
     private fun loadLocal(track: Track): Pair<List<LyricLine>, String> {
         val loaded: Pair<List<LyricLine>, String> = run {
             MediaRepository.siblingLrc(track.folder)?.let { file ->
@@ -595,7 +727,6 @@ class LyricPopupService : Service(), PlayerController.Listener {
         }
         val duration = player.durationMs.takeIf { it > 0L } ?: track.durationMs
         val prepared = LyricsSync.prepare(loaded.first, duration, prefs.estimateTiming)
-        // Same retry as the sheet: no length yet means the estimate was skipped.
         timingRetryPending = duration <= 0L && loaded.first.isNotEmpty() &&
             prepared.lines.any { !it.isTimed }
         return prepared.lines to LyricsSync.label(loaded.second, prepared)
@@ -643,15 +774,8 @@ class LyricPopupService : Service(), PlayerController.Listener {
         }.start()
     }
 
-    /** Overflow menu of the card: everything the sheet offers, without leaving. */
-    /**
-     * The ⋮ menu, drawn **inside the overlay card**.
-     *
-     * This used to be an `AlertDialog` built on the Service context, which can never
-     * find a window token — the dialog either throws `BadTokenException` or silently
-     * never appears, so the button read as dead. A menu row that lives in the same
-     * window as the card always works.
-     */
+    // --------------------------------------------------------------- menu
+
     private fun showMore() {
         val level = com.lyricssync.app.ui.CardTransparency.label(prefs.cardTransparency)
         showMenu(
@@ -670,7 +794,6 @@ class LyricPopupService : Service(), PlayerController.Listener {
         )
     }
 
-    /** Builds and shows the in-card menu with [rows]; a back row closes it. */
     private fun showMenu(title: String, rows: List<Pair<String, () -> Unit>>) {
         val colors = com.lyricssync.app.ui.Theme.colors(this)
         menuRows.removeAllViews()
@@ -690,21 +813,31 @@ class LyricPopupService : Service(), PlayerController.Listener {
                 background = com.lyricssync.app.ui.Theme.rounded(0x1FFFFFFF, dp(14).toFloat())
                 isClickable = true
                 setOnClickListener { runCatching { action() } }
-            }, android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(6) })
         }
+        menuView.animate().cancel()
         menuView.visibility = View.VISIBLE
-        menuView.alpha = 0f
-        menuView.animate().alpha(1f).setDuration(140L).start()
+        if (animationsEnabled()) {
+            menuView.alpha = 0f
+            menuView.animate().alpha(1f).setDuration(140L).start()
+        } else {
+            menuView.alpha = 1f
+        }
     }
 
     private fun hideMenu() {
         if (!::menuView.isInitialized || menuView.visibility != View.VISIBLE) return
+        menuView.animate().cancel()
+        if (!animationsEnabled()) {
+            menuView.alpha = 1f
+            menuView.visibility = View.GONE
+            return
+        }
         menuView.animate().alpha(0f).setDuration(120L)
-            .withEndAction { menuView.visibility = View.GONE }
-            .start()
+            .withEndAction { menuView.visibility = View.GONE }.start()
     }
 
     private fun toggleFavourite() {
@@ -713,11 +846,6 @@ class LyricPopupService : Service(), PlayerController.Listener {
         Toast.makeText(this, if (added) "Added to favourites" else "Removed from favourites", Toast.LENGTH_SHORT).show()
     }
 
-    /**
-     * The reference card has a single "A" in its bottom-left: tapping it steps
-     * the lyric type Small → Normal → Large and says which one you landed on.
-     * Nothing is opened on screen, so it also works over the lock screen.
-     */
     private fun cycleTextSize() {
         prefs.lyricFontStep = (prefs.lyricFontStep + 1) % 3
         linesView.scale = prefs.lyricScale
@@ -725,7 +853,6 @@ class LyricPopupService : Service(), PlayerController.Listener {
         Toast.makeText(this, "Lyric text: $label", Toast.LENGTH_SHORT).show()
     }
 
-    /** Quick text options, also inside the card: word-by-word, size, transparency. */
     private fun showTextOptions() {
         val font = listOf("Small", "Normal", "Large").getOrElse(prefs.lyricFontStep) { "Normal" }
         val level = com.lyricssync.app.ui.CardTransparency.label(prefs.cardTransparency)
@@ -760,7 +887,6 @@ class LyricPopupService : Service(), PlayerController.Listener {
         )
     }
 
-    /** Steps Solid → Clear → Ghost → Solid, with a toast naming the new level. */
     private fun cycleTransparency() {
         val next = (prefs.cardTransparency + 1) % 3
         prefs.cardTransparency = next
@@ -776,13 +902,6 @@ class LyricPopupService : Service(), PlayerController.Listener {
         ).show()
     }
 
-    /**
-     * Steps to the next card style, naming the one it landed on.
-     *
-     * The style is the interesting choice now, so it is one tap from the card rather
-     * than three taps into Settings — the card is where you notice you want a
-     * different one.
-     */
     private fun cycleStyle() {
         val styles = com.lyricssync.app.ui.CardStyle.STYLES
         val index = (com.lyricssync.app.ui.CardStyle.indexOf(prefs.cardStyle) + 1) % styles.size
@@ -791,7 +910,6 @@ class LyricPopupService : Service(), PlayerController.Listener {
         Toast.makeText(this, "Card style: ${styles[index].label}", Toast.LENGTH_SHORT).show()
     }
 
-    /** Turns the playing-time fade on or off; the words dim, they never vanish. */
     private fun toggleAutoFade() {
         prefs.cardAutoFade = !prefs.cardAutoFade
         applyTransparency(animate = true)
@@ -803,98 +921,16 @@ class LyricPopupService : Service(), PlayerController.Listener {
         ).show()
     }
 
-    /** True while the card is parked as a small bubble at its last position. */
-    private var minimised = false
-
-    /**
-     * Shrinks the card into a 56 dp bubble at the same spot. Tapping the bubble
-     * restores the card; the bubble itself is draggable.
-     */
-    private fun minimise() {
-        if (minimised) return
-        hideMenu()
-        minimised = true
-        val metrics = resources.displayMetrics
-        val bubble = dp(BUBBLE_DP)
-        params.width = bubble
-        params.height = bubble
-        params.x = (params.x + dp(BUBBLE_AREA_DP) / 2).coerceIn(0, metrics.widthPixels - bubble)
-        params.y = (params.y + dp(BUBBLE_AREA_DP) / 2).coerceIn(0, metrics.heightPixels - bubble)
-        cardRoot.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(140L)
-            .withEndAction {
-                cardRoot.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160L)
-                    .setInterpolator(android.view.animation.OvershootInterpolator(1.6f))
-                    .start()
-            }
-            .start()
-        card.visibility = View.GONE
-        bubbleView.visibility = View.VISIBLE
-        runCatching { windowManager.updateViewLayout(cardRoot, params) }
-        Toast.makeText(this, "Tap the bubble to bring the lyrics back", Toast.LENGTH_SHORT).show()
-    }
-
-    /** Restores the card from the bubble with the same spring it arrived with. */
-    private fun expand() {
-        if (!minimised) return
-        minimised = false
-        val content = if (prefs.cardHeight > 0) prefs.cardHeight else dp(216)
-        params.width = (resources.displayMetrics.widthPixels * 0.94f).toInt()
-        params.height = content + dp(BUBBLE_AREA_DP)
-        params.x = (resources.displayMetrics.widthPixels * 0.03f).toInt()
-        params.y = prefs.cardY.coerceIn(0, resources.displayMetrics.heightPixels - params.height)
-        card.visibility = View.VISIBLE
-        bubbleView.visibility = View.GONE
-        cardRoot.scaleX = 0.8f
-        cardRoot.scaleY = 0.8f
-        cardRoot.animate().scaleX(1f).scaleY(1f).setDuration(200L)
-            .setInterpolator(android.view.animation.OvershootInterpolator(1.4f)).start()
-        runCatching { windowManager.updateViewLayout(cardRoot, params) }
-    }
-
-    /**
-     * Animated jump between the two shapes in the screenshots: a short card that
-     * shows about three lines, and a tall one that shows five or more.
-     */
-    private fun toggleCardHeight() {
-        if (!shown) return
-        val short = dp(216)
-        val tall = (maxContentHeight * 0.72f).toInt()
-        val isShort = (params.height - dp(BUBBLE_AREA_DP)) <= (short + tall) / 2
-        animateHeight(if (isShort) tall else short)
-    }
-
-    /** Slides the window's height to [contentHeight] with a short eased tween. */
-    private fun animateHeight(contentHeight: Int) {
-        val from = params.height
-        val to = (contentHeight + dp(BUBBLE_AREA_DP)).coerceIn(minContentHeight + dp(BUBBLE_AREA_DP), maxContentHeight + dp(BUBBLE_AREA_DP))
-        if (from == to) return
-        prefs.cardHeight = to - dp(BUBBLE_AREA_DP)
-        val animator = android.animation.ValueAnimator.ofInt(from, to).apply {
-            duration = 220L
-            interpolator = android.view.animation.DecelerateInterpolator()
-            addUpdateListener { value ->
-                params.height = value.animatedValue as Int
-                // Keep the card inside the screen: growing downwards could push
-                // the × bubble past the bottom edge.
-                val screen = resources.displayMetrics.heightPixels
-                if (params.y + params.height > screen) {
-                    params.y = (screen - params.height).coerceAtLeast(0)
-                }
-                runCatching { windowManager.updateViewLayout(cardRoot, params) }
-            }
-            start()
-        }
-        runCatching { animator.start() }
-    }
-
-    /**
-     * Shrinks the card toward the corner and fades it before the service stops,
-     * so tapping × never leaves a hard cut on screen.
-     */
     private fun closeWithAnimation() {
         if (closing) return
-        hideMenu()
         closing = true
+        hideMenu()
+        if (island.isMorphing) island.completeMorph()
+        cardRoot.animate().cancel()
+        if (!animationsEnabled()) {
+            stopSelf()
+            return
+        }
         runCatching {
             cardRoot.animate()
                 .alpha(0f)
@@ -909,27 +945,29 @@ class LyricPopupService : Service(), PlayerController.Listener {
     // --------------------------------------------------------------- lifecycle
 
     override fun onTrackChanged(track: Track?) {
-        trackKey = null
+        val newKey = track?.let { "${it.id}:${it.uri}" }
+        // Queue notifications can report the same track; only a real song change
+        // ends the current song's manual-size override.
+        if (newKey != trackKey) trackKey = null
     }
 
-    override fun onProgress(positionMs: Long, durationMs: Long) {
-        // The ticker drives the card; nothing to do here.
-    }
+    override fun onProgress(positionMs: Long, durationMs: Long) = Unit
 
     override fun onDestroy() {
-        super.onDestroy()
+        main.removeCallbacks(ticker)
+        main.removeCallbacks(longPressRunnable)
+        if (::island.isInitialized) island.cancelMorph()
         moodEngine?.release()
         moodEngine = null
-        main.removeCallbacks(ticker)
         removeOffsetListener?.invoke()
         removeOffsetListener = null
         runCatching { unregisterReceiver(prefsWatcher) }
         player.removeListener(this)
-        if (shown) {
-            runCatching { windowManager.removeView(cardRoot) }
-            shown = false
-        }
+        if (windowAdded) runCatching { windowManager.removeView(cardRoot) }
+        windowAdded = false
+        shown = false
         if (prefs.lyricPopup) prefs.lyricPopup = false
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -980,15 +1018,6 @@ class LyricPopupService : Service(), PlayerController.Listener {
         const val CHANNEL_ID = "lyric_popup"
         const val NOTIFICATION_ID = 4202
         const val ACTION_STOP = "com.lyricssync.app.action.STOP_POPUP"
-
-        /** Height reserved under the card for the round × bubble, in dp. */
-        private const val BUBBLE_AREA_DP = 68
-
-        /** Diameter of the minimised bubble. */
-        private const val BUBBLE_DP = 56
-
-        /** How far the card must be dragged down before it minimises. */
-        private const val MINIMISE_DRAG_DP = 90
 
         fun start(context: Context) {
             val intent = Intent(context, LyricPopupService::class.java)
