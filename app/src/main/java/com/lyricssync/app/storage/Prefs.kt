@@ -143,6 +143,32 @@ class Prefs(private val context: Context) {
         get() = prefs.getString(KEY_ISLAND_SIZE, "CARD") ?: "CARD"
         set(value) = prefs.edit().putString(KEY_ISLAND_SIZE, value).apply()
 
+    /** Last magnetic side: LEFT, RIGHT, or NONE for an unpositioned card. */
+    var cardEdgeSide: String
+        get() = prefs.getString(KEY_CARD_EDGE_SIDE, "NONE") ?: "NONE"
+        set(value) = prefs.edit().putString(
+            KEY_CARD_EDGE_SIDE,
+            if (value in setOf("LEFT", "RIGHT")) value else "NONE"
+        ).apply()
+
+    /** Relative vertical center in the usable area; -1 means not saved yet. */
+    var cardRelativeY: Float
+        get() = prefs.getFloat(KEY_CARD_RELATIVE_Y, -1f)
+        set(value) = prefs.edit().putFloat(
+            KEY_CARD_RELATIVE_Y,
+            if (value < 0f) -1f else value.coerceIn(0f, 1f)
+        ).apply()
+
+    /** Whether the separate edge tab, rather than a lyric size, is visible. */
+    var cardTucked: Boolean
+        get() = prefs.getBoolean(KEY_CARD_TUCKED, false)
+        set(value) = prefs.edit().putBoolean(KEY_CARD_TUCKED, value).apply()
+
+    /** The PILL/LINE/CARD size to restore when the tab is tapped or pulled. */
+    var cardTuckedSize: String
+        get() = prefs.getString(KEY_CARD_TUCKED_SIZE, islandSize) ?: islandSize
+        set(value) = prefs.edit().putString(KEY_CARD_TUCKED_SIZE, value).apply()
+
     /**
      * Fade the floating card's background away while the lyrics stay put.
      *
@@ -827,6 +853,10 @@ class Prefs(private val context: Context) {
         const val KEY_CARD_Y = "card_y"
         const val KEY_CARD_HEIGHT = "card_height"
         const val KEY_ISLAND_SIZE = "island_size"
+        const val KEY_CARD_EDGE_SIDE = "card_edge_side"
+        const val KEY_CARD_RELATIVE_Y = "card_relative_y"
+        const val KEY_CARD_TUCKED = "card_tucked"
+        const val KEY_CARD_TUCKED_SIZE = "card_tucked_size"
         const val KEY_RECENT = "recent_played"
         const val KEY_RECENT_QUERIES = "recent_queries"
 

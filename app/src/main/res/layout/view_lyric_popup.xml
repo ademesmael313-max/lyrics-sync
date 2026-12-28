@@ -148,6 +148,14 @@
         </LinearLayout>
     </com.lyricssync.app.ui.LyricIslandView>
 
+    <!-- Stage 2's tucked presentation. The three lyric sizes remain unchanged. -->
+    <com.lyricssync.app.ui.EdgeTabView
+        android:id="@+id/popupEdgeTab"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="Lyrics edge tab. Tap or pull to restore."
+        android:visibility="gone" />
+
     <!-- Kept inside the island's final bounds; no invisible close strip is added
          to the WindowManager window after a morph. -->
     <ImageButton
