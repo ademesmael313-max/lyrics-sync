@@ -78,6 +78,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private var scrubbing = false
     private var lastHeatRefresh = 0L
     private var lastTrackKey: String? = null
+    private var artworkRequest = 0L
     private var lastPlayPauseState: Boolean? = null
     private var hasResumedOnce = false
     private val activePlayPauseDrawables = ArrayList<AnimatedVectorDrawable>(2)
@@ -85,6 +86,11 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private var activePaletteFrame: PaletteFrame? = null
     private var targetPaletteFrame: PaletteFrame? = null
     private var paletteInitialized = false
+    private var paletteScreenVisible = true
+    private var paletteResumeImmediate = false
+    private var currentArtwork: android.graphics.Bitmap? = null
+    private var paletteArtworkReady = false
+    private var paletteArtworkApplied = false
     private val animatedWashStops = IntArray(3)
     private val transitionHandler = Handler(Looper.getMainLooper())
     private var enterTransitionPending = false
@@ -115,8 +121,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         prefs = Prefs(this)
         colors = Theme.colors(this)
         player.addListener(this)
-        bind()
         Theme.apply(this)
+        bind()
         Theme.watch(this)
         render(forceArt = true)
         // Populate the preview and the related shelf on first open; later updates
@@ -183,6 +189,10 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
     private fun bind() {
         wash = findViewById(R.id.nowPlayingWash)
+        // Paint an opaque theme wash immediately; the first artwork frame reuses
+        // this drawable and snaps to its palette without an entrance animation.
+        wash.background = Theme.wash(colors.surface, colors.surfaceAlt, colors.background)
+        wash.alpha = 1f
         art = findViewById(R.id.npArt)
         art.setTag(R.id.album_art_corner_radius, 20f * resources.displayMetrics.density)
         art.clipToOutline = true
@@ -197,7 +207,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         album = findViewById(R.id.npAlbum)
         seek = findViewById(R.id.npSeek)
         heatmap = com.lyricssync.app.player.ReplayHeatmap(this)
-        seek.setColors(Theme.colors(this).accent, 0x66FFFFFF, 0x33FFFFFF)
         position = findViewById(R.id.npPosition)
         duration = findViewById(R.id.npDuration)
         playButton = findViewById(R.id.npPlay)
@@ -213,6 +222,25 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         repeatButton = findViewById(R.id.npRepeat)
         originCaption = findViewById(R.id.npOriginCaption)
         styleBar()
+        // Establish readable theme colors immediately, even while artwork is
+        // decoding. The first artwork palette is still a snap, not a morph.
+        applyStaticWash(immediate = true)
+
+        // The wash is a vertical gradient, so scrolling or the first layout can
+        // change the colour behind the title. Re-resolve only the current frame;
+        // this does not start a second animator or replace the gradient.
+        wash.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            activePaletteFrame?.let { applyPaletteFrame(it) }
+        }
+        title.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            activePaletteFrame?.let { applyPaletteFrame(it) }
+        }
+        artist.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            activePaletteFrame?.let { applyPaletteFrame(it) }
+        }
+        findViewById<android.widget.ScrollView>(R.id.npScroll).setOnScrollChangeListener {
+                _, _, _, _, _ -> activePaletteFrame?.let { applyPaletteFrame(it) }
+            }
 
         // Glass lyric pill on the artwork plus a large tap target on the cover.
         preview = com.lyricssync.app.ui.LyricsPreview(this)
@@ -369,6 +397,8 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             // The cover also eases out of focus as it leaves, which sells the depth.
             val fade = (1f - (-top / (coverSize * 1.6f)).coerceIn(0f, 0.28f))
             art.alpha = fade
+            // This listener replaces the fallback one installed in bind().
+            activePaletteFrame?.let { applyPaletteFrame(it) }
         }
 
         art.setOnTouchListener { view, event ->
@@ -549,17 +579,17 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
      */
     private fun styleBar() {
         bottomBar = findViewById(R.id.npBottomBar)
-        val radius = 20f * resources.displayMetrics.density
-        bottomBarGradient = Theme.roundedTop(colors.surface, radius, colors.divider)
+        if (!::bottomBarGradient.isInitialized) {
+            val radius = 20f * resources.displayMetrics.density
+            bottomBarGradient = Theme.roundedTop(colors.surface, radius, colors.divider)
+        } else {
+            // The fill is palette-animated; only the theme divider is refreshed here.
+            bottomBarGradient.setStroke(1, colors.divider)
+        }
+        // Keep the same drawable for the whole screen. Palette frames update its
+        // fill; styleBar must not replace it while a colour morph is running.
         bottomBar.background = bottomBarGradient
         bottomBar.elevation = 12f * resources.displayMetrics.density
-        barTitle.setTextColor(colors.textPrimary)
-        barArtist.setTextColor(colors.textSecondary)
-        val tint = android.content.res.ColorStateList.valueOf(colors.accent)
-        barSeek.progressTintList = tint
-        barSeek.thumbTintList = tint
-        barSeek.progressBackgroundTintList =
-            android.content.res.ColorStateList.valueOf(Theme.withAlpha(colors.textPrimary, 0x30))
     }
 
     private fun current(): Track? = player.current()
@@ -599,8 +629,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         val badge = findViewById<com.lyricssync.app.mood.MoodBadge>(R.id.npMoodBadge)
         moodBadge = badge
 
-        // Title colour follows the mood, so the screen reads as one surface.
-        mood = com.lyricssync.app.mood.MoodShell(this, prefs, layer, null, badge, null, title).also {
+        // The palette animator owns title colour. The mood engine still owns the
+        // backdrop and badge, but must not recolor the title independently.
+        mood = com.lyricssync.app.mood.MoodShell(this, prefs, layer, null, badge, null, null).also {
             it.start()
             badge.visibility = android.view.View.VISIBLE
         }
@@ -723,6 +754,12 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         if (track == null) {
             // Reset everything: the seek bar, platter and bar used to keep the
             // last song's state after the queue was cleared.
+            artworkRequest++
+            cancelPaletteAnimation()
+            targetPaletteFrame = null
+            lastTrackKey = null
+            currentArtwork = null
+            paletteArtworkReady = true
             Motion.swapText(title, "Nothing playing")
             Motion.swapText(artist, "Pick a song from your library")
             album.text = ""
@@ -736,6 +773,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             barSeek.max = 1
             barSeek.progress = 0
             preview.load(null)
+            applyStaticWash()
             return
         }
         Motion.swapText(title, prefs.displayTitle(track.uri, track.title))
@@ -761,24 +799,39 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         renderLike()
 
         val key = Artwork.key(track, 1024)
-        if (forceArt || key != lastTrackKey) {
+        val keyChanged = key != lastTrackKey
+        if (forceArt || keyChanged) {
+            // An actual skip cancels the old colour timeline immediately. The last
+            // painted frame remains the starting point when the new cover arrives.
+            if (keyChanged) {
+                cancelPaletteAnimation()
+                targetPaletteFrame = null
+            }
             lastTrackKey = key
+            currentArtwork = null
+            paletteArtworkReady = false
+            val request = ++artworkRequest
             Artwork.load(this, track, 1024) { bitmap ->
-                if (isFinishing || key != lastTrackKey) return@load
+                if (isFinishing || isDestroyed || request != artworkRequest || key != lastTrackKey) return@load
+                currentArtwork = bitmap
+                paletteArtworkReady = true
                 // Cross-fade + slight zoom so a track change feels like a transition.
                 art.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(110L).start()
                 art.postDelayed({
-                    if (isFinishing || key != lastTrackKey) return@postDelayed
+                    if (isFinishing || isDestroyed || request != artworkRequest || key != lastTrackKey) {
+                        return@postDelayed
+                    }
                     art.setImageBitmap(bitmap)
                     releasePostponedEnterTransition()
                     art.animate().alpha(if (bitmap == null) 0f else 1f)
                         .scaleX(1f).scaleY(1f).setDuration(240L).start()
                 }, 90L)
                 barArt.setImageBitmap(bitmap)
-                if (prefs.dynamicColors) applyPalette(bitmap) else applyStaticWash()
+                val immediate = paletteResumeImmediate
+                if (prefs.dynamicColors) applyPalette(bitmap, immediate) else applyStaticWash(immediate)
             }
-        } else if (!prefs.dynamicColors) {
-            applyStaticWash()
+        } else {
+            refreshPalette()
         }
         updateProgress()
     }
@@ -806,7 +859,10 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
 
     private data class PaletteFrame(
         val stops: IntArray,
-        val text: Int,
+        val titleText: Int,
+        val artistText: Int,
+        val barTitleText: Int,
+        val barArtistText: Int,
         val status: Int,
         val navigation: Int,
         val bottomBar: Int,
@@ -815,87 +871,166 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         val seekTrack: Int
     )
 
-    private fun applyPalette(bitmap: android.graphics.Bitmap?) {
+    private fun applyPalette(bitmap: android.graphics.Bitmap?, immediate: Boolean = false) {
         val palette = ColorPalette.from(bitmap)
         applyColorFrame(
             intArrayOf(palette.primary, palette.middle, colors.background),
-            bottomBarColor = palette.primary
+            bottomBarColor = palette.primary,
+            immediate = immediate
+        )
+        if (!isFinishing && !isDestroyed) paletteArtworkApplied = true
+    }
+
+    private fun applyStaticWash(immediate: Boolean = false) {
+        applyColorFrame(
+            intArrayOf(colors.surface, colors.surfaceAlt, colors.background),
+            bottomBarColor = colors.surface,
+            immediate = immediate
         )
     }
 
-    private fun applyStaticWash() {
-        applyColorFrame(
-            intArrayOf(colors.surface, colors.surfaceAlt, colors.background),
-            bottomBarColor = colors.surface
+    /** Reuse the loaded cover when returning from Settings or another screen. */
+    private fun refreshPalette(immediate: Boolean = false) {
+        if (isFinishing || isDestroyed) return
+        if (!prefs.dynamicColors) {
+            applyStaticWash(immediate || paletteResumeImmediate)
+        } else if (paletteArtworkReady) {
+            applyPalette(currentArtwork, immediate || paletteResumeImmediate)
+        } else {
+            // Theme.apply() also paints the system bars. Restore the last visible
+            // palette while a new cover is pending, without clearing the
+            // immediate-on-resume flag for the eventual cover callback.
+            if (paletteAnimator == null) activePaletteFrame?.let { applyPaletteFrame(it) }
+        }
+        // With artwork still loading, paletteResumeImmediate stays set so the
+        // eventual callback also snaps instead of animating after a resume.
+    }
+
+    private fun newPaletteFrame(rawStops: IntArray, bottomBarColor: Int): PaletteFrame {
+        val stops = IntArray(3) { index -> opaque(rawStops[index]) }
+        return PaletteFrame(
+            stops = stops,
+            titleText = colors.textPrimary,
+            artistText = colors.textSecondary,
+            barTitleText = colors.textPrimary,
+            barArtistText = colors.textSecondary,
+            status = stops[0],
+            navigation = opaque(colors.background),
+            bottomBar = opaque(bottomBarColor),
+            seekAccent = colors.accent,
+            seekIdle = Theme.withAlpha(colors.textPrimary, 0x66),
+            seekTrack = Theme.withAlpha(colors.textPrimary, 0x33)
         )
     }
 
     /** All Now Playing color changes share one timeline, including every gradient stop. */
-    private fun applyColorFrame(rawStops: IntArray, bottomBarColor: Int) {
-        val foreground = colors.textPrimary
-        val targetStops = IntArray(3) { index -> ensureBackgroundContrast(rawStops[index], foreground) }
-        val target = PaletteFrame(
-            stops = targetStops,
-            text = foreground,
-            status = targetStops[0],
-            navigation = ensureBackgroundContrast(colors.background, foreground),
-            bottomBar = ensureBackgroundContrast(bottomBarColor, foreground),
-            seekAccent = colors.accent,
-            seekIdle = Theme.withAlpha(foreground, 0x66),
-            seekTrack = Theme.withAlpha(foreground, 0x33)
-        )
-
+    private fun applyColorFrame(rawStops: IntArray, bottomBarColor: Int, immediate: Boolean = false) {
+        if (isFinishing || isDestroyed) return
+        val requested = newPaletteFrame(rawStops, bottomBarColor)
+        val target = resolvePaletteFrame(requested)
         val from = activePaletteFrame
-        if (targetPaletteFrame?.let { sameFrame(it, target) } == true) return
-        if (from != null && sameFrame(from, target)) {
-            paletteAnimator?.cancel()
-            paletteAnimator = null
-            targetPaletteFrame = target
+        val snap = immediate || paletteResumeImmediate || !paletteScreenVisible
+        if (snap) paletteResumeImmediate = false
+        val running = paletteAnimator
+        val animationsEnabled = systemAnimationsEnabled()
+
+        // If the same destination is already running, do not restart its clock.
+        if (!snap && running != null && animationsEnabled &&
+            targetPaletteFrame?.let { sameFrame(it, requested) } == true
+        ) return
+        // A genuinely identical settled frame is a no-op.
+        if (!snap && running == null && from != null && sameFrame(from, target)) {
+            targetPaletteFrame = requested
             return
         }
-        paletteAnimator?.cancel()
-        paletteAnimator = null
 
-        if (!paletteInitialized || from == null || !systemAnimationsEnabled()) {
+        // Cancel before replacing the animator. Its last update is the visible
+        // starting frame, even when this is a rapid sequence of track skips.
+        cancelPaletteAnimation()
+        val firstArtworkFrame = paletteArtworkReady && prefs.dynamicColors && !paletteArtworkApplied
+        if (snap || !paletteInitialized || firstArtworkFrame || from == null || !animationsEnabled) {
             applyPaletteFrame(target)
-            targetPaletteFrame = target
+            targetPaletteFrame = requested
             paletteInitialized = true
             return
         }
-        targetPaletteFrame = target
+        targetPaletteFrame = requested
 
-        val startStops = from.stops.copyOf()
-        paletteAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = COLOR_MORPH_DURATION_MS
-            interpolator = android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f)
-            addUpdateListener { animator ->
-                val fraction = animator.animatedValue as Float
-                for (i in animatedWashStops.indices) {
-                    val mixed = mixArgb(startStops[i], target.stops[i], fraction)
-                    animatedWashStops[i] = ensureBackgroundContrast(mixed, target.text)
-                }
-                applyPaletteFrame(
-                    target.copy(
-                        stops = animatedWashStops,
-                        text = mixArgb(from.text, target.text, fraction),
-                        status = mixArgb(from.status, target.status, fraction),
-                        navigation = mixArgb(from.navigation, target.navigation, fraction),
-                        bottomBar = ensureBackgroundContrast(
-                            mixArgb(from.bottomBar, target.bottomBar, fraction), target.text
-                        ),
-                        seekAccent = mixArgb(from.seekAccent, target.seekAccent, fraction),
-                        seekIdle = mixArgb(from.seekIdle, target.seekIdle, fraction),
-                        seekTrack = mixArgb(from.seekTrack, target.seekTrack, fraction)
-                    )
-                )
-            }
-            start()
+        val start = from.copy(stops = from.stops.copyOf())
+        val animator = ValueAnimator.ofFloat(0f, 1f)
+        animator.duration = COLOR_MORPH_DURATION_MS
+        animator.interpolator = android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f)
+        animator.addUpdateListener { changed ->
+            // A cancelled animator must never paint over a newer track's frame.
+            if (paletteAnimator !== animator) return@addUpdateListener
+            val fraction = changed.animatedValue as Float
+            applyPaletteFrame(interpolatePaletteFrame(start, target, fraction))
         }
+        animator.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationCancel(animation: android.animation.Animator) {
+                if (paletteAnimator === animator) paletteAnimator = null
+            }
+
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                if (paletteAnimator !== animator) return
+                paletteAnimator = null
+                applyPaletteFrame(target)
+                targetPaletteFrame = requested
+            }
+        })
+        paletteAnimator = animator
+        animator.start()
         paletteInitialized = true
     }
 
+    private fun cancelPaletteAnimation() {
+        val running = paletteAnimator
+        // Clear the identity first so cancel callbacks cannot affect a new frame.
+        paletteAnimator = null
+        running?.cancel()
+    }
+
+    private fun stopPaletteForExit() {
+        paletteScreenVisible = false
+        paletteResumeImmediate = false
+        cancelPaletteAnimation()
+        targetPaletteFrame = null
+    }
+
+    private fun interpolatePaletteFrame(from: PaletteFrame, to: PaletteFrame, fraction: Float): PaletteFrame =
+        PaletteFrame(
+            stops = IntArray(3) { index -> mixArgb(from.stops[index], to.stops[index], fraction) },
+            titleText = mixArgb(from.titleText, to.titleText, fraction),
+            artistText = mixArgb(from.artistText, to.artistText, fraction),
+            barTitleText = mixArgb(from.barTitleText, to.barTitleText, fraction),
+            barArtistText = mixArgb(from.barArtistText, to.barArtistText, fraction),
+            status = mixArgb(from.status, to.status, fraction),
+            navigation = mixArgb(from.navigation, to.navigation, fraction),
+            bottomBar = mixArgb(from.bottomBar, to.bottomBar, fraction),
+            seekAccent = mixArgb(from.seekAccent, to.seekAccent, fraction),
+            seekIdle = mixArgb(from.seekIdle, to.seekIdle, fraction),
+            seekTrack = mixArgb(from.seekTrack, to.seekTrack, fraction)
+        )
+
+    /** Resolve text against the colours actually visible behind each view. */
+    private fun resolvePaletteFrame(frame: PaletteFrame): PaletteFrame {
+        val stops = IntArray(3) { index -> opaque(frame.stops[index]) }
+        val bottomBar = opaque(frame.bottomBar)
+        return frame.copy(
+            stops = stops,
+            titleText = legibleText(backgroundBehind(title, stops), frame.titleText),
+            artistText = legibleText(backgroundBehind(artist, stops), frame.artistText),
+            barTitleText = legibleText(bottomBar, frame.barTitleText),
+            barArtistText = legibleText(bottomBar, frame.barArtistText),
+            status = stops[0],
+            navigation = opaque(frame.navigation),
+            bottomBar = bottomBar
+        )
+    }
+
     private fun applyPaletteFrame(frame: PaletteFrame) {
-        for (i in animatedWashStops.indices) animatedWashStops[i] = frame.stops[i]
+        val resolved = resolvePaletteFrame(frame)
+        for (i in animatedWashStops.indices) animatedWashStops[i] = resolved.stops[i]
         var gradient = wash.background as? GradientDrawable
         if (gradient == null) {
             gradient = Theme.wash(animatedWashStops[0], animatedWashStops[1], animatedWashStops[2])
@@ -904,30 +1039,48 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             // Keep one GradientDrawable for the whole morph; only replace its stops.
             gradient.setColors(animatedWashStops)
         }
+        // Both the drawable and the view stay fully opaque throughout the morph.
+        gradient.setAlpha(255)
         wash.alpha = 1f
         wash.invalidate()
 
-        title.setTextColor(frame.text)
-        artist.setTextColor(frame.text)
-        barTitle.setTextColor(frame.text)
-        barArtist.setTextColor(frame.text)
-        bottomBarGradient.setColor(frame.bottomBar)
+        title.setTextColor(resolved.titleText)
+        artist.setTextColor(resolved.artistText)
+        barTitle.setTextColor(resolved.barTitleText)
+        barArtist.setTextColor(resolved.barArtistText)
+        bottomBarGradient.setColor(resolved.bottomBar)
         bottomBar.invalidate()
-        seek.setColors(frame.seekAccent, frame.seekIdle, frame.seekTrack)
-        barSeek.progressTintList = ColorStateList.valueOf(frame.seekAccent)
-        barSeek.thumbTintList = ColorStateList.valueOf(frame.seekAccent)
-        barSeek.progressBackgroundTintList = ColorStateList.valueOf(frame.seekTrack)
-        window.statusBarColor = frame.status
-        window.navigationBarColor = frame.navigation
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility =
-            if (colors.isLight) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
+        seek.setColors(resolved.seekAccent, resolved.seekIdle, resolved.seekTrack)
+        barSeek.progressTintList = ColorStateList.valueOf(resolved.seekAccent)
+        barSeek.thumbTintList = ColorStateList.valueOf(resolved.seekAccent)
+        barSeek.progressBackgroundTintList = ColorStateList.valueOf(resolved.seekTrack)
+        window.statusBarColor = resolved.status
+        window.navigationBarColor = resolved.navigation
 
-        activePaletteFrame = frame.copy(stops = animatedWashStops)
+        // Choose status icons from the animated status-bar colour, not just the
+        // theme endpoint, so a light artwork stop does not get white icons.
+        val lightStatusIcons = contrastRatio(resolved.status, Color.BLACK) >=
+            contrastRatio(resolved.status, Color.WHITE)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            window.insetsController?.setSystemBarsAppearance(
+                if (lightStatusIcons) android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else 0,
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility =
+                if (lightStatusIcons) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
+        }
+
+        // Never retain the mutable animator buffer. A cancelled animation must
+        // resume from exactly the colors painted on its last visible frame.
+        activePaletteFrame = resolved.copy(stops = resolved.stops.copyOf())
     }
 
     private fun sameFrame(a: PaletteFrame, b: PaletteFrame): Boolean =
-        a.stops.contentEquals(b.stops) && a.text == b.text && a.status == b.status &&
+        a.stops.contentEquals(b.stops) && a.titleText == b.titleText &&
+            a.artistText == b.artistText && a.barTitleText == b.barTitleText &&
+            a.barArtistText == b.barArtistText && a.status == b.status &&
             a.navigation == b.navigation && a.bottomBar == b.bottomBar &&
             a.seekAccent == b.seekAccent && a.seekIdle == b.seekIdle && a.seekTrack == b.seekTrack
 
@@ -938,22 +1091,57 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             contentResolver, android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE, 1f
         ) != 0f
 
-    /** Adjust only as much as necessary toward black/white to keep WCAG AA text contrast. */
-    private fun ensureBackgroundContrast(background: Int, foreground: Int): Int {
-        if (contrastRatio(background, foreground) >= MIN_TEXT_CONTRAST) return background
-        val target = if (relativeLuminance(foreground) < 0.5) Color.WHITE else Color.BLACK
+    /** Colour at the centre of [view] in the opaque three-stop wash. */
+    private fun backgroundBehind(view: View, stops: IntArray): Int {
+        if (!wash.isAttachedToWindow || !view.isAttachedToWindow ||
+            wash.height <= 0 || view.height <= 0
+        ) return stops[1]
+        val washPosition = IntArray(2)
+        val viewPosition = IntArray(2)
+        wash.getLocationOnScreen(washPosition)
+        view.getLocationOnScreen(viewPosition)
+        val centerY = viewPosition[1] + view.height * 0.5f - washPosition[1]
+        return gradientColorAt(stops, centerY / wash.height)
+    }
+
+    /** GradientDrawable's three colours are distributed at 0, 0.5 and 1. */
+    private fun gradientColorAt(stops: IntArray, fraction: Float): Int {
+        val position = fraction.coerceIn(0f, 1f)
+        return if (position <= 0.5f) {
+            mixArgb(stops[0], stops[1], position * 2f)
+        } else {
+            mixArgb(stops[1], stops[2], (position - 0.5f) * 2f)
+        }
+    }
+
+    /**
+     * Keep the preferred theme colour when possible. If an interpolated colour
+     * is unreadable, move only toward the safer black/white endpoint and verify
+     * the resulting frame; the endpoint fallback guarantees WCAG AA contrast.
+     */
+    private fun legibleText(background: Int, preferred: Int): Int {
+        val color = opaque(preferred)
+        if (contrastRatio(background, color) >= MIN_TEXT_CONTRAST) return color
+        val whiteRatio = contrastRatio(background, Color.WHITE)
+        val blackRatio = contrastRatio(background, Color.BLACK)
+        val target = if (whiteRatio >= blackRatio) Color.WHITE else Color.BLACK
         var low = 0f
         var high = 1f
         repeat(12) {
             val mid = (low + high) * 0.5f
-            if (contrastRatio(mixArgb(background, target, mid), foreground) >= MIN_TEXT_CONTRAST) {
+            if (contrastRatio(background, mixArgb(color, target, mid)) >= MIN_TEXT_CONTRAST) {
                 high = mid
             } else {
                 low = mid
             }
         }
-        return mixArgb(background, target, high)
+        val adjusted = mixArgb(color, target, high)
+        // The binary search is only an optimisation; never return an unverified
+        // colour if a platform color-rounding edge case defeats it.
+        return if (contrastRatio(background, adjusted) >= MIN_TEXT_CONTRAST) adjusted else target
     }
+
+    private fun opaque(color: Int): Int = color or 0xFF000000.toInt()
 
     private fun contrastRatio(background: Int, foreground: Int): Double {
         val a = relativeLuminance(background)
@@ -1062,8 +1250,20 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         }
     }
 
+    override fun onPause() {
+        stopPaletteForExit()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        val resumeImmediate = hasResumedOnce
+        // Render while hidden so a cached cover cannot start a second timeline
+        // during resume. A pending cover inherits the same immediate flag.
+        cancelPaletteAnimation()
+        targetPaletteFrame = null
+        paletteScreenVisible = false
+        paletteResumeImmediate = resumeImmediate
         colors = Theme.colors(this)
         Theme.apply(this)
         styleBar()
@@ -1072,14 +1272,17 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         hasResumedOnce = true
         Motion.breathe(artFrame, player.isPlaying, animate = false, force = forceCoverSync)
         render(forceArt = false)
+        refreshPalette(immediate = resumeImmediate)
+        paletteScreenVisible = true
     }
 
     override fun onDestroy() {
+        // Invalidate pending artwork as well as stopping the color animator.
+        artworkRequest++
         // Stop the endless animations so a closed screen is not redrawn forever.
         Motion.stop(artFrame)
         stopPlayPauseAnimations()
-        paletteAnimator?.cancel()
-        paletteAnimator = null
+        stopPaletteForExit()
         transitionHandler.removeCallbacks(enterTransitionTimeout)
         super.onDestroy()
         player.removeListener(this)
@@ -1098,7 +1301,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     }
 
     override fun finish() {
-        // Do not let a playback animator keep scaling the screen during its exit.
+        // Do not let a playback, artwork, or palette callback draw during exit.
+        artworkRequest++
+        stopPaletteForExit()
         Motion.stop(artFrame)
         stopPlayPauseAnimations()
         // Framework shared-element return handles back, collapse-button and drag close.
