@@ -24,6 +24,7 @@ class PulseDot @JvmOverloads constructor(
 
     private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
     private var accent = 0xFF7C5CFF.toInt()
     private var energy = 0f
     private var playing = true
@@ -54,15 +55,31 @@ class PulseDot @JvmOverloads constructor(
     private val tick = object : Runnable {
         override fun run() {
             running = false
-            if (!isAttachedToWindow || visibility != VISIBLE) return
+            if (!canDraw()) return
             invalidate()
             ensureFrames()
         }
     }
 
+    private fun canDraw(): Boolean =
+        isAttachedToWindow && isShown && visibility == VISIBLE &&
+            powerManager?.isInteractive != false && animationsEnabled()
+
+    private fun animationsEnabled(): Boolean = runCatching {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) != 0f && android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE,
+            1f
+        ) != 0f
+    }.getOrDefault(true)
+
     private fun ensureFrames() {
         // Only animate while the dot can actually be seen moving.
-        if (!playing || !isAttachedToWindow || visibility != VISIBLE || running) return
+        if (!playing || !canDraw() || running) return
         running = true
         postInvalidateOnAnimation()
     }

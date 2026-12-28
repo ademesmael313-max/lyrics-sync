@@ -128,10 +128,20 @@ class Prefs(private val context: Context) {
 
     // ------------------------------------------------------------- settings
 
+    /** Horizontal offset of the floating lyric island; -1 means not positioned yet. */
+    var cardX: Int
+        get() = prefs.getInt(KEY_CARD_X, -1)
+        set(value) = prefs.edit().putInt(KEY_CARD_X, value).apply()
+
     /** Vertical offset of the floating lyric card, so it reopens where it was left. */
     var cardY: Int
         get() = prefs.getInt(KEY_CARD_Y, 0)
         set(value) = prefs.edit().putInt(KEY_CARD_Y, value).apply()
+
+    /** Remembered lyric-island size: PILL, LINE, or CARD. */
+    var islandSize: String
+        get() = prefs.getString(KEY_ISLAND_SIZE, "CARD") ?: "CARD"
+        set(value) = prefs.edit().putString(KEY_ISLAND_SIZE, value).apply()
 
     /**
      * Fade the floating card's background away while the lyrics stay put.
@@ -813,8 +823,10 @@ class Prefs(private val context: Context) {
         const val KEY_REPLAYGAIN = "replaygain"
         const val KEY_REPLAYGAIN_ALBUM = "replaygain_album"
         const val KEY_VOLUME = "volume"
+        const val KEY_CARD_X = "card_x"
         const val KEY_CARD_Y = "card_y"
         const val KEY_CARD_HEIGHT = "card_height"
+        const val KEY_ISLAND_SIZE = "island_size"
         const val KEY_RECENT = "recent_played"
         const val KEY_RECENT_QUERIES = "recent_queries"
 

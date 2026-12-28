@@ -169,6 +169,9 @@ class PopupLyricsView @JvmOverloads constructor(
     private var transparency = CardTransparency.CLEAR
     private var accent = 0xFF7C5CFF.toInt()
     private var style: CardStyle.Style = CardStyle.STYLES.first()
+    /** The island can show one line without changing the user's saved card style. */
+    private var contextVisible: Boolean? = null
+    private var contextAlpha = 1f
 
     private val moteSeeds = FloatArray(MOTES) { index -> index * 0.618034f + 0.17f }
     private val moteSpeeds = FloatArray(MOTES) { index -> 8f + (index % 3) * 4f }
@@ -236,6 +239,24 @@ class PopupLyricsView @JvmOverloads constructor(
         rebuildShaders()
         invalidate()
         ensureFrames()
+    }
+
+    /** Overrides the style's previous/next-line choice for the line and pill sizes. */
+    fun setContextVisible(visible: Boolean) {
+        if (contextVisible == visible) return
+        contextVisible = visible
+        transition = null
+        rebuildLayout()
+        invalidate()
+        ensureFrames()
+    }
+
+    /** Fades only previous/next context; the current line keeps its own alpha. */
+    fun setContextAlpha(value: Float) {
+        val next = value.coerceIn(0f, 1f)
+        if (contextAlpha == next) return
+        contextAlpha = next
+        invalidate()
     }
 
     /**
@@ -879,7 +900,7 @@ class PopupLyricsView @JvmOverloads constructor(
                 displayIndex, lineStartMs, lineEndMs
             )
         } else null
-        val showContext = style.lines == CardStyle.Lines.CONTEXT && displayIndex >= 0
+        val showContext = (contextVisible ?: (style.lines == CardStyle.Lines.CONTEXT)) && displayIndex >= 0
         val pastIndex = if (showContext) previousContextIndex(displayIndex) else -1
         val nextIndex = if (showContext) nextContextIndex(displayIndex) else -1
         val past = lines.getOrNull(pastIndex)?.let {
@@ -1295,10 +1316,10 @@ class PopupLyricsView @JvmOverloads constructor(
     }
 
     private fun alphaForPast(): Float =
-        CardTransparency.pastAlpha(transparency).toFloat() / 255f
+        CardTransparency.pastAlpha(transparency).toFloat() / 255f * contextAlpha
 
     private fun alphaForNext(): Float =
-        CardTransparency.nextAlpha(transparency).toFloat() / 255f
+        CardTransparency.nextAlpha(transparency).toFloat() / 255f * contextAlpha
 
     private fun lerp(from: Float, to: Float, fraction: Float): Float =
         from + (to - from) * fraction

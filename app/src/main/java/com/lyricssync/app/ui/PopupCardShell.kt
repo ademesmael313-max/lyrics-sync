@@ -41,12 +41,14 @@ class PopupCardShell @JvmOverloads constructor(
         strokeWidth = resources.displayMetrics.density
     }
     private val path = Path()
+    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
 
     private var accent = 0xFF7C5CFF.toInt()
     private var energy = 0f
     private var bloom = 0f
     private var level = CardTransparency.CLEAR
     private var style: CardStyle.Style = CardStyle.STYLES.first()
+    private var cornerRadiusPx: Float? = null
     private var running = false
     private var lastFrameMs = 0L
 
@@ -91,16 +93,30 @@ class PopupCardShell @JvmOverloads constructor(
         invalidate()
     }
 
+    /** Radius supplied by the island while its one shape changes size. */
+    fun setCornerRadius(radiusPx: Float) {
+        val next = radiusPx.coerceAtLeast(0f)
+        if (cornerRadiusPx == next) return
+        cornerRadiusPx = next
+        invalidate()
+    }
+
     /** Live 0..1 energy; drives the bloom's strength. */
     fun setEnergy(value: Float) {
         energy = value.coerceIn(0f, 1f)
+        // Non-aurora styles are static; redraw a changed bloom without starting
+        // a permanent frame loop.
+        if (style.border != CardStyle.Border.AURORA) {
+            bloom = energy
+            invalidate()
+        }
         startFrames()
     }
 
     private val tick = object : Runnable {
         override fun run() {
             running = false
-            if (!isAttachedToWindow || visibility != VISIBLE) return
+            if (!canDraw()) return
             val now = SystemClock.uptimeMillis()
             val dt = if (lastFrameMs == 0L) 0.016f else ((now - lastFrameMs).coerceIn(0L, 64L)) / 1000f
             lastFrameMs = now
@@ -114,8 +130,26 @@ class PopupCardShell @JvmOverloads constructor(
         }
     }
 
+    private fun animationsEnabled(): Boolean = runCatching {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) != 0f && android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE,
+            1f
+        ) != 0f
+    }.getOrDefault(true)
+
+    private fun canDraw(): Boolean =
+        isAttachedToWindow && isShown && visibility == VISIBLE &&
+            powerManager?.isInteractive != false
+
     private fun startFrames() {
-        if (running || !isAttachedToWindow || visibility != VISIBLE) return
+        if (running || style.border != CardStyle.Border.AURORA ||
+            !canDraw() || !animationsEnabled()
+        ) return
         running = true
         postInvalidateOnAnimation()
     }
@@ -149,7 +183,8 @@ class PopupCardShell @JvmOverloads constructor(
         if (w <= 0f || h <= 0f) return
         // Letterbox is the one style that is not a rounded card: a subtitle bar runs
         // edge to edge, so its radius is a fraction of the height rather than a pill.
-        val radius = if (style.key == "LETTERBOX") dp(14f) else dp(26f)
+        // The island can override this while its single shape morphs.
+        val radius = cornerRadiusPx ?: if (style.key == "LETTERBOX") dp(14f) else dp(26f)
 
         path.reset()
         path.addRoundRect(1f, 1f, w - 1f, h - 1f, radius, radius, Path.Direction.CW)
