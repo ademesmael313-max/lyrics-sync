@@ -17,6 +17,17 @@ class Prefs(private val context: Context) {
     /** Escape hatch for the small feature stores (memories, later migrations). */
     internal val raw: SharedPreferences get() = prefs
 
+    init {
+        // Per-song resume used to default to on. Turn it off once when upgrading,
+        // but leave the setting usable so the user can explicitly opt back in.
+        if (!prefs.contains(KEY_RESUME_PLAYBACK_MIGRATED)) {
+            prefs.edit()
+                .putBoolean(KEY_RESUME_PLAYBACK, false)
+                .putBoolean(KEY_RESUME_PLAYBACK_MIGRATED, true)
+                .apply()
+        }
+    }
+
     // ---------------------------------------------------------------- look
 
     /** 0 = dark, 1 = pure black (amoled), 2 = light. */
@@ -243,8 +254,8 @@ class Prefs(private val context: Context) {
 
     /** Resume each song where it was left. Off means every song starts at the top. */
     var resumePlayback: Boolean
-        get() = prefs.getBoolean("resume_playback", true)
-        set(value) = prefs.edit().putBoolean("resume_playback", value).apply()
+        get() = prefs.getBoolean(KEY_RESUME_PLAYBACK, false)
+        set(value) = prefs.edit().putBoolean(KEY_RESUME_PLAYBACK, value).apply()
 
     /** Fade the last few seconds out when the sleep timer expires, instead of cutting. */
     var sleepFadeOut: Boolean
@@ -808,6 +819,8 @@ class Prefs(private val context: Context) {
         const val KEY_QUEUE_INDEX = "queue_index"
         const val KEY_QUEUE_POS = "queue_pos"
         const val KEY_QUEUE_ORIGIN = "queue_origin"
+        const val KEY_RESUME_PLAYBACK = "resume_playback"
+        const val KEY_RESUME_PLAYBACK_MIGRATED = "resume_playback_migrated"
         const val KEY_SHUFFLE = "shuffle"
         const val KEY_REPEAT = "repeat"
         const val KEY_SLEEP_MIN = "sleep_min"
