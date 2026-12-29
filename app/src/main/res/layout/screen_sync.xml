@@ -254,70 +254,76 @@
                     android:contentDescription="Repeat" />
             </LinearLayout>
 
-            <!-- Sheet actions: timing tools live behind "Sync", so the surface
-                 stays quiet; the rest are one quiet row of text buttons. -->
+            <!-- Sheet actions: a compact 3 + 2 grid keeps every destination
+                 visible and gives Float the same deliberate placement as the
+                 other tools. Icon tiles also remain usable on narrow screens. -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
+                android:orientation="vertical"
                 android:paddingTop="10dp">
 
-                <Button
-                    android:id="@+id/btnSync"
-                    style="@style/Button.SyncChip"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:minHeight="36dp"
-                    android:text="Sync" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
 
-                <Button
-                    android:id="@+id/btnTiming"
-                    style="@style/Button.SyncChip"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginStart="6dp"
-                    android:minHeight="36dp"
-                    android:text="Timing" />
+                    <Button
+                        android:id="@+id/btnSync"
+                        style="@style/Button.SyncAction"
+                        android:layout_width="0dp"
+                        android:layout_height="56dp"
+                        android:layout_weight="1"
+                        android:drawableTop="@drawable/ic_rescan"
+                        android:text="@string/sync_title" />
 
-                <Button
-                    android:id="@+id/btnEditLyrics"
-                    style="@style/Button.SyncChip"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginStart="6dp"
-                    android:minHeight="36dp"
-                    android:text="Edit" />
+                    <Button
+                        android:id="@+id/btnTiming"
+                        style="@style/Button.SyncAction"
+                        android:layout_width="0dp"
+                        android:layout_height="56dp"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:drawableTop="@drawable/ic_timer"
+                        android:text="Timing" />
 
-                <Button
-                    android:id="@+id/btnFind"
-                    style="@style/Button.SyncChip"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginStart="6dp"
-                    android:minHeight="36dp"
-                    android:text="@string/find_lyrics" />
+                    <Button
+                        android:id="@+id/btnEditLyrics"
+                        style="@style/Button.SyncAction"
+                        android:layout_width="0dp"
+                        android:layout_height="56dp"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:drawableTop="@drawable/ic_edit"
+                        android:text="@string/quote_create" />
+                </LinearLayout>
 
-                <View
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:paddingTop="8dp">
 
-            </LinearLayout>
+                    <Button
+                        android:id="@+id/btnFind"
+                        style="@style/Button.SyncAction"
+                        android:layout_width="0dp"
+                        android:layout_height="56dp"
+                        android:layout_weight="1"
+                        android:drawableTop="@drawable/ic_search"
+                        android:text="@string/find_lyrics" />
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="end"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnFloatingNow"
-                    style="@style/Button.SyncChip"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:minHeight="36dp"
-                    android:text="Float" />
+                    <Button
+                        android:id="@+id/btnFloatingNow"
+                        style="@style/Button.SyncAction"
+                        android:layout_width="0dp"
+                        android:layout_height="56dp"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_sync_action_accent"
+                        android:drawableTop="@drawable/ic_lyrics"
+                        android:text="Float" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
 
