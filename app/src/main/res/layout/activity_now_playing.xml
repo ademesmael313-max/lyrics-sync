@@ -113,14 +113,14 @@
                 with a 26 dp top margin, which put it straight through this header -
                 the badge and the "Playing from / Songs" block drew over each other.
                 A pill in the column cannot collide with anything: the rows above and
-                below lay themselves out around it. Right-aligned, because it belongs
-                with the artwork below rather than with the centred origin label.
+                below lay themselves out around it. Centred horizontally so the mood
+                badge reads as a status pill rather than an artwork-aligned action.
             -->
             <com.lyricssync.app.mood.MoodBadge
                 android:id="@+id/npMoodBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="end"
+                android:layout_gravity="center_horizontal"
                 android:layout_marginTop="6dp"
                 android:layout_marginBottom="2dp"
                 android:visibility="gone" />

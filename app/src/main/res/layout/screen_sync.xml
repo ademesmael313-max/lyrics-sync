@@ -127,14 +127,13 @@
 
         <!-- "Mood detected" badge. It used to float over this screen at top|end with
              a 76 dp margin, which landed it on the first lyric line and, once the
-             legend grew, on the header's own text. Here it is a row of the column
-             between the header and the lyric, so it cannot overlap either. -->
+             legend grew, on the header's own text. Here it is a centred row of the
+             column between the header and the lyric, so it cannot overlap either. -->
         <com.lyricssync.app.mood.MoodBadge
             android:id="@+id/syncMoodBadge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="end"
-            android:layout_marginEnd="14dp"
+            android:layout_gravity="center_horizontal"
             android:layout_marginBottom="6dp"
             android:visibility="gone" />
 
