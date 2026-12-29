@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Quiet, rounded tile used by the lyric sheet's secondary actions. -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="@color/accent_dim">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/bg_elevated_alt" />
+            <corners android:radius="16dp" />
+            <stroke
+                android:width="1dp"
+                android:color="@color/divider" />
+        </shape>
+    </item>
+</ripple>
