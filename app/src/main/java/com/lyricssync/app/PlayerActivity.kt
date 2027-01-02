@@ -424,10 +424,17 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         loadingLibrary = true
         if (tracks.isEmpty()) subtitleView.text = "Loading library…"
         worker.execute {
-            val loaded = runCatching { if (media.hasPermission()) media.loadLibrary() else emptyList() }
-                .getOrDefault(emptyList())
-            val demos = runCatching { DemoContent.ensureRendered(File(filesDir, "demo")) }
-                .getOrDefault(emptyList())
+            val loadResult = runCatching {
+                if (media.hasPermission()) {
+                    media.loadLibraryWithStatus()
+                } else {
+                    MediaRepository.LibraryLoadResult(emptyList(), false)
+                }
+            }.getOrElse { MediaRepository.LibraryLoadResult(emptyList(), true) }
+            val loaded = loadResult.tracks
+            val demoResult = runCatching { DemoContent.ensureRendered(File(filesDir, "demo")) }
+            val demos = demoResult.getOrDefault(emptyList())
+            val scanFailed = loadResult.failed || (loaded.isEmpty() && demoResult.isFailure)
             val merged = loaded.ifEmpty { importedTracks() } + if (loaded.isEmpty()) demos else emptyList()
             runOnUiThread {
                 loadingLibrary = false
@@ -457,17 +464,23 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                         albumCoverTransition.cancel()
                     }
                 }
-                subtitleView.text = when {
-                    !media.hasPermission() -> "Demo mode · allow music access to see your library"
-                    else -> "${tracks.size} songs · ${Grouping.totalDuration(tracks)}"
+                subtitleView.text = if (scanFailed && onComplete != null) {
+                    "Couldn't refresh library"
+                } else {
+                    when {
+                        !media.hasPermission() -> "Demo mode · allow music access to see your library"
+                        else -> "${tracks.size} songs · ${Grouping.totalDuration(tracks)}"
+                    }
                 }
+                if (scanFailed && onComplete != null) toast("Couldn't refresh library")
                 val shouldRebuild = filter == null || firstRun || openAlbum != null
                 val refreshTab = tab
                 val refreshFilterName = filter?.first
-                // Keep the current screen attached through the indicator's 420 ms
-                // settle. Replacing it immediately would detach the slingshot view
-                // before the user ever sees its finish animation. An album that no
-                // longer exists must leave its detail screen immediately instead.
+                val refreshScreen = currentScreen
+                // Keep the current screen attached through the indicator's actual
+                // settle time. Replacing it immediately would detach the paw before
+                // its minimum display, grip and yank have finished. An album that
+                // no longer exists must leave its detail screen immediately instead.
                 if (albumRemoved) {
                     selectTab(Tab.ALBUMS)
                 } else if (shouldRebuild && onComplete == null) {
@@ -497,11 +510,16 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 if (onComplete != null) {
                     onComplete.invoke()
                     if (shouldRebuild && !albumRemoved) {
+                        val settleDelay = refreshScreen?.refreshSettleDelayMs() ?: 440L
                         host.postDelayed({
-                            if (!isFinishing && tab == refreshTab && filter?.first == refreshFilterName) {
+                            val sameScreen = refreshScreen == null || currentScreen === refreshScreen
+                            val noNewPull = refreshScreen?.isRefreshAnimationActive() != true
+                            if (!isFinishing && tab == refreshTab &&
+                                filter?.first == refreshFilterName && sameScreen && noNewPull
+                            ) {
                                 rebuildCurrentTab()
                             }
-                        }, 440L)
+                        }, settleDelay)
                     }
                 }
             }
@@ -1737,7 +1755,10 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private fun mount(screen: ListScreen) {
         // A tab switch removes the list from the window; finish removals without
         // animation before cancelling drag visuals and detaching the old screen.
-        if (currentScreen !== screen) queueDeleteController?.finishAllImmediate()
+        if (currentScreen !== screen) {
+            currentScreen?.cancelRefresh()
+            queueDeleteController?.finishAllImmediate()
+        }
         queueDragController?.cancel()
         if (pendingAlbumCoverTab != null && pendingAlbumCoverTab != tab) {
             clearPendingAlbumCover()
@@ -2355,6 +2376,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     override fun onDestroy() {
+        currentScreen?.cancelRefresh()
+        queueScreen?.cancelRefresh()
         queueScreen?.additionalTouchListener = null
         queueDeleteController?.dispose()
         queueDeleteController = null

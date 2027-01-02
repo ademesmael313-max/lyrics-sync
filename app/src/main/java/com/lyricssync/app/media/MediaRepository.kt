@@ -34,9 +34,18 @@ class MediaRepository(private val context: Context) {
             Manifest.permission.READ_EXTERNAL_STORAGE
         }
 
+    /** Result of a library read, including whether the provider failed. */
+    data class LibraryLoadResult(
+        val tracks: List<Track>,
+        val failed: Boolean
+    )
+
     /** All playable songs on the device, name-sorted. Never throws. */
-    fun loadLibrary(): List<Track> {
-        if (!hasPermission()) return emptyList()
+    fun loadLibrary(): List<Track> = loadLibraryWithStatus().tracks
+
+    /** Status-returning variant used by pull-to-refresh; other callers keep the list API. */
+    fun loadLibraryWithStatus(): LibraryLoadResult {
+        if (!hasPermission()) return LibraryLoadResult(emptyList(), false)
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
@@ -60,45 +69,51 @@ class MediaRepository(private val context: Context) {
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND " +
             "${MediaStore.Audio.Media.DURATION} > 5000"
         val tracks = ArrayList<Track>(512)
+        var failed = false
         runCatching {
-            context.contentResolver.query(
+            val cursor = context.contentResolver.query(
                 collection, projection, selection, null,
                 "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
-            )?.use { cursor ->
-                val idCol = cursor.column("_id")
-                val titleCol = cursor.column("title")
-                val artistCol = cursor.column("artist")
-                val albumCol = cursor.column("album")
-                val albumIdCol = cursor.column("album_id")
-                val durationCol = cursor.column("duration")
-                val dataCol = cursor.column("_data")
-                val trackCol = cursor.column("track")
-                val yearCol = cursor.column("year")
-                val bitrateCol = cursor.column("bitrate")
-                val sizeCol = cursor.column("_size")
+            )
+            if (cursor == null) {
+                failed = true
+            } else {
+                cursor.use { cursor ->
+                    val idCol = cursor.column("_id")
+                    val titleCol = cursor.column("title")
+                    val artistCol = cursor.column("artist")
+                    val albumCol = cursor.column("album")
+                    val albumIdCol = cursor.column("album_id")
+                    val durationCol = cursor.column("duration")
+                    val dataCol = cursor.column("_data")
+                    val trackCol = cursor.column("track")
+                    val yearCol = cursor.column("year")
+                    val bitrateCol = cursor.column("bitrate")
+                    val sizeCol = cursor.column("_size")
 
-                while (cursor.moveToNext()) {
-                    val id = cursor.long(idCol)
-                    val row = MediaRowMapper.map(
-                        id = id,
-                        title = cursor.str(titleCol),
-                        artist = cursor.str(artistCol),
-                        album = cursor.str(albumCol),
-                        albumId = cursor.long(albumIdCol),
-                        durationMs = cursor.long(durationCol),
-                        path = cursor.str(dataCol),
-                        uri = ContentUris.withAppendedId(collection, id).toString(),
-                        trackNumber = cursor.int(trackCol),
-                        year = cursor.int(yearCol),
-                        hasLyrics = false,
-                        bitrate = cursor.int(bitrateCol),
-                        sizeBytes = cursor.long(sizeCol)
-                    )
-                    if (row != null) tracks += row
+                    while (cursor.moveToNext()) {
+                        val id = cursor.long(idCol)
+                        val row = MediaRowMapper.map(
+                            id = id,
+                            title = cursor.str(titleCol),
+                            artist = cursor.str(artistCol),
+                            album = cursor.str(albumCol),
+                            albumId = cursor.long(albumIdCol),
+                            durationMs = cursor.long(durationCol),
+                            path = cursor.str(dataCol),
+                            uri = ContentUris.withAppendedId(collection, id).toString(),
+                            trackNumber = cursor.int(trackCol),
+                            year = cursor.int(yearCol),
+                            hasLyrics = false,
+                            bitrate = cursor.int(bitrateCol),
+                            sizeBytes = cursor.long(sizeCol)
+                        )
+                        if (row != null) tracks += row
+                    }
                 }
             }
-        }
-        return tracks
+        }.onFailure { failed = true }
+        return LibraryLoadResult(tracks, failed)
     }
 
     /** Description of a file chosen with ACTION_OPEN_DOCUMENT. */

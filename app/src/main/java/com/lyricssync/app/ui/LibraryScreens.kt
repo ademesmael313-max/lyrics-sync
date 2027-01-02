@@ -137,8 +137,9 @@ class ListScreen(context: Context) : FrameLayout(context) {
         overScrollMode = View.OVER_SCROLL_NEVER
         setPadding(0, 4, 0, 24)
     }
-    private val refreshIndicator = SlingshotRefreshIndicator(context)
+    private val refreshIndicator = PawPullRefreshIndicator(context)
     private var onRefresh: ((done: () -> Unit) -> Unit)? = null
+    private var resetPullGesture: (() -> Unit)? = null
 
     /** Optional drag host; returning true claims the event before pull-to-refresh. */
     var additionalTouchListener: ((View, MotionEvent) -> Boolean)? = null
@@ -152,11 +153,21 @@ class ListScreen(context: Context) : FrameLayout(context) {
 
     init {
         addView(listView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(refreshIndicator, LayoutParams(LayoutParams.MATCH_PARENT, dp(104)).apply {
-            gravity = Gravity.TOP
-        })
         addView(emptyView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         emptyView.setTextColor(Theme.colors(context).textSecondary)
+        // Keep the paw above both the list and the empty-state message. Its
+        // height is only a drawing bounds; the paw itself remains clipped at
+        // the safe top inset and exits through the top edge.
+        addView(refreshIndicator, LayoutParams(LayoutParams.MATCH_PARENT, dp(220)).apply {
+            gravity = Gravity.TOP
+        })
+        refreshIndicator.setOnOffsetChange { offset ->
+            listView.translationY = offset
+            emptyView.translationY = offset
+        }
+        refreshIndicator.setOnGrip {
+            listView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        }
         installPullToRefresh()
     }
 
@@ -168,19 +179,50 @@ class ListScreen(context: Context) : FrameLayout(context) {
     /**
      * Intercept only a downward gesture that starts at the list's true top edge.
      * Ordinary scrolling, taps, long-presses, and horizontal movement stay owned by
-     * ListView. Pull distance is damped like a spring, then slingshot on release.
+     * ListView. The existing callback and 74 dp threshold are intentionally kept.
      */
     private fun installPullToRefresh() {
         var startY = 0f
         var pulling = false
         var eligible = false
         var distance = 0f
+        var dragOwnsGesture = false
         val slop = ViewConfiguration.get(context).scaledTouchSlop
-        val threshold = dp(74).toFloat()
-        val maxPull = dp(118).toFloat()
+        val threshold = dp(PawPullMath.THRESHOLD_DP).toFloat()
+        val maxPull = dp(PawPullMath.MAX_PULL_DP).toFloat()
+        resetPullGesture = {
+            startY = 0f
+            pulling = false
+            eligible = false
+            distance = 0f
+            dragOwnsGesture = false
+        }
 
         listView.setOnTouchListener { view, event ->
+            if (dragOwnsGesture) {
+                val handled = additionalTouchListener?.invoke(view, event) == true
+                if (event.actionMasked == MotionEvent.ACTION_UP ||
+                    event.actionMasked == MotionEvent.ACTION_CANCEL
+                ) {
+                    dragOwnsGesture = false
+                }
+                return@setOnTouchListener handled
+            }
+            // A long scan keeps dangling, but must not turn into a second refresh
+            // gesture. During the short release/grip/yank portions, consume the
+            // gesture instead; during a long dangle, return false so ListView can
+            // still scroll normally.
+            if (refreshIndicator.isBusy && !pulling) {
+                return@setOnTouchListener refreshIndicator.isTransitioning
+            }
             if (additionalTouchListener?.invoke(view, event) == true) {
+                if (pulling) {
+                    refreshIndicator.stop()
+                    resetPullGesture?.invoke()
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                // Keep forwarding the rest of this gesture to the drag host.
+                dragOwnsGesture = true
                 return@setOnTouchListener true
             }
             when (event.actionMasked) {
@@ -188,7 +230,9 @@ class ListScreen(context: Context) : FrameLayout(context) {
                     startY = event.rawY
                     pulling = false
                     distance = 0f
-                    eligible = onRefresh != null && !listView.canScrollVertically(-1)
+                    dragOwnsGesture = false
+                    eligible = onRefresh != null && !refreshIndicator.isBusy &&
+                        !listView.canScrollVertically(-1)
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -196,35 +240,58 @@ class ListScreen(context: Context) : FrameLayout(context) {
                     val raw = event.rawY - startY
                     if (raw > slop) pulling = true
                     if (!pulling) return@setOnTouchListener false
-                    distance = ((raw - slop) * 0.62f).coerceIn(0f, maxPull)
+                    distance = PawPullMath.resistedDistance(raw, slop.toFloat(), maxPull)
                     view.parent?.requestDisallowInterceptTouchEvent(true)
                     view.isPressed = false
                     view.cancelLongPress()
-                    view.translationY = distance * 0.12f
                     refreshIndicator.setPull(distance)
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (!pulling) return@setOnTouchListener false
                     view.parent?.requestDisallowInterceptTouchEvent(false)
-                    view.animate().translationY(0f).setDuration(280L)
-                        .setInterpolator(android.view.animation.DecelerateInterpolator(1.7f)).start()
-                    if (event.actionMasked == MotionEvent.ACTION_UP && distance >= threshold) {
-                        view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                        refreshIndicator.launch()
-                        val done = onRefresh
-                        if (done != null) done { refreshIndicator.finish() }
-                        else refreshIndicator.cancelPull()
+                    view.animate().cancel()
+                    val done = onRefresh
+                    if (event.actionMasked == MotionEvent.ACTION_UP &&
+                        distance >= threshold && done != null
+                    ) {
+                        // One light haptic at the threshold; the indicator sends
+                        // the second, independent haptic when it grips.
+                        if (refreshIndicator.launch()) {
+                            view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            done { refreshIndicator.finish() }
+                        } else {
+                            refreshIndicator.cancelPull()
+                        }
                     } else {
                         refreshIndicator.cancelPull()
                     }
-                    pulling = false
-                    eligible = false
+                    resetPullGesture?.invoke()
                     true
                 }
-                else -> pulling
+                else -> pulling || refreshIndicator.isTransitioning
             }
         }
+    }
+
+    /** Remaining exit time used by the activity before rebuilding a refreshed tab. */
+    fun refreshSettleDelayMs(): Long? = refreshIndicator.refreshExitRemainingMs()
+
+    /** True while a pull or refresh owns the indicator, including a long dangle. */
+    fun isRefreshAnimationActive(): Boolean = refreshIndicator.isBusy
+
+    /** Cancels gesture state and stops all animation during tab/window teardown. */
+    fun cancelRefresh() {
+        resetPullGesture?.invoke()
+        refreshIndicator.stop()
+        listView.animate().cancel()
+        listView.translationY = 0f
+        emptyView.translationY = 0f
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelRefresh()
+        super.onDetachedFromWindow()
     }
 
     /**
