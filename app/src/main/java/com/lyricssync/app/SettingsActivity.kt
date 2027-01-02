@@ -15,12 +15,14 @@ import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.storage.Prefs
 import com.lyricssync.app.ui.ArtworkSheet
 import com.lyricssync.app.ui.Equalizer
+import com.lyricssync.app.ui.InkThemeTransition
 import com.lyricssync.app.ui.Motion
 import com.lyricssync.app.ui.SettingRow
 import com.lyricssync.app.ui.SettingsAdapter
 import com.lyricssync.app.ui.Sheets
 import com.lyricssync.app.ui.SleepSheet
 import com.lyricssync.app.ui.Theme
+import com.lyricssync.app.ui.ThemeModeSwitch
 import java.io.File
 
 /**
@@ -38,6 +40,10 @@ class SettingsActivity : Activity() {
     private lateinit var title: android.widget.TextView
     private lateinit var sticky: com.lyricssync.app.ui.SectionStickyHeader
     private var adapter: com.lyricssync.app.ui.SettingsAdapter? = null
+    private lateinit var themeSwitch: ThemeModeSwitch
+    private var transitionInProgress = false
+    private var applyingTheme = false
+    private var themeTransition: InkThemeTransition? = null
 
     /** Section label positions of the last render, fed to the sticky header. */
     private var sectionIndex: List<Pair<String, Int>> = emptyList()
@@ -51,12 +57,15 @@ class SettingsActivity : Activity() {
         prefs = Prefs(this)
         colors = Theme.colors(this)
         Theme.apply(this)
-        Theme.watch(this)
+        Theme.watch(this) { !transitionInProgress && !applyingTheme }
 
         list = findViewById(R.id.setList)
         sticky = findViewById(R.id.setSticky)
         filter = findViewById(R.id.setFilter)
         title = findViewById(R.id.setTitle)
+        themeSwitch = findViewById(R.id.setThemeSwitch)
+        themeSwitch.setMode(prefs.themeMode, colors)
+        themeSwitch.setOnClickListener { onThemeSwitchClicked() }
 
         findViewById<View>(R.id.setBack).setOnClickListener {
             if (page == null) finish() else open(null)
@@ -71,6 +80,12 @@ class SettingsActivity : Activity() {
 
         page = intent?.getStringExtra(EXTRA_PAGE)
         open(page)
+    }
+
+    override fun onDestroy() {
+        themeTransition?.cancel()
+        themeTransition = null
+        super.onDestroy()
     }
 
     // ---------------------------------------------------------------- pages
@@ -118,7 +133,19 @@ class SettingsActivity : Activity() {
         else -> "Settings"
     }
 
-    private fun render() {
+    private fun render(animateReveal: Boolean = true, preserveScroll: Boolean = false) {
+        adapter?.cancelReveals()
+        if (!animateReveal) {
+            // A theme repaint must not inherit a row cascade from the old adapter.
+            for (index in 0 until list.childCount) {
+                val child = list.getChildAt(index) ?: continue
+                child.animate().cancel()
+                child.alpha = 1f
+                child.translationY = 0f
+            }
+        }
+        val firstVisible = list.firstVisiblePosition.coerceAtLeast(0)
+        val firstOffset = if (preserveScroll) list.getChildAt(0)?.top ?: 0 else 0
         val query = filter.text.toString().trim().lowercase()
         val rows = if (page == null) {
             categories().filter { query.isEmpty() || it.matches(query) }
@@ -141,7 +168,7 @@ class SettingsActivity : Activity() {
             colors.background
         )
         // Search re-renders on every keystroke; only a page change earns a cascade.
-        if (query.isEmpty()) next.revealVisible(list)
+        if (animateReveal && query.isEmpty()) next.revealVisible(list)
         list.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
             override fun onScrollStateChanged(view: android.widget.AbsListView?, state: Int) = Unit
             override fun onScroll(
@@ -153,8 +180,13 @@ class SettingsActivity : Activity() {
                 sticky.sync(list)
             }
         })
-        // A fresh render resets the scroll, so the label has to be re-pinned.
-        list.post { sticky.sync(list) }
+        if (preserveScroll && list.childCount > 0) {
+            list.setSelectionFromTop(firstVisible, firstOffset)
+        }
+        list.post {
+            if (preserveScroll) list.setSelectionFromTop(firstVisible, firstOffset)
+            sticky.sync(list)
+        }
         list.setOnItemClickListener { _, _, position, _ ->
             val row = rows.getOrNull(position) ?: return@setOnItemClickListener
             when (row) {
@@ -216,7 +248,7 @@ class SettingsActivity : Activity() {
         SettingRow.Value("Accent colour", accentName(prefs.accent), "Used for highlights, buttons and the lyric playhead") {
             choose("Accent colour", listOf("Rose", "Teal", "Amber", "Violet"), prefs.accent) {
                 prefs.accent = it
-                applyAndRecreate()
+                applyThemeInPlace()
             }
         },
         SettingRow.Toggle(
@@ -864,14 +896,83 @@ class SettingsActivity : Activity() {
             .show()
     }
 
-    private fun applyAndRecreate() {
-        colors = Theme.colors(this)
-        // Tell every other live screen first, then rebuild this one: a theme
-        // change used to need a full app restart, and screens underneath kept
-        // the old palette when you pressed back.
+    /** Repaint without recreating the activity, preserving the current page and list. */
+    private fun applyThemeInPlace() {
+        if (transitionInProgress) return
+        applyingTheme = true
+        try {
+            colors = Theme.colors(this)
+            Theme.notifyChanged(this)
+            Theme.repaint(this)
+            render(animateReveal = false, preserveScroll = true)
+            themeSwitch.setMode(prefs.themeMode, colors)
+        } finally {
+            applyingTheme = false
+        }
+    }
+
+    private fun onThemeSwitchClicked() {
+        if (transitionInProgress) return
+        val current = prefs.themeMode
+        val target = if (current == LIGHT_MODE) prefs.lastDarkThemeMode else LIGHT_MODE
+        startThemeTransition(target)
+    }
+
+    private fun startThemeTransition(target: Int) {
+        if (transitionInProgress) return
+        val from = prefs.themeMode
+        if (target == from) {
+            Sheets.dismiss(this)
+            return
+        }
+        val fromColors = Theme.colors(this, from)
+        val toColors = Theme.colors(this, target)
+        if (fromColors == toColors) {
+            Sheets.dismiss(this)
+            prefs.themeMode = target
+            applyThemeInPlace()
+            return
+        }
+
+        transitionInProgress = true
+        // Persist and notify immediately. Settings' watcher is suppressed while
+        // the old pixels are captured; every other live screen still repaints.
+        prefs.themeMode = target
         Theme.notifyChanged(this)
-        Theme.repaint(this)
-        recreate()
+        Sheets.dismiss(this)
+
+        val controller = InkThemeTransition(
+            activity = this,
+            sourceSwitch = themeSwitch,
+            fromMode = from,
+            toMode = target,
+            fromColors = fromColors,
+            toColors = toColors,
+            applyTheme = { applyThemeForTransition() },
+            onFinished = { finishThemeTransition() }
+        )
+        themeTransition = controller
+        controller.start()
+    }
+
+    /** Apply the new palette underneath the capture without changing system bars yet. */
+    private fun applyThemeForTransition() {
+        applyingTheme = true
+        try {
+            colors = Theme.colors(this)
+            Theme.repaint(this, updateSystemBars = false)
+            render(animateReveal = false, preserveScroll = true)
+            title.text = page?.let { label(it) } ?: "Settings"
+        } finally {
+            applyingTheme = false
+        }
+    }
+
+    private fun finishThemeTransition() {
+        transitionInProgress = false
+        applyingTheme = false
+        themeTransition = null
+        themeSwitch.setMode(prefs.themeMode, colors)
     }
 
     private fun themeName(index: Int) = listOf("Dark", "Black (AMOLED)", "Light").getOrElse(index) { "Dark" }
@@ -884,6 +985,7 @@ class SettingsActivity : Activity() {
      * its own background, a card and two lines of type in that mode's palette.
      */
     private fun showThemePicker() {
+        if (transitionInProgress) return
         val names = listOf("Dark", "Black (AMOLED)", "Light")
         val modes = listOf(0, 1, 2)
         com.lyricssync.app.ui.Sheets.show(this, themeSwatches(names, modes), 0.72f)
@@ -908,9 +1010,7 @@ class SettingsActivity : Activity() {
         })
         modes.forEachIndexed { index, mode ->
             val saved = prefs.themeMode
-            prefs.themeMode = mode
-            val swatch = Theme.colors(this)
-            prefs.themeMode = saved
+            val swatch = Theme.colors(this, mode)
             val selected = mode == saved
             val card = android.widget.LinearLayout(this).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
@@ -922,8 +1022,8 @@ class SettingsActivity : Activity() {
                 setPadding(dp(16), dp(14), dp(16), dp(14))
                 isClickable = true
                 setOnClickListener {
-                    prefs.themeMode = mode
-                    applyAndRecreate()
+                    if (transitionInProgress) return@setOnClickListener
+                    startThemeTransition(mode)
                 }
             }
             card.addView(android.widget.TextView(this).apply {
@@ -1024,6 +1124,7 @@ class SettingsActivity : Activity() {
         private val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
 
         const val EXTRA_PAGE = "page"
+        private const val LIGHT_MODE = 2
         const val PAGE_INTERFACE = "interface"
         const val PAGE_AUDIO = "audio"
         const val PAGE_LIBRARY = "library"

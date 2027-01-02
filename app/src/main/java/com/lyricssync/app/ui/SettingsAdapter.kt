@@ -68,9 +68,16 @@ class SettingsAdapter(
      * — the reveal is for arriving on a page, not for filtering one.
      */
     private val revealed = java.util.WeakHashMap<View, Any>()
+    private var revealGeneration = 0
 
     /** Clears the memory of what has already cascaded, e.g. when a page opens. */
     fun forgetReveals() = revealed.clear()
+
+    /** Invalidate queued reveals when a repaint replaces this adapter. */
+    fun cancelReveals() {
+        revealGeneration++
+        revealed.clear()
+    }
 
     /**
      * Staggers the visible rows in on the next layout pass: each one rises a few
@@ -78,7 +85,9 @@ class SettingsAdapter(
      * still finishes quickly.
      */
     fun revealVisible(list: android.widget.ListView, stepMs: Long = STEP_MS) {
+        val generation = ++revealGeneration
         list.post {
+            if (generation != revealGeneration) return@post
             val count = minOf(list.childCount, MAX_REVEAL_ROWS)
             for (index in 0 until count) {
                 val child = list.getChildAt(index) ?: continue
