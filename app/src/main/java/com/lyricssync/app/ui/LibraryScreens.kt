@@ -140,6 +140,9 @@ class ListScreen(context: Context) : FrameLayout(context) {
     private val refreshIndicator = SlingshotRefreshIndicator(context)
     private var onRefresh: ((done: () -> Unit) -> Unit)? = null
 
+    /** Optional drag host; returning true claims the event before pull-to-refresh. */
+    var additionalTouchListener: ((View, MotionEvent) -> Boolean)? = null
+
     private val emptyView = TextView(context).apply {
         gravity = Gravity.CENTER
         setPadding(dp(32), dp(32), dp(32), dp(32))
@@ -177,6 +180,9 @@ class ListScreen(context: Context) : FrameLayout(context) {
         val maxPull = dp(118).toFloat()
 
         listView.setOnTouchListener { view, event ->
+            if (additionalTouchListener?.invoke(view, event) == true) {
+                return@setOnTouchListener true
+            }
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startY = event.rawY

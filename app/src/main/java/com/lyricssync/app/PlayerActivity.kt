@@ -44,6 +44,7 @@ import com.lyricssync.app.ui.ListScreen
 import com.lyricssync.app.ui.Motion
 import com.lyricssync.app.ui.Equalizer
 import com.lyricssync.app.ui.QueueAdapter
+import com.lyricssync.app.ui.QueueDragController
 import com.lyricssync.app.ui.SleepSheet
 import com.lyricssync.app.ui.Theme
 import com.lyricssync.app.ui.TrackListAdapter
@@ -1399,11 +1400,31 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         }
         val adapter = queueTabAdapter ?: QueueAdapter(
             onPlay = { index -> player.jumpTo(index) },
-            onRemove = { index -> player.removeAt(index); renderQueueTab() }
+            onRemove = { index -> player.removeAt(index) },
+            onMoved = { from, to ->
+                player.reorder(from, to)
+                rememberQueue()
+            }
         ).also { queueTabAdapter = it }
         if (screen.listView.adapter !== adapter) screen.listView.adapter = adapter
         mount(screen)
+        ensureQueueDragController(screen, adapter)
         renderQueueTab()
+    }
+
+    /** Installs the queue tab's drag host once; the screen and adapter are reused. */
+    private fun ensureQueueDragController(screen: ListScreen, adapter: QueueAdapter) {
+        val controller = queueDragController ?: QueueDragController(
+            this,
+            screen.listView,
+            adapter,
+            window.decorView as ViewGroup
+        ).also { queueDragController = it }
+        screen.additionalTouchListener = { _, event -> controller.onListTouch(event) }
+        screen.listView.setOnItemLongClickListener { _, view, position, _ ->
+            val index = position - screen.listView.headerViewsCount
+            controller.startLongPressDrag(index, view)
+        }
     }
 
     /** Header row of pills for the queue tab. */
@@ -1422,14 +1443,21 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private fun renderQueueTab() {
         val screen = queueScreen ?: return
         val queue = player.queue
+        val adapter = queueTabAdapter
         if (queue.isEmpty) {
+            // Clear the adapter too; otherwise an old row can remain underneath the
+            // empty state, and an active drag could commit into an empty queue.
+            adapter?.submit(emptyList(), -1)
+            queueDragController?.cancel()
             screen.showEmpty("The queue is empty.\nTap Play, then long-press a song → Play next.")
             titleView.text = "Queue"
             subtitleView.text = "Nothing queued"
             return
         }
         screen.hideEmpty()
-        queueTabAdapter?.submit(queue.all(), queue.currentIndex())
+        // submit() only reports a structural change. A track/current-index update
+        // during a lift rebinds the marker without cancelling the gesture.
+        adapter?.submit(queue.all(), queue.currentIndex())
         titleView.text = "Queue"
         subtitleView.text = "${queue.size} queued · ${queue.origin.ifBlank { "Queue" }}"
     }
@@ -1664,6 +1692,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun mount(screen: ListScreen) {
+        // A tab switch removes the list from the window; cancel before removing the
+        // overlay host's children so no floating copy is left behind.
+        queueDragController?.cancel()
         if (pendingAlbumCoverTab != null && pendingAlbumCoverTab != tab) {
             clearPendingAlbumCover()
         }
@@ -2222,6 +2253,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     /** Kept alive so the Queue tab does not rebuild on every change. */
     private var queueScreen: ListScreen? = null
     private var queueTabAdapter: QueueAdapter? = null
+    private var queueDragController: QueueDragController? = null
 
     private fun rememberPositionThrottled(position: Long) {
         val now = System.currentTimeMillis()
@@ -2277,6 +2309,13 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     override fun onDestroy() {
+        queueScreen?.additionalTouchListener = null
+        queueDragController?.dispose()
+        queueDragController = null
+        queueTabAdapter?.onHandleTouch = null
+        queueTabAdapter?.onRowTouch = null
+        queueTabAdapter?.onRowLongClick = null
+        queueTabAdapter?.onStructureChanged = null
         super.onDestroy()
         discardAlbumTransition()
         resetListAnimations(currentScreen)
