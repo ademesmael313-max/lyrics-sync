@@ -2,6 +2,7 @@ package com.lyricssync.app.ui
 
 import android.graphics.Bitmap
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
@@ -13,6 +14,7 @@ import com.lyricssync.app.R
 import com.lyricssync.app.lrc.Lrc
 import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.media.Track
+import com.lyricssync.app.player.QueueDragMath
 
 /** Shared formatting helpers. */
 object Formats {
@@ -337,87 +339,163 @@ class EntryAdapter(
 class QueueAdapter(
     private val onPlay: (Int) -> Unit,
     private val onRemove: (Int) -> Unit,
-    /** Called after a drag has moved a row, with the new index of the playing track. */
-    private val onMoved: (from: Int, to: Int) -> Unit = { _, _ -> }
+    /** Called once after the adapter has committed a move, with its original indices. */
+    private val onMoved: (from: Int, to: Int) -> Unit = { _, _ -> },
+    private val removeContentDescription: String = "Remove from queue"
 ) : BaseAdapter() {
 
-    /** Row currently lifted by a long-press drag, or -1. */
+    /** Original row index while a drag is active, or -1. The item list is not preview-mutated. */
     private var dragging = -1
-
-    /** Where the dragged row would land if the finger lifted now. */
     private var dragTarget = -1
 
-    /** True while a row is lifted, so the host can stop scrolling under it. */
     val isDragging: Boolean get() = dragging >= 0
-
-    /** Index of the lifted row, or -1. */
+    private val interactionActive: Boolean get() = isDragging || rowTransform != null
     val dragFrom: Int get() = dragging
+    val dragTargetIndex: Int get() = dragTarget
 
-    /**
-     * Begins a drag at [index]. The host calls this from a long-press so a normal
-     * tap still plays and a drag is a deliberate second gesture.
-     */
+    /** Applies the controller's temporary translation whenever a row is rebound. */
+    var rowTransform: ((position: Int, view: View) -> Unit)? = null
+
+    /** Handle events are forwarded to the host's floating-copy controller. */
+    var onHandleTouch: ((handle: QueueDragHandle, position: Int, event: MotionEvent) -> Boolean)? = null
+
+    /** Row events let a long-press drag keep receiving moves after ListView hands off. */
+    var onRowTouch: ((position: Int, event: MotionEvent) -> Boolean)? = null
+    var onRowLongClick: ((position: Int, row: View) -> Boolean)? = null
+
+    /** Called after an external submit replaces the order while a drag is active. */
+    var onStructureChanged: (() -> Unit)? = null
+
+    private val items = ArrayList<Track>()
+    private val rowIds = ArrayList<Long>()
+    private var nextRowId = 1L
+    var currentIndex: Int = -1
+
+    /** Begins a handle or long-press drag without changing the underlying order. */
     fun startDrag(index: Int) {
-        if (index !in items.indices) return
+        if (index !in items.indices || interactionActive) return
         dragging = index
         dragTarget = index
         notifyDataSetChanged()
     }
 
     /**
-     * Moves the drag to the row nearest [y] (in list coordinates), previewing the
-     * result by reordering the visible list. The queue itself is only touched once,
-     * on [endDrag], so the controller is not rebuilt on every pixel.
+     * Fixed-height compatibility entry point. Callers must supply the actual first
+     * visible position and child top; the controller uses center-based hit testing
+     * for variable heights and off-screen rows instead.
      */
-    fun dragOver(y: Int, rowHeight: Int): Boolean {
+    fun dragOver(
+        y: Int,
+        rowHeight: Int,
+        firstVisiblePosition: Int = 0,
+        firstChildTop: Int = 0
+    ): Boolean {
         if (dragging < 0 || rowHeight <= 0) return false
-        val target = (y / rowHeight).coerceIn(0, items.lastIndex)
-        if (target == dragTarget) return false
-        val moved = items.removeAt(dragTarget)
-        items.add(target, moved)
+        val target = QueueDragMath.fixedRowTarget(
+            y, rowHeight, firstVisiblePosition, firstChildTop, items.size
+        )
+        return dragTo(target)
+    }
+
+    /** Updates only the preview target; rows are translated by the drag controller. */
+    fun dragTo(target: Int): Boolean {
+        if (dragging < 0 || target !in items.indices || target == dragTarget) return false
         dragTarget = target
-        notifyDataSetChanged()
         return true
     }
 
     /**
-     * Commits the drag and reports the move.
-     *
-     * The indices are captured *before* the drag state is cleared, and handed to
-     * [onMoved] as arguments — asking the adapter for them afterwards would read -1,
-     * because resetting is what makes the rows rebind without the lift styling.
+     * Commits the preview once and reports the original from/to indices.
+     * The controller keeps its transform lock through the drop animation; ordinary
+     * callers use the default and clear it immediately.
      */
-    fun endDrag() {
+    fun endDrag(preserveTransform: Boolean = false) {
         val from = dragging
         val to = dragTarget
+        if (from < 0) return
+        if (!preserveTransform) rowTransform = null
+        val moved = from == to || moveItems(from, to)
         dragging = -1
         dragTarget = -1
         notifyDataSetChanged()
-        if (from < 0 || to < 0 || from == to) return
-        onMoved(from, to)
+        if (moved && from != to) onMoved(from, to)
     }
 
-    /** Cancels without reporting, used when the list is scrolled or detached. */
+    /** Cancels without reporting or changing the underlying order. */
     fun cancelDrag() {
-        if (dragging < 0) return
+        val wasActive = dragging >= 0 || rowTransform != null
         dragging = -1
         dragTarget = -1
-        notifyDataSetChanged()
+        rowTransform = null
+        if (wasActive) notifyDataSetChanged()
     }
 
-    private val items = ArrayList<Track>()
-    var currentIndex: Int = -1
+    /** Immediate reorder used by the handle's Move up / Move down accessibility actions. */
+    fun moveRow(from: Int, to: Int): Boolean {
+        if (interactionActive || !QueueDragMath.canMove(from, to, items.size)) return false
+        rowTransform = null
+        if (!moveItems(from, to)) return false
+        notifyDataSetChanged()
+        onMoved(from, to)
+        return true
+    }
+
+    private fun moveItems(from: Int, to: Int): Boolean {
+        val movedItems = QueueDragMath.move(items, from, to) ?: return false
+        val movedIds = QueueDragMath.move(rowIds, from, to) ?: return false
+        items.clear()
+        items.addAll(movedItems)
+        rowIds.clear()
+        rowIds.addAll(movedIds)
+        currentIndex = QueueDragMath.movedIndexAfterMove(currentIndex, from, to)
+        return true
+    }
 
     fun submit(list: List<Track>, current: Int) {
+        // Repair the invariant before matching. In particular, an initially empty
+        // adapter must allocate IDs when its first rows arrive.
+        val repairedIds = rowIds.size != items.size
+        if (repairedIds) {
+            rowIds.clear()
+            repeat(items.size) { rowIds.add(nextRowId++) }
+        }
+        val oldItems = items.toList()
+        val oldIds = rowIds.toList()
+        val oldCurrent = currentIndex
+        val update = QueueDragMath.reconcileOccurrenceIds(
+            oldItems.map { it.id to it.uri },
+            oldIds,
+            list.map { it.id to it.uri },
+            nextRowId
+        )
+        nextRowId = update.nextId
+        val structureChanged = repairedIds || update.ids != oldIds
+        val itemsChanged = oldItems != list
+        val current = current.takeIf { it in list.indices } ?: -1
+        val currentChanged = oldCurrent != current
+        if (!structureChanged && !itemsChanged && !currentChanged) return
+
+        if (dragging >= 0 && structureChanged) {
+            // A structural external change invalidates the gesture. The controller
+            // is notified after the new data is installed, so cancellation cannot
+            // commit indices from the old list.
+            dragging = -1
+            dragTarget = -1
+            rowTransform = null
+        }
         items.clear()
         items.addAll(list)
+        rowIds.clear()
+        rowIds.addAll(update.ids)
         currentIndex = current
         notifyDataSetChanged()
+        if (structureChanged) onStructureChanged?.invoke()
     }
 
     override fun getCount(): Int = items.size
     override fun getItem(position: Int): Track = items[position]
-    override fun getItemId(position: Int): Long = items[position].uri.hashCode().toLong()
+    override fun getItemId(position: Int): Long = rowIds[position]
+    override fun hasStableIds(): Boolean = true
 
     override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View = try {
         bindRow(position, convertView, parent)
@@ -428,7 +506,15 @@ class QueueAdapter(
     private fun bindRow(position: Int, convertView: View?, parent: ViewGroup?): View {
         val view = convertView ?: LayoutInflater.from(parent?.context)
             .inflate(R.layout.item_queue, parent, false)
+        // A recycled view may still own an animator from the previous drag.
+        view.animate().cancel()
+        resetRowVisuals(view)
         val track = items[position]
+        val occurrenceId = rowIds[position]
+        fun currentPosition(): Int = rowIds.indexOf(occurrenceId)
+        // Occurrence identity also lets the drag controller wait for a real rebind.
+        // Use a keyed tag so this does not steal the root view's general-purpose tag.
+        view.setTag(R.id.queueRowId, occurrenceId)
         val isCurrent = position == currentIndex
         val colors = Theme.colors(view.context)
         val index = view.findViewById<TextView>(R.id.queueIndex)
@@ -438,15 +524,66 @@ class QueueAdapter(
         title.text = track.title
         title.setTextColor(if (isCurrent) colors.accent else colors.textPrimary)
         view.findViewById<TextView>(R.id.queueSubtitle).text = track.subtitle
-        view.findViewById<ImageButton>(R.id.queueRemove).setOnClickListener { onRemove(position) }
-        view.setOnClickListener { onPlay(position) }
-        // The lifted row reads as picked up: slightly larger and translucent. Row
-        // views are recycled, so this is reset on every bind, not only when lifted.
-        val lifted = position == dragging
-        view.alpha = if (lifted) 0.6f else 1f
-        view.scaleX = if (lifted) 1.02f else 1f
-        view.scaleY = if (lifted) 1.02f else 1f
-        view.elevation = if (lifted) 8f * view.resources.displayMetrics.density else 0f
+
+        val remove = view.findViewById<ImageButton>(R.id.queueRemove)
+        remove.contentDescription = removeContentDescription
+        remove.setOnClickListener {
+            val current = currentPosition()
+            if (current >= 0 && !interactionActive) onRemove(current)
+        }
+        view.setOnClickListener {
+            val current = currentPosition()
+            if (current >= 0 && !interactionActive) onPlay(current)
+        }
+        view.setOnLongClickListener {
+            val current = currentPosition()
+            if (current < 0) false else onRowLongClick?.invoke(current, view) ?: false
+        }
+        view.setOnTouchListener { _, event ->
+            onRowTouch?.invoke(position, event) ?: false
+        }
+
+        val handle = view.findViewById<QueueDragHandle>(R.id.queueDragHandle)
+        handle.setDotColor(if (isCurrent) colors.accent else colors.textSecondary)
+        handle.contentDescription = "Reorder ${track.title}"
+        fun handleMove(delta: Int): () -> Boolean = {
+            val current = currentPosition()
+            val moved = current >= 0 && moveRow(current, current + delta)
+            if (moved) handle.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            moved
+        }
+        handle.canMoveUp = { !interactionActive && currentPosition() > 0 }
+        handle.canMoveDown = {
+            val current = currentPosition()
+            !interactionActive && current >= 0 && current < items.lastIndex
+        }
+        handle.onMoveUp = handleMove(-1)
+        handle.onMoveDown = handleMove(1)
+        handle.setOnTouchListener { _, event ->
+            val current = currentPosition()
+            if (current < 0) false else onHandleTouch?.invoke(handle, current, event) ?: false
+        }
+
+        if (position == dragging && rowTransform != null) view.alpha = 0f
+        rowTransform?.invoke(position, view)
         return view
+    }
+
+    /** Every visual property is reset on every bind, including recycled dragged rows. */
+    private fun resetRowVisuals(view: View) {
+        view.visibility = View.VISIBLE
+        view.isPressed = false
+        view.isSelected = false
+        view.isActivated = false
+        view.alpha = 1f
+        view.scaleX = 1f
+        view.scaleY = 1f
+        view.rotation = 0f
+        view.rotationX = 0f
+        view.rotationY = 0f
+        view.translationX = 0f
+        view.translationY = 0f
+        view.elevation = 0f
+        view.translationZ = 0f
     }
 }

@@ -2,7 +2,6 @@ package com.lyricssync.app.ui
 
 import android.app.Activity
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
@@ -102,7 +101,7 @@ object PlaylistEditor {
 
         // ---- hint + undo strip
         val hint = TextView(activity).apply {
-            text = "Long-press a song to drag it. The ✕ removes it."
+            text = "Use the six-dot handle or long-press a song to drag it. The ✕ removes it."
             setTextColor(colors.textSecondary)
             textSize = 11.5f
             setPadding(dp(20), 0, dp(20), dp(8))
@@ -145,26 +144,39 @@ object PlaylistEditor {
         // variable to exist before the point of use, and the adapter, the undo strip
         // and the drag handler all refresh the list.
         lateinit var refresh: () -> Unit
+        var dragController: QueueDragController? = null
+        var removeWithUndoRef: (Track) -> Unit = {}
+        var undoHide: Runnable? = null
 
         val list = ListView(activity).apply {
             divider = null
             clipToPadding = false
             setPadding(0, 0, 0, dp(24))
         }
+        /** Row taps open the same remove menu as the ListView callback did. */
+        fun showTrackOptions(track: Track) {
+            val options = arrayOf("Remove from playlist")
+            android.app.AlertDialog.Builder(activity)
+                .setTitle(track.title)
+                .setItems(options) { _, _ -> removeWithUndoRef(track) }
+                .show()
+        }
+
         // Same reason as [refresh]: the drag callback reads the adapter it belongs to.
         lateinit var adapter: QueueAdapter
         adapter = QueueAdapter(
-            onPlay = { },
-            onRemove = { },
-            onMoved = { from, to ->
-                // The adapter has already reordered what is on screen; persist that.
-                val visible = currentRows(adapter)
-                PlaylistEdit.move(visible.map { it.uri }, from, to)?.let { uris ->
-                    val byUri = visible.associateBy { it.uri }
-                    save(uris.mapNotNull { byUri[it] })
-                    refresh.invoke()
-                }
-            }
+            onPlay = { index ->
+                currentRows(adapter).getOrNull(index)?.let(::showTrackOptions)
+            },
+            onRemove = { index ->
+                currentRows(adapter).getOrNull(index)?.let { removeWithUndoRef(it) }
+            },
+            onMoved = { _, _ ->
+                // The adapter has already committed the move; persist that order once.
+                save(currentRows(adapter))
+                refresh.invoke()
+            },
+            removeContentDescription = "Remove from playlist"
         )
         list.adapter = adapter
         root.addView(list, LinearLayout.LayoutParams(
@@ -190,41 +202,13 @@ object PlaylistEditor {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { setMargins(dp(20), dp(4), dp(20), dp(18)) })
 
-        undoButton.setOnClickListener {
-            undo.visibility = View.GONE
-            refresh.invoke()
-        }
-
         refresh = {
             val rows = tracks()
-            adapter.submit(rows, rows.size)
+            adapter.submit(rows, -1)
             countView.text = if (rows.isEmpty()) {
                 "Empty"
             } else {
                 "${rows.size} song${if (rows.size == 1) "" else "s"}"
-            }
-        }
-
-        // Long-press drag, same machinery as the queue sheet. Rows are built by the
-        // adapter, so a tap opens the song's own menu instead of doing nothing.
-        list.setOnItemLongClickListener { _, view, position, _ ->
-            adapter.startDrag(position)
-            view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-            true
-        }
-        list.setOnTouchListener { _, event ->
-            if (!adapter.isDragging) return@setOnTouchListener false
-            when (event.actionMasked) {
-                MotionEvent.ACTION_MOVE -> {
-                    list.parent?.requestDisallowInterceptTouchEvent(true)
-                    adapter.dragOver(event.y.toInt(), rowHeightPx(list, activity))
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    adapter.endDrag()
-                    true
-                }
-                else -> false
             }
         }
 
@@ -235,6 +219,7 @@ object PlaylistEditor {
             val byUri = before.associateBy { it.uri }
             save(after.mapNotNull { byUri[it] })
             refresh.invoke()
+            undo.animate().cancel()
             undoText.text = "Removed \"${track.title}\""
             undo.visibility = View.VISIBLE
             undo.alpha = 0f
@@ -242,31 +227,28 @@ object PlaylistEditor {
             undoButton.setOnClickListener {
                 // Restore the whole previous order rather than appending: a removing
                 // mid-list should come back where it was.
+                undoHide?.let { undo.removeCallbacks(it) }
+                undoHide = null
                 save(before)
                 refresh.invoke()
+                undo.animate().cancel()
                 undo.animate().alpha(0f).setDuration(140L)
                     .withEndAction { undo.visibility = View.GONE }.start()
             }
-            undo.removeCallbacks(null)
-            undo.postDelayed({
+            undoHide?.let { undo.removeCallbacks(it) }
+            val hide = Runnable {
+                undoHide = null
                 if (undo.visibility == View.VISIBLE) {
+                    undo.animate().cancel()
                     undo.animate().alpha(0f).setDuration(160L)
                         .withEndAction { undo.visibility = View.GONE }.start()
                 }
-            }, UNDO_MS)
+            }
+            undoHide = hide
+            undo.postDelayed(hide, UNDO_MS)
         }
 
-        list.setOnItemClickListener { _, _, position, _ ->
-            val rows = currentRows(adapter)
-            val track = rows.getOrNull(position) ?: return@setOnItemClickListener
-            val options = arrayOf("Remove from playlist")
-            android.app.AlertDialog.Builder(activity)
-                .setTitle(track.title)
-                .setItems(options) { _, _ ->
-                    removeWithUndo(track)
-                }
-                .show()
-        }
+        removeWithUndoRef = { track -> removeWithUndo(track) }
 
         refresh.invoke()
         val container = android.widget.FrameLayout(activity).apply {
@@ -276,6 +258,22 @@ object PlaylistEditor {
             ))
         }
         activity.setContentView(container)
+        val overlayHost = activity.window.decorView as? android.view.ViewGroup ?: container
+        dragController = QueueDragController(activity, list, adapter, overlayHost)
+        list.setOnItemLongClickListener { _, view, position, _ ->
+            val index = position - list.headerViewsCount
+            dragController?.startLongPressDrag(index, view) == true
+        }
+        list.setOnTouchListener { _, event -> dragController?.onListTouch(event) ?: false }
+        container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewDetachedFromWindow(view: View) {
+                undoHide?.let { undo.removeCallbacks(it) }
+                undoHide = null
+                dragController?.dispose()
+                dragController = null
+            }
+        })
         Motion.riseIn(root, riseDp = 8f)
         // Rows are filled after the first layout pass, so the entrance is not lost to
         // a list that was empty when the animation started.
@@ -288,14 +286,6 @@ object PlaylistEditor {
     /** Current rows in the adapter, falling back to an empty list before first bind. */
     private fun currentRows(adapter: QueueAdapter): List<Track> =
         (0 until adapter.count).mapNotNull { adapter.getItem(it) }
-
-    private fun rowHeightPx(list: ListView, activity: Activity): Int {
-        for (index in 0 until list.childCount) {
-            val child = list.getChildAt(index)
-            if (child.height > 0) return child.height
-        }
-        return (64 * activity.resources.displayMetrics.density).toInt()
-    }
 
     /** Renames a playlist, refusing an empty or duplicate name. */
     private fun promptRename(activity: Activity, old: String, prefs: Prefs, onDone: (String) -> Unit) {

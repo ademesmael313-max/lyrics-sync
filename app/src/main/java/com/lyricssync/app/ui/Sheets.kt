@@ -151,7 +151,7 @@ object Sheets {
     }
 }
 
-/** Queue screen: reorder-free list with play/remove plus "save as playlist". */
+/** Queue screen with drag reordering, play/remove, and "save as playlist". */
 object QueueSheet {
 
     fun show(activity: Activity, player: PlayerController) {
@@ -161,34 +161,29 @@ object QueueSheet {
         content.findViewById<View>(R.id.queueTitleHeader).let { (it as TextView).setTextColor(colors.textPrimary) }
         content.findViewById<View>(R.id.queueSubtitleHeader).let { (it as TextView).setTextColor(colors.textSecondary) }
 
-        var adapter: QueueAdapter? = null
+        val adapter = QueueAdapter(
+            onPlay = { index ->
+                // Picking a queue row means starting that song.
+                player.playFromStartNext()
+                player.jumpTo(index)
+            },
+            onRemove = { index -> player.removeAt(index) },
+            onMoved = { from, to -> player.reorder(from, to) }
+        )
+        list.adapter = adapter
+        var dragController: QueueDragController? = null
         fun refresh() {
             val queue = player.queue
             content.findViewById<TextView>(R.id.queueSubtitleHeader).text =
                 "${queue.size} songs · ${queue.origin.ifBlank { "Queue" }}"
-            if (adapter == null) {
-                adapter = QueueAdapter(
-                    onPlay = { index ->
-                        // Picking a queue row means starting that song.
-                        player.playFromStartNext()
-                        player.jumpTo(index)
-                    },
-                    onRemove = { index ->
-                        player.removeAt(index)
-                    },
-                    onMoved = { from, to ->
-                        // The adapter has already reordered the visible list; the
-                        // controller now has to agree, then the marker and the count
-                        // are refreshed from the real queue.
-                        player.reorder(from, to)
-                        refresh()
-                    }
-                )
-                list.adapter = adapter
-            }
-            adapter!!.submit(queue.all(), queue.currentIndex())
+            adapter.submit(queue.all(), queue.currentIndex())
         }
         refresh()
+        val playerListener = object : PlayerController.Listener {
+            override fun onTrackChanged(track: Track?) = refresh()
+            override fun onQueueChanged() = refresh()
+        }
+        player.addListener(playerListener)
 
         val shuffle = content.findViewById<ImageButton>(R.id.queueShuffle)
         shuffle.setColorFilter(if (player.queue.shuffleEnabled) colors.accent else colors.textSecondary)
@@ -207,37 +202,47 @@ object QueueSheet {
                 Toast.makeText(activity, "Saved \"$name\"", Toast.LENGTH_SHORT).show()
             }
         }
-        // Long-press a row to lift it, then drag: rows swap under the finger and the
-        // queue is committed once, on release. The long press is deliberate so a tap
-        // still plays and the sheet can still be swiped down.
         list.setOnItemLongClickListener { _, view, position, _ ->
-            adapter?.startDrag(position)
-            view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-            true
+            val index = position - list.headerViewsCount
+            dragController?.startLongPressDrag(index, view) == true
         }
-        list.setOnTouchListener { _, event ->
-            val rows = adapter ?: return@setOnTouchListener false
-            if (!rows.isDragging) return@setOnTouchListener false
-            when (event.actionMasked) {
-                MotionEvent.ACTION_MOVE -> {
-                    // The list must not scroll while a row is being carried, or the
-                    // drag and the scroll fight for the same finger.
-                    list.parent?.requestDisallowInterceptTouchEvent(true)
-                    // y is relative to the list, which is what the row maths wants.
-                    rows.dragOver(event.y.toInt(), rowHeightPx(list))
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    rows.endDrag()
-                    true
-                }
-                else -> false
-            }
-        }
+        list.setOnTouchListener { _, event -> dragController?.onListTouch(event) ?: false }
 
-        // Swipe the sheet down to dismiss it, matching the raised-handle cue.
+        val dialog = Sheets.show(
+            activity,
+            content,
+            0.8f,
+            onDismiss = {
+                player.removeListener(playerListener)
+                dragController?.dispose()
+            }
+        )
+        val overlayHost = (dialog.window?.decorView as? android.view.ViewGroup)
+            ?: (content as? android.view.ViewGroup)
+            ?: (activity.window.decorView as android.view.ViewGroup)
+        dragController = QueueDragController(activity, list, adapter, overlayHost)
+
+        // Swipe the sheet down to dismiss it, except while a row is lifted/dropping.
         var downY = 0f
+        var swipeBlocked = false
         content.setOnTouchListener { _, event ->
+            val active = dragController?.isActive == true
+            if (active) {
+                swipeBlocked = true
+                return@setOnTouchListener true
+            }
+            if (swipeBlocked) {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> swipeBlocked = false
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        // Consume the tail of the drag gesture, but do not let it
+                        // dismiss the sheet after the drop has finished.
+                        swipeBlocked = false
+                        return@setOnTouchListener true
+                    }
+                }
+                if (swipeBlocked) return@setOnTouchListener true
+            }
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { downY = event.rawY; false }
                 MotionEvent.ACTION_UP -> {
@@ -249,23 +254,6 @@ object QueueSheet {
                 else -> false
             }
         }
-        Sheets.show(activity, content, 0.8f)
-    }
-
-    /**
-     * Height of one queue row in pixels.
-     *
-     * Measured from a rendered child when there is one — rows are built by the
-     * adapter and their height is not a constant in the layout — falling back to the
-     * first row's layout params so a drag started before the list is drawn still
-     * computes a sensible row size.
-     */
-    private fun rowHeightPx(list: ListView): Int {
-        for (index in 0 until list.childCount) {
-            val child = list.getChildAt(index)
-            if (child.height > 0) return child.height
-        }
-        return Sheets.dp(list.context as Activity, 64)
     }
 
     private fun promptPlaylistName(activity: Activity, onName: (String) -> Unit) {

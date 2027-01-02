@@ -2,4 +2,5 @@
 <resources>
     <item name="recapShare" type="id" />
     <item name="album_art_corner_radius" type="id" />
+    <item name="queueRowId" type="id" />
 </resources>
