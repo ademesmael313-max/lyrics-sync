@@ -34,6 +34,7 @@ import com.lyricssync.app.ui.ArtworkSheet
 import com.lyricssync.app.ui.ColorPalette
 import com.lyricssync.app.ui.DragLayout
 import com.lyricssync.app.ui.Equalizer
+import com.lyricssync.app.ui.LiquidHeartView
 import com.lyricssync.app.ui.Motion
 import com.lyricssync.app.ui.QueueSheet
 import com.lyricssync.app.ui.Theme
@@ -57,7 +58,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private lateinit var duration: TextView
     private lateinit var playButton: ImageButton
     private lateinit var shuffle: ImageButton
-    private lateinit var like: ImageButton
+    private lateinit var like: LiquidHeartView
     private lateinit var origin: TextView
     private lateinit var artFrame: View
     private lateinit var barArt: ImageView
@@ -78,6 +79,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     private var scrubbing = false
     private var lastHeatRefresh = 0L
     private var lastTrackKey: String? = null
+    private var removeBookmarkListener: (() -> Unit)? = null
     private var artworkRequest = 0L
     private var lastPlayPauseState: Boolean? = null
     private var hasResumedOnce = false
@@ -123,6 +125,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         player.addListener(this)
         Theme.apply(this)
         bind()
+        watchBookmarks()
         Theme.watch(this)
         render(forceArt = true)
         // Populate the preview and the related shelf on first open; later updates
@@ -252,7 +255,6 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         }
         Theme.pressable(findViewById(R.id.npLyricPill), 0.86f)
         Theme.pressable(findViewById(R.id.npPlay), 0.92f)
-        Theme.pressable(findViewById(R.id.npLike), 0.8f)
         Theme.pressable(findViewById(R.id.npRepeat), 0.8f)
         Theme.pressable(findViewById(R.id.npShuffleSmall), 0.8f)
         listOf(R.id.npAddQueue, R.id.npMore, R.id.npInfo, R.id.npVolume, R.id.npEqualizerBtn)
@@ -325,12 +327,16 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         findViewById<View>(R.id.npMore).setOnClickListener { current()?.let { showOptions(it) } }
         findViewById<View>(R.id.npVolume).setOnClickListener { showVolume() }
         findViewById<View>(R.id.npEqualizerBtn).setOnClickListener { Equalizer.show(this) }
-        like.setOnClickListener {
-            val track = current() ?: return@setOnClickListener
-            val added = prefs.toggleBookmark(track)
-            toast(if (added) "Bookmarked" else "Bookmark removed")
-            Motion.pop(like, 1.22f)
-            renderLike()
+        like.onFavoriteToggle = {
+            val track = current()
+            if (track == null) {
+                null
+            } else {
+                // Keep the existing storage API as the only favorite source of truth.
+                val added = prefs.toggleBookmark(track, this)
+                toast(if (added) "Bookmarked" else "Bookmark removed")
+                added
+            }
         }
         findViewById<View>(R.id.npQueue).setOnClickListener { QueueSheet.show(this, player) }
 
@@ -773,6 +779,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
             barSeek.max = 1
             barSeek.progress = 0
             preview.load(null)
+            renderLike()
             applyStaticWash()
             return
         }
@@ -850,11 +857,31 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     }
 
     private fun renderLike() {
-        val track = current() ?: return
-        like.setImageResource(
-            if (prefs.isBookmarked(track)) R.drawable.ic_heart else R.drawable.ic_heart_outline
-        )
-        like.setColorFilter(if (prefs.isBookmarked(track)) colors.accent else colors.textPrimary)
+        if (!::like.isInitialized) return
+        like.setOutlineColor(colors.textPrimary)
+        val track = current()
+        if (track == null) {
+            like.setFavorite(false, animate = false)
+            return
+        }
+        like.setFavorite(prefs.isBookmarked(track), animate = false)
+    }
+
+    /** Watches the same process-local bookmark store used by every toggle. */
+    private fun watchBookmarks() {
+        removeBookmarkListener?.invoke()
+        removeBookmarkListener = prefs.addBookmarkListener { uri, _, source ->
+            // The heart's own tap is already animating; every other surface is
+            // an external change and should be reflected immediately.
+            if (source !== this && uri == current()?.uri) {
+                runOnUiThread { syncLikeFromStorage() }
+            }
+        }
+    }
+
+    private fun syncLikeFromStorage() {
+        if (!::like.isInitialized || isFinishing || isDestroyed) return
+        renderLike()
     }
 
     private data class PaletteFrame(
@@ -1250,7 +1277,21 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::like.isInitialized) {
+            colors = Theme.colors(this)
+            like.stopAnimation()
+            renderLike()
+            like.requestLayout()
+        }
+    }
+
     override fun onPause() {
+        if (::like.isInitialized) {
+            // Leaving the screen must not leave a heart animator running hidden.
+            renderLike()
+        }
         stopPaletteForExit()
         super.onPause()
     }
@@ -1279,6 +1320,9 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     override fun onDestroy() {
         // Invalidate pending artwork as well as stopping the color animator.
         artworkRequest++
+        removeBookmarkListener?.invoke()
+        removeBookmarkListener = null
+        if (::like.isInitialized) like.stopAnimation()
         // Stop the endless animations so a closed screen is not redrawn forever.
         Motion.stop(artFrame)
         stopPlayPauseAnimations()
@@ -1303,6 +1347,7 @@ class NowPlayingActivity : Activity(), PlayerController.Listener {
     override fun finish() {
         // Do not let a playback, artwork, or palette callback draw during exit.
         artworkRequest++
+        if (::like.isInitialized) like.stopAnimation()
         stopPaletteForExit()
         Motion.stop(artFrame)
         stopPlayPauseAnimations()

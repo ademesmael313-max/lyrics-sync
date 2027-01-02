@@ -785,7 +785,13 @@ class Prefs(private val context: Context) {
     fun isBookmarked(track: Track): Boolean =
         prefs.getStringSet(KEY_BOOKMARKS, emptySet())?.contains(track.uri) == true
 
-    fun toggleBookmark(track: Track): Boolean {
+    fun toggleBookmark(track: Track): Boolean = toggleBookmark(track, null)
+
+    /**
+     * Toggles the same URI set as before. [source] lets a screen ignore its own
+     * echo while other open surfaces still receive the change immediately.
+     */
+    fun toggleBookmark(track: Track, source: Any?): Boolean {
         val current = prefs.getStringSet(KEY_BOOKMARKS, emptySet())?.toMutableSet() ?: mutableSetOf()
         val added = if (current.contains(track.uri)) {
             current.remove(track.uri)
@@ -795,7 +801,14 @@ class Prefs(private val context: Context) {
             true
         }
         prefs.edit().putStringSet(KEY_BOOKMARKS, current).apply()
+        bookmarkListeners.forEach { it(track.uri, added, source) }
         return added
+    }
+
+    /** Observe bookmark changes from every process-local player surface. */
+    fun addBookmarkListener(listener: (String, Boolean, Any?) -> Unit): () -> Unit {
+        bookmarkListeners += listener
+        return { bookmarkListeners -= listener }
     }
 
     fun bookmarks(): Set<String> = prefs.getStringSet(KEY_BOOKMARKS, emptySet())?.toSet() ?: emptySet()
@@ -827,6 +840,7 @@ class Prefs(private val context: Context) {
     companion object {
         private val previewOffsets = ConcurrentHashMap<String, Long>()
         private val offsetListeners = CopyOnWriteArrayList<(String, Long) -> Unit>()
+        private val bookmarkListeners = CopyOnWriteArrayList<(String, Boolean, Any?) -> Unit>()
 
         const val KEY_THEME = "theme"
         const val KEY_LAST_DARK_THEME = "last_dark_theme"

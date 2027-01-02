@@ -201,6 +201,7 @@ object Theme {
             view is android.widget.ImageButton &&
                 (view.id == R.id.setBack || view.id == R.id.setSearch || view.id == R.id.setClose) ->
                 view.setColorFilter(colors.textPrimary)
+            view is LiquidHeartView -> view.setOutlineColor(colors.textPrimary)
             view.id == R.id.miniPlayer -> repaintMini(view, colors)
             view is android.view.ViewGroup -> {
                 for (index in 0 until view.childCount) recolorText(view.getChildAt(index), colors)
