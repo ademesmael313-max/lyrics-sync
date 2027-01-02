@@ -32,8 +32,23 @@ class Prefs(private val context: Context) {
 
     /** 0 = dark, 1 = pure black (amoled), 2 = light. */
     var themeMode: Int
-        get() = prefs.getInt(KEY_THEME, 0)
-        set(value) = prefs.edit().putInt(KEY_THEME, value).apply()
+        get() = prefs.getInt(KEY_THEME, 0).coerceIn(0, 2)
+        set(value) {
+            val mode = value.coerceIn(0, 2)
+            prefs.edit().putInt(KEY_THEME, mode).apply()
+            if (mode != 2) lastDarkThemeMode = mode
+        }
+
+    /** The last non-light mode, used when the header switch leaves Light. */
+    var lastDarkThemeMode: Int
+        get() {
+            val saved = prefs.getInt(KEY_LAST_DARK_THEME, -1)
+            return when (saved) {
+                0, 1 -> saved
+                else -> if (themeMode == 1) 1 else 0
+            }
+        }
+        set(value) = prefs.edit().putInt(KEY_LAST_DARK_THEME, value.coerceIn(0, 1)).apply()
 
     /** 0 = rose, 1 = teal, 2 = amber, 3 = violet. */
     var accent: Int
@@ -813,6 +828,7 @@ class Prefs(private val context: Context) {
         private val offsetListeners = CopyOnWriteArrayList<(String, Long) -> Unit>()
 
         const val KEY_THEME = "theme"
+        const val KEY_LAST_DARK_THEME = "last_dark_theme"
         const val KEY_ACCENT = "accent"
         const val KEY_DYNAMIC = "dynamic"
         const val KEY_QUEUE = "queue"

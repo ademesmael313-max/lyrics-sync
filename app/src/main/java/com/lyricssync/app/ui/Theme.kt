@@ -30,10 +30,10 @@ object Theme {
         val isLight: Boolean
     )
 
-    fun colors(context: Context): Colors {
+    fun colors(context: Context, mode: Int? = null): Colors {
         val prefs = Prefs(context)
         val accent = accentColor(prefs.accent)
-        return when (prefs.themeMode) {
+        return when (mode ?: prefs.themeMode) {
             // Pure black for AMOLED: the panel, the bars and the list all sit on
             // #000000 so unlit pixels really are off, not a very dark grey.
             1 -> Colors(
@@ -83,24 +83,10 @@ object Theme {
     }
 
     /** Repaints the chrome: background, status bar and the standard containers. */
-    fun apply(activity: Activity) {
+    fun apply(activity: Activity, updateSystemBars: Boolean = true) {
         val colors = colors(activity)
-        activity.window?.apply {
-            statusBarColor = colors.background
-            navigationBarColor = colors.background
-            decorView.setBackgroundColor(colors.background)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                insetsController?.setSystemBarsAppearance(
-                    if (colors.isLight) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    else 0,
-                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                decorView.systemUiVisibility =
-                    if (colors.isLight) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
-            }
-        }
+        if (updateSystemBars) applySystemBars(activity, colors)
+        activity.window?.decorView?.setBackgroundColor(colors.background)
         val root = activity.findViewById<View>(android.R.id.content)
         root?.setBackgroundColor(colors.background)
         // Layout roots used to be painted with the static dark colour, which is
@@ -112,6 +98,35 @@ object Theme {
         tint(root ?: return, colors)
         val title = activity.findViewById<TextView>(R.id.screenTitle)
         title?.setTextColor(colors.textPrimary)
+    }
+
+    /** Update only the system bars, used when a wipe is covering the content. */
+    fun applySystemBars(activity: Activity) {
+        applySystemBars(activity, colors(activity))
+    }
+
+    private fun applySystemBars(activity: Activity, colors: Colors) {
+        activity.window?.apply {
+            statusBarColor = colors.background
+            navigationBarColor = colors.background
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                val appearanceMask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                insetsController?.setSystemBarsAppearance(
+                    if (colors.isLight) appearanceMask else 0,
+                    appearanceMask
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                val lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                    View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                decorView.systemUiVisibility = if (colors.isLight) {
+                    decorView.systemUiVisibility or lightFlags
+                } else {
+                    decorView.systemUiVisibility and lightFlags.inv()
+                }
+            }
+        }
     }
 
     /**
@@ -134,11 +149,20 @@ object Theme {
      * in Settings reaches screens that are already open — including the ones
      * sitting under Settings in the back stack.
      */
-    fun watch(activity: Activity) {
+    fun watch(activity: Activity, shouldRepaint: () -> Boolean = { true }) {
         val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == "theme_revision") {
-                activity.runOnUiThread { runCatching { repaint(activity) } }
+                activity.runOnUiThread {
+                    if (activity.isFinishing || activity.isDestroyed || !shouldRepaint()) {
+                        return@runOnUiThread
+                    }
+                    try {
+                        repaint(activity)
+                    } catch (_: Throwable) {
+                        // The window may have been torn down between the check and repaint.
+                    }
+                }
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -150,9 +174,9 @@ object Theme {
     private val watchers = java.util.WeakHashMap<Activity, android.content.SharedPreferences.OnSharedPreferenceChangeListener>()
 
     /** Repaints an already-open screen with the current palette. */
-    fun repaint(activity: Activity) {
+    fun repaint(activity: Activity, updateSystemBars: Boolean = true) {
         val colors = colors(activity)
-        apply(activity)
+        apply(activity, updateSystemBars)
         val root = activity.findViewById<View>(android.R.id.content) ?: return
         tint(root, colors)
         recolorText(root, colors)
@@ -168,6 +192,15 @@ object Theme {
         when {
             view is android.widget.TextView && view.id == R.id.screenSubtitle ->
                 view.setTextColor(colors.textSecondary)
+            view is android.widget.TextView && view.id == R.id.setTitle ->
+                view.setTextColor(colors.textPrimary)
+            view is android.widget.EditText && view.id == R.id.setFilter -> {
+                view.setTextColor(colors.textPrimary)
+                view.setHintTextColor(colors.textSecondary)
+            }
+            view is android.widget.ImageButton &&
+                (view.id == R.id.setBack || view.id == R.id.setSearch || view.id == R.id.setClose) ->
+                view.setColorFilter(colors.textPrimary)
             view.id == R.id.miniPlayer -> repaintMini(view, colors)
             view is android.view.ViewGroup -> {
                 for (index in 0 until view.childCount) recolorText(view.getChildAt(index), colors)
