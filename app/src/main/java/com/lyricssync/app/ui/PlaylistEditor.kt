@@ -11,6 +11,7 @@ import android.widget.Toast
 import com.lyricssync.app.R
 import com.lyricssync.app.media.Track
 import com.lyricssync.app.player.PlaylistEdit
+import com.lyricssync.app.player.QueueRemoval
 import com.lyricssync.app.storage.Prefs
 
 /**
@@ -41,15 +42,20 @@ object PlaylistEditor {
         fun dp(v: Int) = (v * density).toInt()
 
         // URIs are the source of truth; missing files are dropped rather than shown
-        // as blank rows, and the list is sanitised once up front.
-        fun tracks(): List<Track> {
+        // as blank rows. The editor retains repeated URI occurrences so each row has
+        // its own identity even when two rows point at the same song.
+        fun storedTracks(): List<Track> {
             val byUri = library.associateBy { it.uri }
-            return PlaylistEdit.sanitise(prefs.playlistTracks(name)).mapNotNull { byUri[it] }
+            return PlaylistEdit.sanitiseOccurrences(prefs.playlistTracks(name)).mapNotNull { byUri[it] }
         }
 
         fun save(list: List<Track>) {
-            prefs.savePlaylist(name, list.map { it.uri })
+            prefs.savePlaylist(name, list.map { it.uri }, preserveOccurrences = true)
         }
+
+        var nextPlaylistId: Long = 1L
+        var playlistRows: List<Track> = storedTracks()
+        var playlistIds: List<Long> = List(playlistRows.size) { nextPlaylistId++ }
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -144,8 +150,11 @@ object PlaylistEditor {
         // variable to exist before the point of use, and the adapter, the undo strip
         // and the drag handler all refresh the list.
         lateinit var refresh: () -> Unit
+        lateinit var adapter: QueueAdapter
         var dragController: QueueDragController? = null
-        var removeWithUndoRef: (Track) -> Unit = {}
+        var deleteController: QueueDeleteController? = null
+        var removeWithUndoRef: (QueueRemoval) -> Boolean = { false }
+        var lastRemoval: QueueRemoval? = null
         var undoHide: Runnable? = null
 
         val list = ListView(activity).apply {
@@ -154,26 +163,25 @@ object PlaylistEditor {
             setPadding(0, 0, 0, dp(24))
         }
         /** Row taps open the same remove menu as the ListView callback did. */
-        fun showTrackOptions(track: Track) {
+        fun showTrackOptions(position: Int) {
+            val track = currentRows(adapter).getOrNull(position) ?: return
+            val occurrenceId = adapter.getItemId(position)
             val options = arrayOf("Remove from playlist")
             android.app.AlertDialog.Builder(activity)
                 .setTitle(track.title)
-                .setItems(options) { _, _ -> removeWithUndoRef(track) }
+                .setItems(options) { _, _ -> adapter.requestRemoval(occurrenceId) }
                 .show()
         }
 
         // Same reason as [refresh]: the drag callback reads the adapter it belongs to.
-        lateinit var adapter: QueueAdapter
         adapter = QueueAdapter(
-            onPlay = { index ->
-                currentRows(adapter).getOrNull(index)?.let(::showTrackOptions)
-            },
-            onRemove = { index ->
-                currentRows(adapter).getOrNull(index)?.let { removeWithUndoRef(it) }
-            },
+            onPlay = { index -> showTrackOptions(index) },
+            onRemove = { removal -> removeWithUndoRef(removal) },
             onMoved = { _, _ ->
                 // The adapter has already committed the move; persist that order once.
-                save(currentRows(adapter))
+                playlistRows = currentRows(adapter)
+                playlistIds = adapter.occurrenceIds()
+                save(playlistRows)
                 refresh.invoke()
             },
             removeContentDescription = "Remove from playlist"
@@ -202,35 +210,55 @@ object PlaylistEditor {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { setMargins(dp(20), dp(4), dp(20), dp(18)) })
 
-        refresh = {
-            val rows = tracks()
-            adapter.submit(rows, -1)
-            countView.text = if (rows.isEmpty()) {
+        fun updateCount() {
+            countView.text = if (playlistRows.isEmpty()) {
                 "Empty"
             } else {
-                "${rows.size} song${if (rows.size == 1) "" else "s"}"
+                "${playlistRows.size} song${if (playlistRows.size == 1) "" else "s"}"
             }
         }
 
-        /** Removes one row, keeping the previous list for the undo strip. */
-        fun removeWithUndo(track: Track) {
-            val before = currentRows(adapter)
-            val after = PlaylistEdit.remove(before.map { it.uri }, track.uri) ?: return
-            val byUri = before.associateBy { it.uri }
-            save(after.mapNotNull { byUri[it] })
+        refresh = {
+            adapter.submit(playlistRows, -1, playlistIds)
+            updateCount()
+        }
+
+        /** Saves the restored order without discarding a later edit. */
+        fun restorePlaylist(removal: QueueRemoval): Boolean {
+            playlistRows = currentRows(adapter)
+            playlistIds = adapter.occurrenceIds()
+            save(playlistRows)
+            refresh.invoke()
+            return true
+        }
+
+        /** Commits the already-animated removal and keeps one latest undo record. */
+        fun removeWithUndo(removal: QueueRemoval): Boolean {
+            if (removal.after == removal.before) return false
+            lastRemoval = removal
+            playlistRows = currentRows(adapter)
+            playlistIds = adapter.occurrenceIds()
+            save(playlistRows)
             refresh.invoke()
             undo.animate().cancel()
-            undoText.text = "Removed \"${track.title}\""
+            undoText.text = "Removed \"${removal.track.title}\""
             undo.visibility = View.VISIBLE
             undo.alpha = 0f
             undo.animate().alpha(1f).setDuration(180L).start()
             undoButton.setOnClickListener {
-                // Restore the whole previous order rather than appending: a removing
-                // mid-list should come back where it was.
+                val currentRemoval = lastRemoval
+                val controller = deleteController
+                val accepted = if (controller != null) {
+                    controller.undoLatest()
+                } else if (currentRemoval != null && adapter.restoreRemoval(currentRemoval)) {
+                    restorePlaylist(currentRemoval)
+                } else {
+                    false
+                }
+                if (!accepted) return@setOnClickListener
+                lastRemoval = null
                 undoHide?.let { undo.removeCallbacks(it) }
                 undoHide = null
-                save(before)
-                refresh.invoke()
                 undo.animate().cancel()
                 undo.animate().alpha(0f).setDuration(140L)
                     .withEndAction { undo.visibility = View.GONE }.start()
@@ -246,9 +274,10 @@ object PlaylistEditor {
             }
             undoHide = hide
             undo.postDelayed(hide, UNDO_MS)
+            return true
         }
 
-        removeWithUndoRef = { track -> removeWithUndo(track) }
+        removeWithUndoRef = { removal -> removeWithUndo(removal) }
 
         refresh.invoke()
         val container = android.widget.FrameLayout(activity).apply {
@@ -260,6 +289,9 @@ object PlaylistEditor {
         activity.setContentView(container)
         val overlayHost = activity.window.decorView as? android.view.ViewGroup ?: container
         dragController = QueueDragController(activity, list, adapter, overlayHost)
+        deleteController = QueueDeleteController(activity, list, adapter, root).also {
+            it.onRestore = { removal -> restorePlaylist(removal) }
+        }
         list.setOnItemLongClickListener { _, view, position, _ ->
             val index = position - list.headerViewsCount
             dragController?.startLongPressDrag(index, view) == true
@@ -270,8 +302,11 @@ object PlaylistEditor {
             override fun onViewDetachedFromWindow(view: View) {
                 undoHide?.let { undo.removeCallbacks(it) }
                 undoHide = null
+                deleteController?.dispose()
+                deleteController = null
                 dragController?.dispose()
                 dragController = null
+                lastRemoval = null
             }
         })
         Motion.riseIn(root, riseDp = 8f)

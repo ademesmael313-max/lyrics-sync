@@ -1,6 +1,8 @@
 package com.lyricssync.app.ui
 
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -15,6 +17,8 @@ import com.lyricssync.app.lrc.Lrc
 import com.lyricssync.app.media.MediaRepository
 import com.lyricssync.app.media.Track
 import com.lyricssync.app.player.QueueDragMath
+import com.lyricssync.app.player.QueueRemoval
+import com.lyricssync.app.player.QueueRemovalMath
 
 /** Shared formatting helpers. */
 object Formats {
@@ -338,7 +342,7 @@ class EntryAdapter(
 /** Queue rows keep their own layout because they show an index and a remove button. */
 class QueueAdapter(
     private val onPlay: (Int) -> Unit,
-    private val onRemove: (Int) -> Unit,
+    private val onRemove: (QueueRemoval) -> Boolean,
     /** Called once after the adapter has committed a move, with its original indices. */
     private val onMoved: (from: Int, to: Int) -> Unit = { _, _ -> },
     private val removeContentDescription: String = "Remove from queue"
@@ -356,6 +360,12 @@ class QueueAdapter(
     /** Applies the controller's temporary translation whenever a row is rebound. */
     var rowTransform: ((position: Int, view: View) -> Unit)? = null
 
+    /** Reapplies an active collapse after ListView recycles or rebinds a row. */
+    var rowVisualizer: ((occurrenceId: Long, position: Int, view: View) -> Unit)? = null
+
+    /** Optional animated removal host; null uses the immediate commit path. */
+    var onRemoveRequest: ((position: Int, row: View?) -> Boolean)? = null
+
     /** Handle events are forwarded to the host's floating-copy controller. */
     var onHandleTouch: ((handle: QueueDragHandle, position: Int, event: MotionEvent) -> Boolean)? = null
 
@@ -368,12 +378,28 @@ class QueueAdapter(
 
     private val items = ArrayList<Track>()
     private val rowIds = ArrayList<Long>()
+    private val collapsingIds = HashSet<Long>()
     private var nextRowId = 1L
+    private var committingRemoval = false
     var currentIndex: Int = -1
+
+    val hasCollapsingRows: Boolean get() = collapsingIds.isNotEmpty()
+    fun isCollapsing(occurrenceId: Long): Boolean = occurrenceId in collapsingIds
+    fun hasOccurrence(occurrenceId: Long): Boolean = occurrenceId in rowIds
+
+    /** Marks a row without rebinding it; the animator owns all visual state. */
+    fun markCollapsing(occurrenceId: Long, requireExisting: Boolean = true): Boolean {
+        if (requireExisting && occurrenceId !in rowIds) return false
+        return collapsingIds.add(occurrenceId)
+    }
+
+    fun unmarkCollapsing(occurrenceId: Long) {
+        collapsingIds.remove(occurrenceId)
+    }
 
     /** Begins a handle or long-press drag without changing the underlying order. */
     fun startDrag(index: Int) {
-        if (index !in items.indices || interactionActive) return
+        if (index !in items.indices || interactionActive || isCollapsing(rowIds[index])) return
         dragging = index
         dragTarget = index
         notifyDataSetChanged()
@@ -432,7 +458,9 @@ class QueueAdapter(
 
     /** Immediate reorder used by the handle's Move up / Move down accessibility actions. */
     fun moveRow(from: Int, to: Int): Boolean {
-        if (interactionActive || !QueueDragMath.canMove(from, to, items.size)) return false
+        if (interactionActive || !QueueDragMath.canMove(from, to, items.size) ||
+            isCollapsing(rowIds[from])
+        ) return false
         rowTransform = null
         if (!moveItems(from, to)) return false
         notifyDataSetChanged()
@@ -451,7 +479,116 @@ class QueueAdapter(
         return true
     }
 
-    fun submit(list: List<Track>, current: Int) {
+    /** Requests an animated removal, or commits immediately when no host is installed. */
+    fun requestRemoval(position: Int, row: View? = null): Boolean {
+        val occurrenceId = rowIds.getOrNull(position) ?: return false
+        return requestRemoval(occurrenceId, row)
+    }
+
+    /** ID-based entry point for row menus whose position may have changed. */
+    fun requestRemoval(occurrenceId: Long, row: View? = null): Boolean {
+        val position = rowIds.indexOf(occurrenceId)
+        if (position < 0) return false
+        if (isCollapsing(occurrenceId)) return true
+        val requestHandler = onRemoveRequest
+        if (requestHandler != null) return requestHandler.invoke(position, row)
+        return commitRemoval(occurrenceId) != null
+    }
+
+    /**
+     * Removes the exact occurrence and lets the host commit the same index once.
+     * The host callback is synchronous; a rejected callback restores the row.
+     */
+    fun commitRemoval(occurrenceId: Long, restoreIndex: Int = -1): QueueRemoval? {
+        val index = rowIds.indexOf(occurrenceId)
+        if (index < 0) return null
+        // A drag may have started on another row while this collapse was running.
+        // Its position-based lift cannot survive a structural commit safely.
+        if (dragging >= 0 || rowTransform != null) {
+            cancelDrag()
+            onStructureChanged?.invoke()
+        }
+        val before = items.toList()
+        val beforeIds = rowIds.toList()
+        val beforeCurrent = currentIndex
+        val wasCollapsing = occurrenceId in collapsingIds
+        val track = items[index]
+        val requestedPosition = if (restoreIndex >= 0) {
+            restoreIndex.coerceIn(0, before.size)
+        } else {
+            index
+        }
+        val removal = QueueRemoval(
+            occurrenceId, index, track, before, requestedPosition, beforeIds
+        )
+        items.removeAt(index)
+        rowIds.removeAt(index)
+        collapsingIds.remove(occurrenceId)
+        currentIndex = QueueRemovalMath.currentIndexAfterRemoval(beforeCurrent, index, items.size)
+        val afterItems = items.toList()
+        val afterIds = rowIds.toList()
+        notifyDataSetChanged()
+        val accepted = try {
+            committingRemoval = true
+            onRemove(removal)
+        } catch (_: Throwable) {
+            false
+        } finally {
+            committingRemoval = false
+        }
+        if (!accepted) {
+            // Do not overwrite a newer host refresh if the callback rejected after
+            // changing the queue. In the ordinary no-change case, roll back exactly.
+            if (items == afterItems && rowIds == afterIds) {
+                items.clear()
+                items.addAll(before)
+                rowIds.clear()
+                rowIds.addAll(beforeIds)
+                currentIndex = beforeCurrent
+                if (wasCollapsing) collapsingIds.add(occurrenceId)
+                notifyDataSetChanged()
+            }
+            return null
+        }
+        return removal
+    }
+
+    /** Restores the same occurrence ID for an undo unfold. */
+    fun restoreRemoval(removal: QueueRemoval, useCommitIndex: Boolean = false): Boolean {
+        if (removal.occurrenceId in rowIds) return false
+        val index = if (useCommitIndex) {
+            removal.index.coerceIn(0, items.size)
+        } else {
+            QueueRemovalMath.restorationIndex(removal, rowIds).coerceIn(0, items.size)
+        }
+        val oldSize = items.size
+        val currentId = rowIds.getOrNull(currentIndex)
+        items.add(index, removal.track)
+        rowIds.add(index, removal.occurrenceId)
+        if (removal.occurrenceId >= nextRowId && removal.occurrenceId < Long.MAX_VALUE) {
+            nextRowId = removal.occurrenceId + 1
+        }
+        val restoredCurrentIndex = currentId?.let { rowIds.indexOf(it) } ?: -1
+        currentIndex = if (restoredCurrentIndex >= 0) {
+            restoredCurrentIndex
+        } else {
+            QueueRemovalMath.currentIndexAfterInsertion(currentIndex, index, oldSize)
+        }
+        notifyDataSetChanged()
+        return true
+    }
+
+    /** Rolls back a restored row if the host rejects its persistence callback. */
+    fun discardRestoredRemoval(removal: QueueRemoval) {
+        val index = rowIds.indexOf(removal.occurrenceId)
+        if (index < 0) return
+        items.removeAt(index)
+        rowIds.removeAt(index)
+        currentIndex = QueueRemovalMath.currentIndexAfterRemoval(currentIndex, index, items.size)
+        notifyDataSetChanged()
+    }
+
+    fun submit(list: List<Track>, current: Int, occurrenceIds: List<Long>? = null) {
         // Repair the invariant before matching. In particular, an initially empty
         // adapter must allocate IDs when its first rows arrive.
         val repairedIds = rowIds.size != items.size
@@ -462,18 +599,41 @@ class QueueAdapter(
         val oldItems = items.toList()
         val oldIds = rowIds.toList()
         val oldCurrent = currentIndex
-        val update = QueueDragMath.reconcileOccurrenceIds(
-            oldItems.map { it.id to it.uri },
-            oldIds,
-            list.map { it.id to it.uri },
-            nextRowId
-        )
+        val suppliedIds = occurrenceIds?.takeIf {
+            it.size == list.size && it.toSet().size == list.size
+        }
+        val update = if (suppliedIds != null) {
+            QueueDragMath.OccurrenceIdUpdate(suppliedIds, nextRowId)
+        } else {
+            QueueDragMath.reconcileOccurrenceIds(
+                oldItems.map { it.id to it.uri },
+                oldIds,
+                list.map { it.id to it.uri },
+                nextRowId
+            )
+        }
         nextRowId = update.nextId
+        suppliedIds?.maxOrNull()?.let { highest ->
+            if (highest < Long.MAX_VALUE) nextRowId = maxOf(nextRowId, highest + 1)
+        }
+        // A current-track refresh or another committed removal must not cancel
+        // unrelated collapse animations. IDs that no longer exist simply finish
+        // without deleting a different occurrence.
+        collapsingIds.retainAll(update.ids.toSet())
         val structureChanged = repairedIds || update.ids != oldIds
         val itemsChanged = oldItems != list
         val current = current.takeIf { it in list.indices } ?: -1
         val currentChanged = oldCurrent != current
         if (!structureChanged && !itemsChanged && !currentChanged) return
+
+        // A host callback can synchronously refresh after the adapter has already
+        // applied the same removal. Keep that refresh from cancelling a drag or
+        // reconciling duplicate IDs a second time.
+        if (committingRemoval && list == items && suppliedIds == rowIds) {
+            currentIndex = current
+            notifyDataSetChanged()
+            return
+        }
 
         if (dragging >= 0 && structureChanged) {
             // A structural external change invalidates the gesture. The controller
@@ -491,6 +651,9 @@ class QueueAdapter(
         notifyDataSetChanged()
         if (structureChanged) onStructureChanged?.invoke()
     }
+
+    fun occurrenceIds(): List<Long> = rowIds.toList()
+    fun tracks(): List<Track> = items.toList()
 
     override fun getCount(): Int = items.size
     override fun getItem(position: Int): Track = items[position]
@@ -527,17 +690,26 @@ class QueueAdapter(
 
         val remove = view.findViewById<ImageButton>(R.id.queueRemove)
         remove.contentDescription = removeContentDescription
+        remove.imageTintList = ColorStateList.valueOf(
+            if (isCurrent) colors.accent else colors.textSecondary
+        )
         remove.setOnClickListener {
             val current = currentPosition()
-            if (current >= 0 && !interactionActive) onRemove(current)
+            if (current >= 0 && !interactionActive && !isCollapsing(occurrenceId)) {
+                requestRemoval(current, view)
+            }
         }
         view.setOnClickListener {
             val current = currentPosition()
-            if (current >= 0 && !interactionActive) onPlay(current)
+            if (current >= 0 && !interactionActive && !isCollapsing(occurrenceId)) onPlay(current)
         }
         view.setOnLongClickListener {
             val current = currentPosition()
-            if (current < 0) false else onRowLongClick?.invoke(current, view) ?: false
+            if (current < 0 || isCollapsing(occurrenceId)) {
+                false
+            } else {
+                onRowLongClick?.invoke(current, view) ?: false
+            }
         }
         view.setOnTouchListener { _, event ->
             onRowTouch?.invoke(position, event) ?: false
@@ -552,25 +724,33 @@ class QueueAdapter(
             if (moved) handle.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
             moved
         }
-        handle.canMoveUp = { !interactionActive && currentPosition() > 0 }
+        handle.canMoveUp = {
+            !interactionActive && !isCollapsing(occurrenceId) && currentPosition() > 0
+        }
         handle.canMoveDown = {
             val current = currentPosition()
-            !interactionActive && current >= 0 && current < items.lastIndex
+            !interactionActive && !isCollapsing(occurrenceId) &&
+                current >= 0 && current < items.lastIndex
         }
         handle.onMoveUp = handleMove(-1)
         handle.onMoveDown = handleMove(1)
         handle.setOnTouchListener { _, event ->
             val current = currentPosition()
-            if (current < 0) false else onHandleTouch?.invoke(handle, current, event) ?: false
+            if (current < 0 || isCollapsing(occurrenceId)) {
+                false
+            } else {
+                onHandleTouch?.invoke(handle, current, event) ?: false
+            }
         }
 
+        rowVisualizer?.invoke(occurrenceId, position, view)
         if (position == dragging && rowTransform != null) view.alpha = 0f
         rowTransform?.invoke(position, view)
         return view
     }
 
-    /** Every visual property is reset on every bind, including recycled dragged rows. */
-    private fun resetRowVisuals(view: View) {
+    /** Restores every visual property, including rows recycled during a collapse. */
+    fun resetRowVisuals(view: View) {
         view.visibility = View.VISIBLE
         view.isPressed = false
         view.isSelected = false
@@ -585,5 +765,33 @@ class QueueAdapter(
         view.translationY = 0f
         view.elevation = 0f
         view.translationZ = 0f
+        val params = view.layoutParams
+        if (params != null && params.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+            params.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            view.layoutParams = params
+        }
+        val backgroundValue = TypedValue()
+        if (view.context.theme.resolveAttribute(
+                android.R.attr.selectableItemBackground, backgroundValue, true
+            ) && backgroundValue.resourceId != 0
+        ) {
+            view.setBackgroundResource(backgroundValue.resourceId)
+        } else {
+            view.setBackgroundColor(0)
+        }
+        view.findViewById<View>(R.id.queueRowContent)?.let { content ->
+            content.alpha = 1f
+            content.scaleY = 1f
+            content.pivotY = 0f
+        }
+        view.findViewById<View>(R.id.queueDeleteShadow)?.let { shadow ->
+            shadow.alpha = 0f
+            shadow.visibility = View.GONE
+            shadow.background = android.graphics.drawable.ColorDrawable(0)
+        }
+        view.findViewById<ImageButton>(R.id.queueRemove)?.let { remove ->
+            remove.clearColorFilter()
+            remove.imageTintList = ColorStateList.valueOf(Theme.colors(view.context).textSecondary)
+        }
     }
 }
