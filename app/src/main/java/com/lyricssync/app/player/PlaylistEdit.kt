@@ -20,6 +20,18 @@ object PlaylistEdit {
         return uris.filterNot { it == uri }
     }
 
+    /** Removes exactly one occurrence, which is required for duplicate-safe undo. */
+    fun removeAt(uris: List<String>, index: Int): List<String>? {
+        if (index !in uris.indices) return null
+        return uris.toMutableList().apply { removeAt(index) }
+    }
+
+    /** Restores one occurrence at a clamped position without deleting any file. */
+    fun insertAt(uris: List<String>, index: Int, uri: String): List<String>? {
+        if (uri.isBlank() || index !in 0..uris.size) return null
+        return uris.toMutableList().apply { add(index, uri) }
+    }
+
     /**
      * Moves the entry at [from] to [to].
      *
@@ -46,4 +58,8 @@ object PlaylistEdit {
      */
     fun sanitise(uris: List<String>): List<String> =
         uris.filter { it.isNotBlank() }.distinct()
+
+    /** Editor-only normalization that retains repeated URI occurrences. */
+    fun sanitiseOccurrences(uris: List<String>): List<String> =
+        uris.filter { it.isNotBlank() }
 }

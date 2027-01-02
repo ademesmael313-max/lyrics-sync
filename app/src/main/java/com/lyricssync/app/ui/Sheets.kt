@@ -161,13 +161,30 @@ object QueueSheet {
         content.findViewById<View>(R.id.queueTitleHeader).let { (it as TextView).setTextColor(colors.textPrimary) }
         content.findViewById<View>(R.id.queueSubtitleHeader).let { (it as TextView).setTextColor(colors.textSecondary) }
 
+        var deleteController: QueueDeleteController? = null
+        val undoBar = QueueUndoBar(activity) { deleteController?.undoLatest() == true }
+        val undoParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM
+        ).apply {
+            setMargins(
+                Sheets.dp(activity, 12), 0,
+                Sheets.dp(activity, 12), Sheets.dp(activity, 12)
+            )
+        }
+        content.findViewById<FrameLayout>(R.id.queueListContainer).addView(undoBar, undoParams)
         val adapter = QueueAdapter(
             onPlay = { index ->
                 // Picking a queue row means starting that song.
                 player.playFromStartNext()
                 player.jumpTo(index)
             },
-            onRemove = { index -> player.removeAt(index) },
+            onRemove = { removal ->
+                val removed = player.removeOccurrence(removal.occurrenceId)
+                if (removed) undoBar.show("Removed \"${removal.track.title}\"")
+                removed
+            },
             onMoved = { from, to -> player.reorder(from, to) }
         )
         list.adapter = adapter
@@ -176,7 +193,7 @@ object QueueSheet {
             val queue = player.queue
             content.findViewById<TextView>(R.id.queueSubtitleHeader).text =
                 "${queue.size} songs · ${queue.origin.ifBlank { "Queue" }}"
-            adapter.submit(queue.all(), queue.currentIndex())
+            adapter.submit(queue.all(), queue.currentIndex(), queue.occurrenceIds())
         }
         refresh()
         val playerListener = object : PlayerController.Listener {
@@ -213,20 +230,31 @@ object QueueSheet {
             content,
             0.8f,
             onDismiss = {
-                player.removeListener(playerListener)
+                deleteController?.dispose()
                 dragController?.dispose()
+                undoBar.dispose()
+                player.removeListener(playerListener)
             }
         )
         val overlayHost = (dialog.window?.decorView as? android.view.ViewGroup)
             ?: (content as? android.view.ViewGroup)
             ?: (activity.window.decorView as android.view.ViewGroup)
-        dragController = QueueDragController(activity, list, adapter, overlayHost)
+        val activeDragController = QueueDragController(activity, list, adapter, overlayHost).also {
+            dragController = it
+        }
+        val activeDeleteController = QueueDeleteController(
+            activity, list, adapter, content, resizeContentHost = true
+        ).also {
+            deleteController = it
+            it.onRestore = { removal -> player.restoreOccurrence(removal) }
+            it.onRestoreCurrent = { occurrenceId -> player.restoreCurrentOccurrence(occurrenceId) }
+        }
 
         // Swipe the sheet down to dismiss it, except while a row is lifted/dropping.
         var downY = 0f
         var swipeBlocked = false
         content.setOnTouchListener { _, event ->
-            val active = dragController?.isActive == true
+            val active = activeDragController.isActive || activeDeleteController.isActive
             if (active) {
                 swipeBlocked = true
                 return@setOnTouchListener true

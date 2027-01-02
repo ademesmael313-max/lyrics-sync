@@ -375,15 +375,43 @@ class PlayerController(private val context: Context) {
         notifyQueue()
     }
 
-    fun removeAt(index: Int) {
+    fun removeAt(index: Int): Boolean {
         val wasCurrent = index == queue.currentIndex()
-        if (!queue.removeAt(index)) return
+        if (!queue.removeAt(index)) return false
         if (queue.isEmpty) {
             stop()
         } else if (wasCurrent) {
             loadCurrent(autoPlay = isPlaying)
         }
         notifyQueue()
+        return true
+    }
+
+    /** Removes by occurrence ID, never by a URI or a stale row position. */
+    fun removeOccurrence(occurrenceId: Long): Boolean {
+        val index = queue.indexOfOccurrence(occurrenceId)
+        return index >= 0 && removeAt(index)
+    }
+
+    /** Restores a queue occurrence without reloading or restarting playback. */
+    fun restoreAt(index: Int, track: Track, occurrenceId: Long? = null): Boolean {
+        if (!queue.insertAt(index, track, occurrenceId)) return false
+        notifyQueue()
+        return true
+    }
+
+    fun restoreOccurrence(removal: QueueRemoval): Boolean =
+        restoreAt(removal.restoreIndex, removal.track, removal.occurrenceId)
+
+    /** Selects a restored occurrence after a batch undo without restarting it unnecessarily. */
+    fun restoreCurrentOccurrence(occurrenceId: Long): Boolean {
+        val index = queue.indexOfOccurrence(occurrenceId)
+        if (index < 0) return false
+        val changed = queue.currentIndex() != index
+        if (!queue.moveTo(index)) return false
+        if (changed) loadCurrent(autoPlay = isPlaying)
+        notifyQueue()
+        return true
     }
 
     /**

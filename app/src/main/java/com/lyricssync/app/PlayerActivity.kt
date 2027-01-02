@@ -44,7 +44,9 @@ import com.lyricssync.app.ui.ListScreen
 import com.lyricssync.app.ui.Motion
 import com.lyricssync.app.ui.Equalizer
 import com.lyricssync.app.ui.QueueAdapter
+import com.lyricssync.app.ui.QueueDeleteController
 import com.lyricssync.app.ui.QueueDragController
+import com.lyricssync.app.ui.QueueUndoBar
 import com.lyricssync.app.ui.SleepSheet
 import com.lyricssync.app.ui.Theme
 import com.lyricssync.app.ui.TrackListAdapter
@@ -1320,13 +1322,31 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Remove") { _, _ ->
                 val uris = chosen.map { it.uri }.toHashSet()
-                // Backwards, so the index of every row still to be removed is valid.
                 val inQueue = player.queue.all()
-                for (index in inQueue.indices.reversed()) {
-                    if (inQueue[index].uri in uris) player.removeAt(index)
+                val occurrenceIds = player.queue.occurrenceIds()
+                val selectedIds = occurrenceIds.filterIndexed { index, _ ->
+                    inQueue.getOrNull(index)?.uri in uris
+                }
+                selectTab(Tab.QUEUE)
+                val controller = queueDeleteController
+                val batchId = if (controller != null && selectedIds.isNotEmpty() &&
+                    queueTabAdapter?.occurrenceIds()?.containsAll(selectedIds) == true
+                ) {
+                    controller.beginRemovalBatch()
+                } else {
+                    null
+                }
+                // Reverse order matches the old bulk operation's playback/index
+                // behavior. Each animated commit still resolves its occurrence ID.
+                for (occurrenceId in selectedIds.asReversed()) {
+                    val handled = if (batchId != null) {
+                        controller?.requestRemoval(occurrenceId, batchId = batchId) == true
+                    } else {
+                        false
+                    }
+                    if (!handled) player.removeOccurrence(occurrenceId)
                 }
                 exitSelection()
-                selectTab(Tab.QUEUE)
             }
             .show()
     }
@@ -1398,9 +1418,26 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             created.listView.addHeaderView(queueHeader(), null, false)
             queueScreen = created
         }
+        val undoBar = queueUndoBar ?: QueueUndoBar(this) {
+            queueDeleteController?.undoLatest() == true
+        }.also { created ->
+            queueUndoBar = created
+            screen.addView(created, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            ))
+        }
         val adapter = queueTabAdapter ?: QueueAdapter(
             onPlay = { index -> player.jumpTo(index) },
-            onRemove = { index -> player.removeAt(index) },
+            onRemove = { removal ->
+                val removed = player.removeOccurrence(removal.occurrenceId)
+                if (removed) {
+                    undoBar.show("Removed \"${removal.track.title}\"")
+                    rememberQueue()
+                }
+                removed
+            },
             onMoved = { from, to ->
                 player.reorder(from, to)
                 rememberQueue()
@@ -1420,6 +1457,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             adapter,
             window.decorView as ViewGroup
         ).also { queueDragController = it }
+        if (queueDeleteController == null) {
+            queueDeleteController = QueueDeleteController(this, screen.listView, adapter, screen).also {
+                it.onRestore = { removal -> player.restoreOccurrence(removal) }
+                it.onRestoreCurrent = { occurrenceId -> player.restoreCurrentOccurrence(occurrenceId) }
+            }
+        }
         screen.additionalTouchListener = { _, event -> controller.onListTouch(event) }
         screen.listView.setOnItemLongClickListener { _, view, position, _ ->
             val index = position - screen.listView.headerViewsCount
@@ -1447,7 +1490,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         if (queue.isEmpty) {
             // Clear the adapter too; otherwise an old row can remain underneath the
             // empty state, and an active drag could commit into an empty queue.
-            adapter?.submit(emptyList(), -1)
+            adapter?.submit(emptyList(), -1, queue.occurrenceIds())
             queueDragController?.cancel()
             screen.showEmpty("The queue is empty.\nTap Play, then long-press a song → Play next.")
             titleView.text = "Queue"
@@ -1457,7 +1500,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         screen.hideEmpty()
         // submit() only reports a structural change. A track/current-index update
         // during a lift rebinds the marker without cancelling the gesture.
-        adapter?.submit(queue.all(), queue.currentIndex())
+        adapter?.submit(queue.all(), queue.currentIndex(), queue.occurrenceIds())
         titleView.text = "Queue"
         subtitleView.text = "${queue.size} queued · ${queue.origin.ifBlank { "Queue" }}"
     }
@@ -1692,8 +1735,9 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     }
 
     private fun mount(screen: ListScreen) {
-        // A tab switch removes the list from the window; cancel before removing the
-        // overlay host's children so no floating copy is left behind.
+        // A tab switch removes the list from the window; finish removals without
+        // animation before cancelling drag visuals and detaching the old screen.
+        if (currentScreen !== screen) queueDeleteController?.finishAllImmediate()
         queueDragController?.cancel()
         if (pendingAlbumCoverTab != null && pendingAlbumCoverTab != tab) {
             clearPendingAlbumCover()
@@ -2254,6 +2298,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private var queueScreen: ListScreen? = null
     private var queueTabAdapter: QueueAdapter? = null
     private var queueDragController: QueueDragController? = null
+    private var queueDeleteController: QueueDeleteController? = null
+    private var queueUndoBar: QueueUndoBar? = null
 
     private fun rememberPositionThrottled(position: Long) {
         val now = System.currentTimeMillis()
@@ -2310,8 +2356,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     override fun onDestroy() {
         queueScreen?.additionalTouchListener = null
+        queueDeleteController?.dispose()
+        queueDeleteController = null
         queueDragController?.dispose()
         queueDragController = null
+        queueUndoBar?.dispose()
+        queueUndoBar = null
         queueTabAdapter?.onHandleTouch = null
         queueTabAdapter?.onRowTouch = null
         queueTabAdapter?.onRowLongClick = null

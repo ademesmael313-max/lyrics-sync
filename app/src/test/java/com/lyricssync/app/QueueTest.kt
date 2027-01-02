@@ -96,6 +96,38 @@ class QueueTest {
     }
 
     @Test
+    fun shuffleKeepsTheExactCurrentDuplicateOccurrence() {
+        val duplicate = track(7, "Same song")
+        val other = track(8, "Other")
+        val queue = Queue(listOf(duplicate, duplicate, other), startIndex = 1)
+        val ids = queue.occurrenceIds()
+        val playingId = ids[1]
+
+        assertTrue(queue.toggleShuffle())
+        assertEquals(playingId, queue.occurrenceIdAt(queue.currentIndex()))
+        val next = queue.nextIndex()
+        assertTrue(next != null && queue.occurrenceIdAt(next) != playingId)
+
+        assertFalse(queue.toggleShuffle())
+        assertEquals(playingId, queue.occurrenceIdAt(queue.currentIndex()))
+    }
+
+    @Test
+    fun insertingBeforeCurrentDuplicateKeepsThePlayingOccurrence() {
+        val duplicate = track(7, "Same song")
+        val other = track(8, "Other")
+        val queue = Queue(listOf(duplicate, duplicate, other), startIndex = 0)
+        val ids = queue.occurrenceIds()
+        val playingId = ids[0]
+
+        assertTrue(queue.removeOccurrence(ids[1]))
+        assertEquals(playingId, queue.occurrenceIdAt(queue.currentIndex()))
+        assertTrue(queue.insertAt(0, duplicate, ids[1]))
+        assertEquals(playingId, queue.occurrenceIdAt(queue.currentIndex()))
+        assertEquals(listOf(ids[1], playingId, ids[2]), queue.occurrenceIds())
+    }
+
+    @Test
     fun insertNextPlacesTracksRightAfterTheCurrentOne() {
         val queue = Queue(five, startIndex = 0)
         queue.insertNext(listOf(track(99, "Injected")))

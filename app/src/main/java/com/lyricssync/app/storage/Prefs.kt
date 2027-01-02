@@ -807,11 +807,12 @@ class Prefs(private val context: Context) {
     fun playlistTracks(name: String): List<String> =
         prefs.getString(playlistKey(name), "")?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
 
-    fun savePlaylist(name: String, uris: List<String>) {
+    fun savePlaylist(name: String, uris: List<String>, preserveOccurrences: Boolean = false) {
         val names = (prefs.getStringSet(KEY_PLAYLISTS, emptySet()) ?: emptySet()).toMutableSet().apply { add(name) }
+        val stored = if (preserveOccurrences) uris else uris.distinct()
         prefs.edit()
             .putStringSet(KEY_PLAYLISTS, names)
-            .putString(playlistKey(name), uris.distinct().joinToString("\n"))
+            .putString(playlistKey(name), stored.joinToString("\n"))
             .apply()
     }
 

@@ -65,14 +65,20 @@
             android:contentDescription="Save as playlist" />
     </LinearLayout>
 
-    <ListView
-        android:id="@+id/queueList"
+    <FrameLayout
+        android:id="@+id/queueListContainer"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:layout_marginTop="6dp"
-        android:divider="@null"
-        android:scrollbars="none"
-        android:clipToPadding="false"
-        android:paddingBottom="16dp" />
+        android:layout_marginTop="6dp">
+
+        <ListView
+            android:id="@+id/queueList"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:divider="@null"
+            android:scrollbars="none"
+            android:clipToPadding="false"
+            android:paddingBottom="64dp" />
+    </FrameLayout>
 </LinearLayout>

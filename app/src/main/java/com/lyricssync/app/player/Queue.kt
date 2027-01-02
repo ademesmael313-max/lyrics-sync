@@ -16,6 +16,9 @@ class Queue(
     startIndex: Int = 0
 ) {
     private val items = ArrayList<Track>()
+    /** Occurrence identity is independent of the track URI; duplicates stay distinct. */
+    private val occurrenceIds = ArrayList<Long>()
+    private var nextOccurrenceId = 1L
     private val order = ArrayList<Int>()
     private var position = 0
     private val random = Random.Default
@@ -29,6 +32,7 @@ class Queue(
 
     init {
         items += tracks
+        repeat(tracks.size) { occurrenceIds.add(allocateOccurrenceId()) }
         if (tracks.isNotEmpty()) {
             position = startIndex.coerceIn(0, tracks.lastIndex)
         }
@@ -46,6 +50,13 @@ class Queue(
 
     fun all(): List<Track> = items.toList()
 
+    /** Snapshot parallel to [all], with one stable ID per queue occurrence. */
+    fun occurrenceIds(): List<Long> = occurrenceIds.toList()
+
+    fun occurrenceIdAt(index: Int): Long? = occurrenceIds.getOrNull(index)
+
+    fun indexOfOccurrence(occurrenceId: Long): Int = occurrenceIds.indexOf(occurrenceId)
+
     /** Position in the queue list, used by the queue screen's "now playing" marker. */
     fun isCurrent(track: Track): Boolean = current()?.sameAs(track) == true
 
@@ -55,6 +66,8 @@ class Queue(
     fun set(list: List<Track>, index: Int, origin: String = this.origin) {
         items.clear()
         items += list
+        occurrenceIds.clear()
+        repeat(list.size) { occurrenceIds.add(allocateOccurrenceId()) }
         position = if (items.isEmpty()) 0 else index.coerceIn(0, items.lastIndex)
         this.origin = origin
         rebuildOrder()
@@ -62,6 +75,7 @@ class Queue(
 
     fun append(list: List<Track>) {
         items += list
+        repeat(list.size) { occurrenceIds.add(allocateOccurrenceId()) }
         rebuildOrder()
     }
 
@@ -69,6 +83,7 @@ class Queue(
         if (list.isEmpty()) return position
         val at = (position + 1).coerceAtMost(items.size)
         items.addAll(at, list)
+        occurrenceIds.addAll(at, List(list.size) { allocateOccurrenceId() })
         rebuildOrder()
         return position
     }
@@ -76,14 +91,46 @@ class Queue(
     fun removeAt(index: Int): Boolean {
         if (index !in items.indices) return false
         items.removeAt(index)
+        occurrenceIds.removeAt(index)
         if (index < position) position--
         if (position > items.lastIndex) position = items.lastIndex.coerceAtLeast(0)
         rebuildOrder()
         return true
     }
 
+    fun removeOccurrence(occurrenceId: Long): Boolean {
+        val index = indexOfOccurrence(occurrenceId)
+        return index >= 0 && removeAt(index)
+    }
+
+    /**
+     * Restores one occurrence without restarting the playing track. Inserting at
+     * or before the current row shifts that row, rather than changing playback.
+     * [occurrenceId] is supplied by undo so duplicate rows keep their identity.
+     */
+    fun insertAt(index: Int, track: Track, occurrenceId: Long? = null): Boolean {
+        if (index !in 0..items.size) return false
+        if (occurrenceId != null && occurrenceId in occurrenceIds) return false
+        val id = occurrenceId ?: allocateOccurrenceId()
+        if (id >= nextOccurrenceId) nextOccurrenceId = id + 1
+        val wasEmpty = items.isEmpty()
+        val currentId = occurrenceIds.getOrNull(position)
+        items.add(index, track)
+        occurrenceIds.add(index, id)
+        val restoredCurrentIndex = currentId?.let { occurrenceIds.indexOf(it) } ?: -1
+        position = when {
+            restoredCurrentIndex >= 0 -> restoredCurrentIndex
+            wasEmpty -> 0
+            index <= position -> position + 1
+            else -> position
+        }
+        rebuildOrder()
+        return true
+    }
+
     fun clear() {
         items.clear()
+        occurrenceIds.clear()
         position = 0
         rebuildOrder()
     }
@@ -248,6 +295,8 @@ class Queue(
         if (from !in items.indices || to !in items.indices || from == to) return currentIndex()
         val moved = items.removeAt(from)
         items.add(to, moved)
+        val movedId = occurrenceIds.removeAt(from)
+        occurrenceIds.add(to, movedId)
         // The playing row's index shifts if a row crossed over it.
         position = when {
             from == position -> to
@@ -265,7 +314,13 @@ class Queue(
         val base = items.indices.toMutableList()
         if (shuffled) {
             base.shuffle(random)
-            val keepAt = keep?.let { track -> items.indexOfFirst { it.sameAs(track) } } ?: -1
+            // Use the playing occurrence, not Track.sameAs(): equal duplicate rows
+            // must not make shuffle keep the first copy instead of the playing row.
+            val keepAt = when {
+                keep == null -> -1
+                keep === current() && position in items.indices -> position
+                else -> items.indexOfFirst { it === keep }
+            }
             if (keepAt >= 0) {
                 base.remove(keepAt)
                 base.add(0, keepAt)
@@ -281,6 +336,11 @@ class Queue(
         if (at > 0) {
             repeat(at) { order.add(order.removeAt(0)) }
         }
+    }
+
+    private fun allocateOccurrenceId(): Long {
+        while (nextOccurrenceId in occurrenceIds) nextOccurrenceId++
+        return nextOccurrenceId++
     }
 
     companion object {
